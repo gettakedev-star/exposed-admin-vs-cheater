@@ -28,6 +28,9 @@ GameConfig.DIGGER_QUOTA_BONUS = 200
 GameConfig.INVENTORY_MAX_SLOTS = 5 -- Base ores a miner can carry before depositing at the Shredder
 GameConfig.INVENTORY_UPGRADED_SLOTS = 8 -- Expanded slots after buying Bigger Ore Bag for the current round
 GameConfig.MIN_TOTAL_MINERS = 4 -- Bots backfill up to 4 miners so solo & small servers feel alive!
+GameConfig.MAX_ROUND_PLAYERS = 10 -- Max players selected from the Lobby Queue Zone for a single match
+GameConfig.QUEUE_ZONE_CENTER = Vector3.new(1.5, 38.0, 2.0)
+GameConfig.QUEUE_ZONE_HALF_SIZE = Vector3.new(7.0, 10.0, 7.0) -- 14x14 stud glowing Play Zone pad in Lobby center!
 
 GameConfig.BASE_MINING_RANGE = 14
 GameConfig.REACH_MINING_RANGE = 28

@@ -742,8 +742,23 @@ createAbilitySlot("Trails",     "TRAILS",    "T",   Color3.fromRGB(65, 245, 145)
 createAbilitySlot("Report",     "REPORT",    "R",   Color3.fromRGB(255, 115, 55),  "Report",     1, doDiggerReport)
 
 -- ============================================================
--- 5. LOBBY ROLE PREFERENCE BAR
+-- 5. LOBBY ROLE PREFERENCE BAR + NEXT-ROUND QUEUE STATUS PILL
 -- ============================================================
+local queueStatusPill = Instance.new("TextLabel")
+queueStatusPill.Name = "QueueStatusPill"
+queueStatusPill.Size = UDim2.new(0, 400, 0, 30)
+queueStatusPill.Position = UDim2.new(0.5, -200, 1, -110)
+queueStatusPill.BackgroundColor3 = Color3.fromRGB(16, 26, 28)
+queueStatusPill.BackgroundTransparency = 0.10
+queueStatusPill.Text = "🟢 STEP INTO GREEN PLAY ZONE TO JOIN (0 / 10)"
+queueStatusPill.TextColor3 = Color3.fromRGB(195, 236, 215)
+queueStatusPill.Font = Enum.Font.FredokaOne
+queueStatusPill.TextScaled = true
+queueStatusPill.Visible = false
+queueStatusPill.Parent = gui
+corner(queueStatusPill, 10)
+local queuePillStroke = stroke(queueStatusPill, Color3.fromRGB(48, 245, 138), 2)
+
 local lobbyBar = Instance.new("Frame")
 lobbyBar.Name = "LobbyRoleBar"
 lobbyBar.Size = UDim2.new(0, 400, 0, 56)
@@ -913,7 +928,7 @@ local function rebuildShop()
 end
 
 shopToggleBtn.Activated:Connect(function()
-	if currentState.phase == "MINING" or currentState.phase == "TRIAL" then return end
+	if currentState.role ~= "LOBBY" and currentState.role ~= "SPECTATOR" then return end
 	shopModal.Visible = not shopModal.Visible
 	if shopModal.Visible then rebuildShop() end
 	AudioHelper.Play2D("UiClick", 0.5)
@@ -930,7 +945,7 @@ task.spawn(function()
 	local prompt = disp and disp:WaitForChild("OpenShopPrompt", 10)
 	if prompt and prompt:IsA("ProximityPrompt") then
 		prompt.Triggered:Connect(function()
-			if currentState.phase == "MINING" or currentState.phase == "TRIAL" then return end
+			if currentState.role ~= "LOBBY" and currentState.role ~= "SPECTATOR" then return end
 			shopModal.Visible = true
 			rebuildShop()
 			AudioHelper.Play2D("UiClick", 0.5)
@@ -1449,9 +1464,31 @@ GameStateSync.OnClientEvent:Connect(function(st)
 	end
 
 	local inLobby = (st.phase == "INTERMISSION" or st.phase == "ROUND_END")
-	lobbyBar.Visible = inLobby
-	shopToggleBtn.Visible = inLobby
-	if not inLobby and shopModal.Visible then
+	local canUseLobbyShop = (st.role == "LOBBY" or st.role == "SPECTATOR")
+	lobbyBar.Visible = inLobby or (st.role == "SPECTATOR")
+	shopToggleBtn.Visible = canUseLobbyShop
+	queueStatusPill.Visible = (st.phase == "INTERMISSION")
+	if queueStatusPill.Visible then
+		local qCount = st.queueCount or 0
+		local maxP = st.maxRoundPlayers or (GameConfig.MAX_ROUND_PLAYERS or 10)
+		if st.inQueue then
+			queueStatusPill.Text = string.format("✅ IN NEXT ROUND QUEUE  (%d / %d)", qCount, maxP)
+			queueStatusPill.BackgroundColor3 = Color3.fromRGB(20, 72, 48)
+			queueStatusPill.TextColor3 = Color3.fromRGB(145, 255, 190)
+			queuePillStroke.Color = Color3.fromRGB(48, 245, 138)
+		elseif qCount >= maxP then
+			queueStatusPill.Text = string.format("🚫 QUEUE FULL (%d / %d) — WAIT FOR NEXT ROUND", qCount, maxP)
+			queueStatusPill.BackgroundColor3 = Color3.fromRGB(78, 22, 28)
+			queueStatusPill.TextColor3 = Color3.fromRGB(255, 165, 170)
+			queuePillStroke.Color = Color3.fromRGB(255, 76, 84)
+		else
+			queueStatusPill.Text = string.format("🟢 STEP INTO GREEN PLAY ZONE TO JOIN  (%d / %d)", qCount, maxP)
+			queueStatusPill.BackgroundColor3 = Color3.fromRGB(18, 24, 36)
+			queueStatusPill.TextColor3 = Color3.fromRGB(210, 232, 248)
+			queuePillStroke.Color = Color3.fromRGB(72, 185, 135)
+		end
+	end
+	if not canUseLobbyShop and shopModal.Visible then
 		shopModal.Visible = false
 	end
 	if st.phase ~= "MINING" and traderModal.Visible then
@@ -1542,6 +1579,9 @@ AdminAlert.OnClientEvent:Connect(function(alert)
 		prefix = ""
 	elseif alert.kind == "UPGRADE" then
 		col = Color3.fromRGB(24, 165, 96)
+		prefix = ""
+	elseif alert.kind == "QUEUE" then
+		col = Color3.fromRGB(26, 158, 94)
 		prefix = ""
 	elseif alert.kind == "INFO" then
 		col = Color3.fromRGB(48, 86, 165)

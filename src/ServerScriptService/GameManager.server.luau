@@ -73,6 +73,8 @@ type Actor = {
 }
 
 local readyPlayers: {[Player]: boolean} = {}
+local queuedPlayers: {Player} = {}
+local lastQueueFullToast: {[Player]: number} = {}
 local profiles: {[Player]: PlayerProfile} = {}
 local rolePrefs: {[Player]: string} = {}
 local lastMineTime: {[Player]: number} = {}
@@ -422,6 +424,216 @@ local function getPlayerRole(player: Player): string
 	return "SPECTATOR"
 end
 
+local function isPlayerQueued(player: Player): boolean
+	for _, qp in ipairs(queuedPlayers) do
+		if qp == player then return true end
+	end
+	return false
+end
+
+local function isPlayerInQueueZone(player: Player): boolean
+	local char = player.Character
+	local hrp = char and char:FindFirstChild("HumanoidRootPart")
+	if not hrp or not hrp:IsA("BasePart") then return false end
+	local c = GameConfig.QUEUE_ZONE_CENTER or Vector3.new(1.5, 38.0, 2.0)
+	local hs = GameConfig.QUEUE_ZONE_HALF_SIZE or Vector3.new(7.0, 10.0, 7.0)
+	local pos = hrp.Position
+	return math.abs(pos.X - c.X) <= hs.X
+		and math.abs(pos.Z - c.Z) <= hs.Z
+		and pos.Y >= (c.Y - 3.0)
+		and pos.Y <= (c.Y + hs.Y)
+end
+
+local ROLE_PREF_BADGES: {[string]: {text: string, col: Color3}} = {
+	AUTO    = {text = "🎲 AUTO",    col = Color3.fromRGB(165, 178, 204)},
+	ADMIN   = {text = "🛡️ ADMIN",   col = Color3.fromRGB(255, 92, 98)},
+	CHEATER = {text = "💀 CHEAT",   col = Color3.fromRGB(205, 110, 255)},
+	DIGGER  = {text = "⛏️ DIGGER",  col = Color3.fromRGB(68, 226, 255)},
+}
+
+local function updateLobbyQueueVisuals()
+	local lobbyFolder = Workspace:FindFirstChild("Lobby")
+	if not lobbyFolder then return end
+
+	local maxP = GameConfig.MAX_ROUND_PLAYERS or 10
+	local count = #queuedPlayers
+	local isFull = (count >= maxP)
+	local isIntermission = (currentPhase == "INTERMISSION")
+
+	local accentCol = Color3.fromRGB(48, 245, 138)
+	if not isIntermission then
+		accentCol = Color3.fromRGB(255, 172, 48)
+	elseif isFull then
+		accentCol = Color3.fromRGB(255, 76, 84)
+	elseif count > 0 and phaseTimer <= 4 then
+		accentCol = Color3.fromRGB(64, 232, 255)
+	end
+
+	-- 1. Update 3D QueueBoard 10-Player Roster Screen
+	local qb = lobbyFolder:FindFirstChild("QueueBoard")
+	if qb then
+		for _, partName in ipairs({"BoardTrimTop", "BoardTrimBot", "BoardTrimL", "BoardTrimR"}) do
+			local p = qb:FindFirstChild(partName)
+			if p and p:IsA("BasePart") then
+				p.Color = accentCol
+			end
+		end
+		local screenBody = qb:FindFirstChild("ScreenBody")
+		local sGui = screenBody and screenBody:FindFirstChild("QueueScreenGui")
+		local root = sGui and sGui:FindFirstChild("Root")
+		if root then
+			local hdr = root:FindFirstChild("Header")
+			local countBadge = hdr and hdr:FindFirstChild("CountBadge")
+			local statusLbl = root:FindFirstChild("StatusLabel")
+			local slotsGrid = root:FindFirstChild("SlotsGrid")
+
+			if countBadge and countBadge:IsA("TextLabel") then
+				countBadge.Text = string.format("%d / %d", count, maxP)
+				countBadge.TextColor3 = isFull and Color3.fromRGB(255, 105, 110) or Color3.fromRGB(255, 224, 82)
+			end
+			if statusLbl and statusLbl:IsA("TextLabel") then
+				if currentPhase == "MINING" or currentPhase == "TRIAL" then
+					statusLbl.Text = string.format("MATCH IN PROGRESS (%02d:%02d) — QUEUE OPENS NEXT INTERMISSION!", math.floor(math.max(0, phaseTimer) / 60), math.max(0, math.ceil(phaseTimer)) % 60)
+					statusLbl.TextColor3 = Color3.fromRGB(255, 198, 86)
+				elseif currentPhase == "ROUND_END" then
+					statusLbl.Text = "ROUND FINISHED — RESETTING LOBBY QUEUE..."
+					statusLbl.TextColor3 = Color3.fromRGB(255, 215, 95)
+				elseif count == 0 then
+					statusLbl.Text = "STEP INTO THE GREEN PLAY ZONE TO JOIN NEXT ROUND!"
+					statusLbl.TextColor3 = Color3.fromRGB(210, 234, 248)
+				elseif isFull then
+					statusLbl.Text = string.format("QUEUE FULL (%d/%d)! STARTING IN %ds...", count, maxP, math.max(1, math.ceil(phaseTimer)))
+					statusLbl.TextColor3 = Color3.fromRGB(255, 118, 122)
+				else
+					statusLbl.Text = string.format("STARTING IN %ds! STEP IN TO JOIN (%d/%d)", math.max(1, math.ceil(phaseTimer)), count, maxP)
+					statusLbl.TextColor3 = Color3.fromRGB(115, 255, 178)
+				end
+			end
+
+			if slotsGrid then
+				for i = 1, maxP do
+					local slot = slotsGrid:FindFirstChild("Slot_" .. tostring(i))
+					if slot then
+						local p = queuedPlayers[i]
+						local numLbl = slot:FindFirstChild("Num")
+						local nameLbl = slot:FindFirstChild("PlayerName")
+						local roleTag = slot:FindFirstChild("RoleTag")
+						local st = slot:FindFirstChild("SlotStroke")
+
+						if p and p.Parent then
+							slot.BackgroundColor3 = Color3.fromRGB(22, 42, 46)
+							if st and st:IsA("UIStroke") then st.Color = Color3.fromRGB(48, 245, 138) end
+							if numLbl and numLbl:IsA("TextLabel") then
+								numLbl.BackgroundColor3 = Color3.fromRGB(34, 152, 88)
+								numLbl.TextColor3 = Color3.new(1, 1, 1)
+							end
+							if nameLbl and nameLbl:IsA("TextLabel") then
+								nameLbl.Text = p.DisplayName or p.Name
+								nameLbl.TextColor3 = Color3.new(1, 1, 1)
+							end
+							if roleTag and roleTag:IsA("TextLabel") then
+								local pref = rolePrefs[p] or "AUTO"
+								local meta = ROLE_PREF_BADGES[pref] or ROLE_PREF_BADGES.AUTO
+								roleTag.Visible = true
+								roleTag.Text = meta.text
+								roleTag.TextColor3 = meta.col
+							end
+						else
+							slot.BackgroundColor3 = Color3.fromRGB(20, 25, 38)
+							if st and st:IsA("UIStroke") then st.Color = Color3.fromRGB(52, 62, 84) end
+							if numLbl and numLbl:IsA("TextLabel") then
+								numLbl.BackgroundColor3 = Color3.fromRGB(30, 38, 56)
+								numLbl.TextColor3 = Color3.fromRGB(130, 146, 176)
+							end
+							if nameLbl and nameLbl:IsA("TextLabel") then
+								nameLbl.Text = "— Empty Slot —"
+								nameLbl.TextColor3 = Color3.fromRGB(98, 110, 134)
+							end
+							if roleTag and roleTag:IsA("TextLabel") then
+								roleTag.Visible = false
+							end
+						end
+					end
+				end
+			end
+		end
+	end
+
+	-- 2. Update 3D QueueZone glowing rim, walls & floor text
+	local qz = lobbyFolder:FindFirstChild("QueueZone")
+	if qz then
+		for _, child in qz:GetChildren() do
+			if child:IsA("BasePart") then
+				if string.sub(child.Name, 1, 7) == "ZoneRim" or string.sub(child.Name, 1, 8) == "ZoneWall" or child.Name == "CornerBeacon" then
+					child.Color = accentCol
+				end
+			end
+		end
+		local floorPad = qz:FindFirstChild("QueueFloor")
+		local fGui = floorPad and floorPad:FindFirstChild("QueueFloorGui")
+		local fSub = fGui and fGui:FindFirstChild("FloorSub", true)
+		if fSub and fSub:IsA("TextLabel") then
+			if not isIntermission then
+				fSub.Text = "MATCH IN PROGRESS\nWAIT FOR NEXT ROUND"
+			elseif isFull then
+				fSub.Text = string.format("QUEUE FULL (%d / %d)\nSTARTING IN %ds", count, maxP, math.max(1, math.ceil(phaseTimer)))
+			elseif count > 0 then
+				fSub.Text = string.format("STARTING IN %ds!\n%d / %d PLAYERS READY", math.max(1, math.ceil(phaseTimer)), count, maxP)
+			else
+				fSub.Text = string.format("STEP IN TO JOIN NEXT ROUND\n0 / %d PLAYERS", maxP)
+			end
+		end
+	end
+end
+
+local function refreshLobbyQueue(allowJoin: boolean): boolean
+	local changed = false
+	local maxP = GameConfig.MAX_ROUND_PLAYERS or 10
+	local now = os.clock()
+
+	-- 1. Remove anyone who left, is not ready, or stepped outside the Play Zone
+	for i = #queuedPlayers, 1, -1 do
+		local p = queuedPlayers[i]
+		if (not p.Parent) or (not readyPlayers[p]) or (not isPlayerInQueueZone(p)) then
+			table.remove(queuedPlayers, i)
+			changed = true
+			if p.Parent and allowJoin then
+				PlaySFX:FireClient(p, "UiClick")
+				AdminAlert:FireClient(p, {
+					kind = "INFO",
+					text = string.format("Left Next Round Queue (%d/%d).", #queuedPlayers, maxP),
+				})
+			end
+		end
+	end
+
+	-- 2. Add players currently standing inside the Play Zone (up to MAX_ROUND_PLAYERS = 10)
+	if allowJoin then
+		for _, p in ipairs(Players:GetPlayers()) do
+			if readyPlayers[p] and not isPlayerQueued(p) and isPlayerInQueueZone(p) then
+				if #queuedPlayers < maxP then
+					table.insert(queuedPlayers, p)
+					changed = true
+					PlaySFX:FireClient(p, "OreCollect")
+					AdminAlert:FireClient(p, {
+						kind = "QUEUE",
+						text = string.format("✅ JOINED NEXT ROUND QUEUE (%d/%d)!", #queuedPlayers, maxP),
+					})
+				elseif (not lastQueueFullToast[p]) or (now - lastQueueFullToast[p]) >= 3.5 then
+					lastQueueFullToast[p] = now
+					PlaySFX:FireClient(p, "MetalClang")
+					AdminAlert:FireClient(p, {
+						kind = "INFO",
+						text = string.format("🚫 QUEUE FULL (%d/%d)! Wait for the next round.", maxP, maxP),
+					})
+				end
+			end
+		end
+	end
+
+	return changed
+end
+
 local function broadcastGameState()
 	local suspectList = {}
 	for id, act in pairs(actors) do
@@ -489,6 +701,9 @@ local function broadcastGameState()
 			baitCooldown = math.max(0, math.ceil((lastBaitTime + GameConfig.BAIT_COOLDOWN) - os.clock())),
 			reportCooldown = lastReportTime[p] and math.max(0, math.ceil((lastReportTime[p] + (GameConfig.REPORT_COOLDOWN or 60)) - os.clock())) or 0,
 			rolePref = rolePrefs[p] or "AUTO",
+			inQueue = isPlayerQueued(p),
+			queueCount = #queuedPlayers,
+			maxRoundPlayers = GameConfig.MAX_ROUND_PLAYERS or 10,
 		})
 	end
 end
@@ -1061,7 +1276,7 @@ end
 -- ============================================================
 -- START & END ROUND
 -- ============================================================
-local function startRound()
+local function startRound(selectedPlayers: {Player}?)
 	table.clear(actors)
 	table.clear(playerToActorId)
 	table.clear(lastReportTime)
@@ -1077,7 +1292,22 @@ local function startRound()
 	trialTriggered = false
 	trialSuspectId = nil
 
-	-- Generate fresh voxel mine with Persistent Central Starting Platform & 2x2 Industrial Shredder!
+	-- Gather ONLY queued players from the Lobby Play Zone (capped at MAX_ROUND_PLAYERS = 10!)
+	local maxP = GameConfig.MAX_ROUND_PLAYERS or 10
+	local pool = {}
+	local sourceList = selectedPlayers or queuedPlayers
+	for _, p in ipairs(sourceList) do
+		if p and p.Parent and readyPlayers[p] and #pool < maxP then
+			table.insert(pool, p)
+		end
+	end
+	table.clear(queuedPlayers)
+	if #pool == 0 then
+		updateLobbyQueueVisuals()
+		return false
+	end
+
+	-- Generate fresh voxel mine with Persistent Central Starting Platform, 2x2 Industrial Shredder & Mine Trader!
 	VoxelMineService.GenerateMine()
 
 	local shredPrompt = VoxelMineService.GetShredderPrompt()
@@ -1104,15 +1334,6 @@ local function startRound()
 			depositActorInventory(act)
 		end)
 	end
-
-	-- Gather connected players
-	local pool = {}
-	for _, p in ipairs(Players:GetPlayers()) do
-		if readyPlayers[p] then
-			table.insert(pool, p)
-		end
-	end
-	if #pool == 0 then return end
 
 	-- Helper to pick a player by rolePref
 	local function pickPlayer(preferredRole: string, exclude: Player?): Player?
@@ -1301,8 +1522,10 @@ local function startRound()
 	phaseTimer = GameConfig.ROUND_TIME
 	roundBanner = "MINING STARTED! Watch closely... someone is cheating!"
 	lastTrialEndTime = os.clock() - GameConfig.TRIAL_COOLDOWN -- Ready immediately once evidence builds!
+	updateLobbyQueueVisuals()
 	syncAdminTelemetryAndXRay()
 	broadcastGameState()
+	return true
 end
 
 local function endRound()
@@ -1321,40 +1544,44 @@ local function endRound()
 	roundBanner = ((roundWinner == "ADMIN_TEAM") and "ADMIN & DIGGERS WIN! " or "CHEATER WINS! ")
 		.. roundWinReason .. " (Cheater was: " .. cheaterName .. ")"
 
-	-- Award end-of-round payouts & return everyone to Lobby
+	-- Award end-of-round payouts & return ONLY match participants back to Lobby (AFK Lobby players stay undisturbed!)
 	for _, p in ipairs(Players:GetPlayers()) do
-		clearTools(p)
-		applyMinerHeadlamp(p, false)
-		setCharacterFrozen(p, false)
-		setCharacterVanished(p, false)
-		XRaySync:FireClient(p, {})
-		AdminTelemetrySync:FireClient(p, {actors = {}, baits = {}})
+		local participated = (p == adminPlayer) or (playerToActorId[p] ~= nil)
+		if participated then
+			clearTools(p)
+			applyMinerHeadlamp(p, false)
+			setCharacterFrozen(p, false)
+			setCharacterVanished(p, false)
+			XRaySync:FireClient(p, {})
+			AdminTelemetrySync:FireClient(p, {actors = {}, baits = {}})
 
-		local hum = p.Character and p.Character:FindFirstChildOfClass("Humanoid")
-		if hum then hum.WalkSpeed = GameConfig.BASE_WALKSPEED end
+			local hum = p.Character and p.Character:FindFirstChildOfClass("Humanoid")
+			if hum then hum.WalkSpeed = GameConfig.BASE_WALKSPEED end
 
-		local prof = profiles[p]
-		if prof then
-			local aid = playerToActorId[p]
-			local act = aid and actors[aid]
-			local won = false
-			if roundWinner == "ADMIN_TEAM" and (p == adminPlayer or (act and act.role == "DIGGER")) then
-				won = true
-			elseif roundWinner == "CHEATER" and act and act.role == "CHEATER" then
-				won = true
+			local prof = profiles[p]
+			if prof then
+				local aid = playerToActorId[p]
+				local act = aid and actors[aid]
+				local won = false
+				if roundWinner == "ADMIN_TEAM" and (p == adminPlayer or (act and act.role == "DIGGER")) then
+					won = true
+				elseif roundWinner == "CHEATER" and act and act.role == "CHEATER" then
+					won = true
+				end
+				if won then
+					prof.Coins += 150
+					prof.Wins += 1
+				else
+					prof.Coins += 40
+				end
+				syncProfile(p)
 			end
-			if won then
-				prof.Coins += 150
-				prof.Wins += 1
-			else
-				prof.Coins += 40
-			end
-			syncProfile(p)
+			teleportPlayer(p, GameConfig.LOBBY_SPAWN + Vector3.new(math.random(-5, 5), 0, math.random(-5, 5)))
 		end
-		teleportPlayer(p, GameConfig.LOBBY_SPAWN + Vector3.new(math.random(-5, 5), 0, math.random(-5, 5)))
 	end
 
 	PlaySFX:FireAllClients("RareBell")
+	updateLobbyQueueVisuals()
 	broadcastGameState()
 end
 
@@ -1655,6 +1882,10 @@ end)
 VoteRequest.OnServerEvent:Connect(function(player, choice)
 	if currentPhase ~= "TRIAL" or trialResolved then return end
 	if choice ~= "GUILTY" and choice ~= "INNOCENT" then return end
+	-- Only active match participants (Admin or alive miners) can vote!
+	local aid = playerToActorId[player]
+	local act = aid and actors[aid]
+	if player ~= adminPlayer and (not act or not act.alive) then return end
 	local pid = "P_" .. player.UserId
 	if pid == trialSuspectId then return end -- Suspect cannot vote on themselves!
 	trialVotes[pid] = choice
@@ -1783,6 +2014,7 @@ RolePrefRequest.OnServerEvent:Connect(function(player, pref)
 		rolePrefs[player] = pref
 		PlaySFX:FireClient(player, "UiClick")
 		syncProfile(player)
+		updateLobbyQueueVisuals()
 		broadcastGameState()
 	end
 end)
@@ -1806,6 +2038,7 @@ if rolePads then
 					rolePrefs[p] = prefName
 					PlaySFX:FireClient(p, "UiClick")
 					syncProfile(p)
+					updateLobbyQueueVisuals()
 					broadcastGameState()
 				end
 			end)
@@ -1859,6 +2092,13 @@ Players.PlayerRemoving:Connect(function(player)
 	readyPlayers[player] = nil
 	profiles[player] = nil
 	rolePrefs[player] = nil
+	lastQueueFullToast[player] = nil
+	for i = #queuedPlayers, 1, -1 do
+		if queuedPlayers[i] == player then
+			table.remove(queuedPlayers, i)
+		end
+	end
+	updateLobbyQueueVisuals()
 	local aid = playerToActorId[player]
 	if aid and actors[aid] then
 		local act = actors[aid]
@@ -1934,32 +2174,54 @@ end
 -- ============================================================
 task.spawn(function()
 	while true do
-		-- 1. INTERMISSION
+		-- 1. INTERMISSION (Wait for >= 1 player inside the Lobby Queue Zone, up to MAX_ROUND_PLAYERS = 10!)
 		currentPhase = "INTERMISSION"
 		phaseTimer = GameConfig.INTERMISSION_TIME
-		roundBanner = "Step on a Role Pad or visit the Shop! Next round soon..."
+		table.clear(queuedPlayers)
+		local maxP = GameConfig.MAX_ROUND_PLAYERS or 10
+		roundBanner = string.format("Step into the GREEN PLAY ZONE to join next round! (0/%d)", maxP)
+		updateLobbyQueueVisuals()
 		broadcastGameState()
 
-		-- Wait until at least 1 connected player exists
+		local lastShownSec = -1
 		while true do
-			local count = 0
-			for _ in pairs(readyPlayers) do count += 1 end
-			if count > 0 then break end
+			task.wait(0.25)
 			enforceMapBounds()
-			task.wait(0.5)
+			local changed = refreshLobbyQueue(true)
+			local qCount = #queuedPlayers
+
+			if qCount == 0 then
+				if phaseTimer ~= GameConfig.INTERMISSION_TIME then
+					phaseTimer = GameConfig.INTERMISSION_TIME
+					changed = true
+				end
+				roundBanner = string.format("Step into the GREEN PLAY ZONE to join next round! (0/%d)", maxP)
+			else
+				phaseTimer -= 0.25
+				roundBanner = string.format("NEXT ROUND IN %ds! (%d/%d in Play Zone)", math.max(1, math.ceil(phaseTimer)), qCount, maxP)
+			end
+
+			local curSec = math.ceil(phaseTimer)
+			if changed or curSec ~= lastShownSec then
+				lastShownSec = curSec
+				updateLobbyQueueVisuals()
+				broadcastGameState()
+			end
+
+			if qCount > 0 and phaseTimer <= 0 then
+				break
+			end
 		end
 
-		while phaseTimer > 0 do
-			task.wait(1)
-			phaseTimer -= 1
-			enforceMapBounds()
-			broadcastGameState()
-		end
-
-		-- 2. MINING PHASE
+		-- 2. MINING PHASE (Only players currently inside the Lobby Queue Zone enter!)
 		table.clear(lastXRayScanPos)
 		table.clear(lastXRayScanTime)
-		startRound()
+		local roundPool = table.clone(queuedPlayers)
+		local started = startRound(roundPool)
+		if not started then
+			continue
+		end
+
 		local syncAccum = 0
 		while currentPhase == "MINING" or currentPhase == "TRIAL" do
 			task.wait(0.25)
@@ -1970,6 +2232,7 @@ task.spawn(function()
 					syncAccum = 0
 					enforceMapBounds()
 					syncAdminTelemetryAndXRay()
+					updateLobbyQueueVisuals()
 					broadcastGameState()
 				end
 				if phaseTimer <= 0 or roundWinner ~= nil then
@@ -1990,6 +2253,7 @@ task.spawn(function()
 			task.wait(1)
 			phaseTimer -= 1
 			enforceMapBounds()
+			updateLobbyQueueVisuals()
 			broadcastGameState()
 		end
 	end
