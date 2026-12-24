@@ -23,7 +23,11 @@ local baitOres: {[string]: {gx: number, gy: number, gz: number, worldPos: Vector
 local baitVeins: {[number]: {id: number, cells: {[string]: {gx: number, gy: number, gz: number, worldPos: Vector3}}}} = {}
 local nextVeinId = 0
 local spawnPoints: {Vector3} = {}
-local adminSpawnPos: Vector3 = Vector3.new(0, -40, 0)
+local startZoneSpawns: {Vector3} = {}
+local shredderPos: Vector3 = Vector3.new(0, -64, 0)
+local shredderPrompt: ProximityPrompt? = nil
+local shredderLight: PointLight? = nil
+local adminSpawnPos: Vector3 = Vector3.new(0, -64, 0)
 
 local mineFolder: Folder = Workspace:WaitForChild("VoxelMine")
 local oreTemplates: Folder? = ReplicatedStorage:WaitForChild("Assets"):FindFirstChild("OreTemplates")
@@ -324,6 +328,9 @@ function VoxelMineService.GenerateMine()
 	table.clear(baitOres)
 	table.clear(baitVeins)
 	table.clear(spawnPoints)
+	table.clear(startZoneSpawns)
+	shredderPrompt = nil
+	shredderLight = nil
 	nextVeinId = 0
 	grid = {}
 
@@ -434,39 +441,122 @@ function VoxelMineService.GenerateMine()
 		table.insert(grottoCenters, {x = gx, y = gy, z = gz, kind = gd.kind})
 	end
 
-	-- 4. STAGE B: Procedural Central Vertical Timber Shaft + Recursive Branching Mineshaft Tree!
-	local hubX = rng:NextInteger(19, 25)
-	local hubZ = rng:NextInteger(19, 25)
+	-- 4. STAGE B: Central Starting Zone Hub + Persistent Monolithic Floor + Vertical Shaft + Mineshaft Tree!
+	local hubX = math.floor(GX / 2) -- 22 (exact center of 44x44 mine)
+	local hubZ = math.floor(GZ / 2) -- 22
 	local TIERS = {19, 12, 5}
+	local startY = TIERS[2] -- 12 (vertical center of mine)
+	local hubMinX, hubMaxX = hubX - 3, hubX + 4 -- 8x8 blocks (19..26) -> exact 2x2 center at (22..23, 22..23)!
+	local hubMinZ, hubMaxZ = hubZ - 3, hubZ + 4
 
-	-- Carve Vertical 5x5 Central Pit Shaft from y=5 to y=23
-	for x = hubX - 2, hubX + 2 do
-		for y = 5, 23 do
-			for z = hubZ - 2, hubZ + 2 do
+	-- Carve Upper (y=19) & Deep (y=5) 5x5 landing rooms and a 2x2 corner vertical ladder shaft (x=25..26, z=25..26)
+	for x = hubX - 1, hubX + 3 do
+		for z = hubZ - 1, hubZ + 3 do
+			for y = 5, 8 do
+				grid[x][y][z] = "Air"
+			end
+			for y = 19, 22 do
+				grid[x][y][z] = "Air"
+			end
+			grid[x][4][z] = "WoodPlank"
+			grid[x][18][z] = "WoodPlank"
+		end
+	end
+	for x = hubMaxX - 1, hubMaxX do
+		for z = hubMaxZ - 1, hubMaxZ do
+			for y = 5, 22 do
 				grid[x][y][z] = "Air"
 			end
 		end
 	end
 
-	-- Build wrap-around Wooden Plank platforms at each tier & spiral steps along the 5x5 shaft perimeter!
-	for _, ty in ipairs(TIERS) do
-		for x = hubX - 2, hubX + 2 do
-			for z = hubZ - 2, hubZ + 2 do
-				-- Leave a 1x1 central lightwell or build perimeter ring platform so you can drop/climb between tiers!
-				if math.abs(x - hubX) >= 1 or math.abs(z - hubZ) >= 1 then
-					if ty > 5 then
-						-- Keep 2x2 drop opening on one side so players/admin can dive straight down the shaft!
-						if not (x >= hubX + 1 and z >= hubZ + 1) then
-							grid[x][ty - 1][z] = "WoodPlank"
-						end
-					else
-						grid[x][ty - 1][z] = "WoodPlank"
-					end
-				end
+	-- Carve Central 8x8 Starting Zone Chamber (y = 12..15)
+	for x = hubMinX, hubMaxX do
+		for z = hubMinZ, hubMaxZ do
+			for y = startY, startY + 3 do
+				grid[x][y][z] = "Air"
+			end
+			if not (x >= hubMaxX - 1 and z >= hubMaxZ - 1) then
+				grid[x][startY - 1][z] = "Bedrock"
 			end
 		end
 	end
-	adminSpawnPos = GameConfig.GridToWorld(hubX - 1, TIERS[2] + 1, hubZ - 1)
+
+	-- Compute exact 2x2 Shredder center & Starting Zone spawns around the solid perimeter walkway
+	local cA = GameConfig.GridToWorld(hubX, startY, hubZ)
+	local cB = GameConfig.GridToWorld(hubX + 1, startY, hubZ + 1)
+	local hubFloorY = cA.Y - BS * 0.5
+	local hubFloorTopY = hubFloorY + 0.20
+	local sx, sz = (cA.X + cB.X) * 0.5, (cA.Z + cB.Z) * 0.5
+	shredderPos = Vector3.new(sx, hubFloorTopY + 2.3, sz)
+
+	-- Build PERSISTENT, THICK, SOLID-COLLIDABLE Monolithic Starting Platform FIRST (before spawning 6000 voxel blocks!)
+	local startPlatform = Instance.new("Model")
+	startPlatform.Name = "StartZonePlatform"
+	startPlatform.ModelStreamingMode = Enum.ModelStreamingMode.Persistent
+
+	local function makePlatformPart(name: string, size: Vector3, cf: CFrame, color: Color3, mat: Enum.Material, canCollide: boolean)
+		local p = Instance.new("Part")
+		p.Name = name
+		p.Anchored = true
+		p.CanCollide = canCollide
+		p.CanQuery = false
+		p.CanTouch = false
+		p.CastShadow = true
+		p.Size = size
+		p.CFrame = cf
+		p.Color = color
+		p.Material = mat
+		p.TopSurface = Enum.SurfaceType.Smooth
+		p.BottomSurface = Enum.SurfaceType.Smooth
+		p.Parent = startPlatform
+		return p
+	end
+
+	local slabThick = 4.2
+	local slabCenterY = hubFloorTopY - slabThick * 0.5
+	local deckCol = Color3.fromRGB(64, 70, 82)
+	local mainSlab = makePlatformPart("StartZoneSlabMain", Vector3.new(8 * BS + 0.4, slabThick, 6 * BS + 0.4),
+		CFrame.new(sx, slabCenterY, sz - BS), deckCol, Enum.Material.Concrete, true)
+	makePlatformPart("StartZoneSlabSide", Vector3.new(6 * BS + 0.4, slabThick, 2 * BS + 0.4),
+		CFrame.new(sx - BS, slabCenterY, sz + 3 * BS), deckCol, Enum.Material.Concrete, true)
+
+	local shaftBottomY = GameConfig.GridToWorld(hubMaxX, 5, hubMaxZ).Y - BS * 0.5
+	makePlatformPart("LadderShaftCatchFloor", Vector3.new(2 * BS + 1.0, 4.0, 2 * BS + 1.0),
+		CFrame.new(sx + 3 * BS, shaftBottomY - 2.0, sz + 3 * BS), Color3.fromRGB(86, 62, 42), Enum.Material.WoodPlanks, true)
+
+	local railSteel = Color3.fromRGB(72, 78, 90)
+	local railYellow = Color3.fromRGB(238, 192, 34)
+	makePlatformPart("ShaftRailW_Post1", Vector3.new(0.45, 3.2, 0.45), CFrame.new(sx + 2 * BS - 0.2, hubFloorTopY + 1.6, sz + 2 * BS), railSteel, Enum.Material.Metal, true)
+	makePlatformPart("ShaftRailW_Post2", Vector3.new(0.45, 3.2, 0.45), CFrame.new(sx + 2 * BS - 0.2, hubFloorTopY + 1.6, sz + 3.8 * BS), railSteel, Enum.Material.Metal, true)
+	makePlatformPart("ShaftRailW_Top",   Vector3.new(0.35, 0.35, 2 * BS), CFrame.new(sx + 2 * BS - 0.2, hubFloorTopY + 3.0, sz + 3 * BS), railYellow, Enum.Material.Metal, true)
+	makePlatformPart("ShaftRailW_Mid",   Vector3.new(0.28, 0.28, 2 * BS), CFrame.new(sx + 2 * BS - 0.2, hubFloorTopY + 1.6, sz + 3 * BS), railSteel, Enum.Material.Metal, true)
+	makePlatformPart("ShaftRailN_Post",  Vector3.new(0.45, 3.2, 0.45), CFrame.new(sx + 3.1 * BS, hubFloorTopY + 1.6, sz + 2 * BS - 0.2), railSteel, Enum.Material.Metal, true)
+	makePlatformPart("ShaftRailN_Top",   Vector3.new(1.15 * BS, 0.35, 0.35), CFrame.new(sx + 2.55 * BS, hubFloorTopY + 3.0, sz + 2 * BS - 0.2), railYellow, Enum.Material.Metal, true)
+	makePlatformPart("ShaftRailN_Mid",   Vector3.new(1.15 * BS, 0.28, 0.28), CFrame.new(sx + 2.55 * BS, hubFloorTopY + 1.6, sz + 2 * BS - 0.2), railSteel, Enum.Material.Metal, true)
+
+	startPlatform.PrimaryPart = mainSlab
+	startPlatform.Parent = mineFolder
+
+	local spawnY = hubFloorTopY + 3.8
+	local ringCells = {
+		{hubMinX + 1, hubMinZ + 1},
+		{hubMaxX - 1, hubMinZ + 1},
+		{hubMinX + 1, hubMaxZ - 1},
+		{hubX,        hubMinZ + 1},
+		{hubX + 1,    hubMaxZ - 1},
+		{hubMinX + 1, hubZ},
+		{hubMaxX - 1, hubZ},
+		{hubX + 1,    hubMinZ + 1},
+		{hubX,        hubMaxZ - 1},
+		{hubMinX + 1, hubZ + 1},
+	}
+	for _, rc in ipairs(ringCells) do
+		local wp = GameConfig.GridToWorld(rc[1], startY, rc[2])
+		table.insert(startZoneSpawns, Vector3.new(wp.X, spawnY, wp.Z))
+	end
+	local adminWp = GameConfig.GridToWorld(hubMinX + 1, startY, hubZ + 1)
+	adminSpawnPos = Vector3.new(adminWp.X, spawnY, adminWp.Z)
 
 	-- Track carved corridor segments for timber arches, bridges, rails, and minecarts!
 	type CorridorSeg = {
@@ -571,14 +661,17 @@ function VoxelMineService.GenerateMine()
 		end
 	end
 
-	-- Launch procedural branching mineshaft trunks from all 3 tiers of the Vertical Shaft!
+	-- Launch procedural branching mineshaft trunks from all 3 tiers!
 	for tIdx, ty in ipairs(TIERS) do
 		for dIdx, dir in ipairs(CARDINALS) do
-			-- Slightly randomize trunk branches per tier so every tier has an asymmetric, authentic layout!
 			if tIdx == 2 or rng:NextNumber() < 0.85 then
-				local startX = hubX + dir[1] * 2
-				local startZ = hubZ + dir[2] * 2
-				-- Guarantee at least 2 sloped connecting ramps linking Upper->Mid and Mid->Deep!
+				local reach = (tIdx == 2) and 3 or 2
+				local startX = hubX + dir[1] * reach
+				local startZ = hubZ + dir[2] * reach
+				if tIdx == 2 and dir[1] > 0 then startX = hubMaxX end
+				if tIdx == 2 and dir[1] < 0 then startX = hubMinX end
+				if tIdx == 2 and dir[2] > 0 then startZ = hubMaxZ end
+				if tIdx == 2 and dir[2] < 0 then startZ = hubMinZ end
 				local forcedSlope = nil
 				if tIdx == 1 and dIdx == 1 then forcedSlope = -1
 				elseif tIdx == 2 and dIdx == 3 then forcedSlope = -1
@@ -594,6 +687,21 @@ function VoxelMineService.GenerateMine()
 		local dz = (hubZ > g.z) and 1 or -1
 		growCorridor(g.x, math.clamp(g.y, 4, GY - 5), g.z, dx, 0, 3, 0)
 		growCorridor(g.x, math.clamp(g.y, 4, GY - 5), g.z, 0, dz, 3, 0)
+	end
+
+	-- Re-enforce Central Starting Zone interior & unbreakable floor after all caves/corridors finish carving!
+	for x = hubMinX, hubMaxX do
+		for z = hubMinZ, hubMaxZ do
+			for y = startY, startY + 3 do
+				grid[x][y][z] = "Air"
+				corridorTileSet[cellKey(x, y, z)] = true
+			end
+			if not (x >= hubMaxX - 1 and z >= hubMaxZ - 1) then
+				grid[x][startY - 1][z] = "Bedrock"
+			else
+				grid[x][startY - 1][z] = "Air"
+			end
+		end
 	end
 
 	-- 5. Instantiate ONLY surface-exposed voxel blocks (fast & lag-free!)
@@ -636,38 +744,202 @@ function VoxelMineService.GenerateMine()
 		vp.CastShadow = true
 	end
 
-	-- A) Central Vertical Pit Shaft Timber Corner Columns, Climbable Wooden Ladders & Warm Lanterns!
-	local shaftBottomY = GameConfig.GridToWorld(hubX, 5, hubZ).Y - BS * 0.5
-	local shaftTopY = GameConfig.GridToWorld(hubX, 23, hubZ).Y + BS * 0.5
-	local shaftH = shaftTopY - shaftBottomY
-	for _, ox in ipairs({-2, 2}) do
-		for _, oz in ipairs({-2, 2}) do
-			local cp = GameConfig.GridToWorld(hubX + ox, 5, hubZ + oz)
-			makeDecor(decorFolder, "ShaftPillar", Vector3.new(0.95, shaftH, 0.95),
-				CFrame.new(cp.X + (ox > 0 and 1.35 or -1.35), shaftBottomY + shaftH * 0.5, cp.Z + (oz > 0 and 1.35 or -1.35)),
-				Color3.fromRGB(98, 64, 36), Enum.Material.Wood, false)
-		end
-	end
-
-	-- Climbable vertical TrussPart ladder up the drop-opening corner of the 5x5 Central Shaft (connects Deep y=5 -> Mid y=12 -> Upper y=19!)
-	local ladderTopY = GameConfig.GridToWorld(hubX, 20, hubZ).Y - BS * 0.5
+	-- A) Central Starting Zone Architecture, Climbable Ladder Shaft & 2x2 Block Industrial Ore Shredder!
+	local ladderTopY = GameConfig.GridToWorld(hubMaxX, 20, hubMaxZ).Y - BS * 0.5
 	local ladderH = ladderTopY - shaftBottomY
-	local ladderCellWorld = GameConfig.GridToWorld(hubX + 2, 5, hubZ + 1)
+	local ladderCellWorld = GameConfig.GridToWorld(hubMaxX, 5, hubMaxZ)
 	local truss = Instance.new("TrussPart")
 	truss.Name = "CentralShaftLadder"
 	truss.Anchored = true
 	truss.CanCollide = true
 	truss.CanQuery = false
 	truss.Size = Vector3.new(2, math.max(4, math.floor(ladderH / 2) * 2), 2)
-	truss.CFrame = CFrame.new(ladderCellWorld.X + 0.8, shaftBottomY + truss.Size.Y * 0.5, ladderCellWorld.Z)
+	truss.CFrame = CFrame.new(ladderCellWorld.X + 0.8, shaftBottomY + truss.Size.Y * 0.5, ladderCellWorld.Z + 0.8)
 	truss.Color = Color3.fromRGB(142, 98, 52)
 	truss.Material = Enum.Material.Wood
 	truss.Parent = decorFolder
 
-	for _, ty in ipairs(TIERS) do
-		local lp = GameConfig.GridToWorld(hubX, ty + 2, hubZ)
-		spawnLantern(decorFolder, lp, Color3.fromRGB(255, 204, 102), 1.0, true)
+	-- Industrial Starting Zone Safety Lines, Corner Steel Columns & Warm Work Lanterns
+	local roomH = 4 * BS
+	local ringCol = Color3.fromRGB(232, 186, 36)
+	makeDecor(decorFolder, "SafetyLineN", Vector3.new(9.8, 0.06, 0.35), CFrame.new(sx, hubFloorTopY + 0.03, sz - 4.8), ringCol, Enum.Material.SmoothPlastic, false)
+	makeDecor(decorFolder, "SafetyLineS", Vector3.new(9.8, 0.06, 0.35), CFrame.new(sx, hubFloorTopY + 0.03, sz + 4.8), ringCol, Enum.Material.SmoothPlastic, false)
+	makeDecor(decorFolder, "SafetyLineW", Vector3.new(0.35, 0.06, 9.8), CFrame.new(sx - 4.8, hubFloorTopY + 0.03, sz), ringCol, Enum.Material.SmoothPlastic, false)
+	makeDecor(decorFolder, "SafetyLineE", Vector3.new(0.35, 0.06, 9.8), CFrame.new(sx + 4.8, hubFloorTopY + 0.03, sz), ringCol, Enum.Material.SmoothPlastic, false)
+
+	local pillarHalf = 4 * BS - 0.7
+	for _, cxOff in ipairs({-pillarHalf, pillarHalf}) do
+		for _, czOff in ipairs({-pillarHalf, pillarHalf}) do
+			makeDecor(decorFolder, "HubCornerColumn", Vector3.new(1.1, roomH, 1.1),
+				CFrame.new(sx + cxOff, hubFloorY + roomH * 0.5, sz + czOff), Color3.fromRGB(78, 82, 92), Enum.Material.Metal, false)
+			spawnLantern(decorFolder, Vector3.new(sx + cxOff * 0.76, hubFloorY + roomH - 2.2, sz + czOff * 0.76), Color3.fromRGB(255, 206, 112), 1.05, true)
+		end
 	end
+	for _, ty in ipairs({TIERS[1], TIERS[3]}) do
+		local lp = GameConfig.GridToWorld(hubX, ty + 2, hubZ)
+		spawnLantern(decorFolder, lp, Color3.fromRGB(255, 204, 102), 0.95, true)
+	end
+
+	-- ============================================================
+	-- 2x2 BLOCK (8x8 STUDS) INDUSTRIAL ORE SHREDDER AT EXACT CENTER
+	-- ============================================================
+	local shredderModel = Instance.new("Model")
+	shredderModel.Name = "OreShredder"
+	shredderModel.Parent = decorFolder
+
+	local function makeShredderPart(parent: Instance, name: string, size: Vector3, cf: CFrame, color: Color3, mat: Enum.Material, canCollide: boolean?, shape: Enum.PartType?)
+		local p = Instance.new("Part")
+		p.Name = name
+		p.Anchored = true
+		p.CanCollide = (canCollide == true)
+		p.CanQuery = false
+		p.CanTouch = false
+		p.CastShadow = true
+		if shape then p.Shape = shape end
+		p.Size = size
+		p.CFrame = cf
+		p.Color = color
+		p.Material = mat
+		p.TopSurface = Enum.SurfaceType.Smooth
+		p.BottomSurface = Enum.SurfaceType.Smooth
+		p.Parent = parent
+		return p
+	end
+
+	local steelDark  = Color3.fromRGB(44, 48, 56)
+	local steelBody  = Color3.fromRGB(74, 82, 94)
+	local steelTrim  = Color3.fromRGB(110, 118, 132)
+	local bladeSteel = Color3.fromRGB(168, 176, 190)
+	local motorBlue  = Color3.fromRGB(52, 72, 92)
+	local hazardYel  = Color3.fromRGB(242, 196, 28)
+	local hazardBlk  = Color3.fromRGB(24, 26, 32)
+	local baseCF     = CFrame.new(sx, hubFloorTopY, sz)
+
+	makeShredderPart(shredderModel, "BasePlinth", Vector3.new(8.0, 0.65, 8.0), baseCF * CFrame.new(0, 0.325, 0), steelDark, Enum.Material.DiamondPlate, true)
+	for _, fx in ipairs({-3.55, 3.55}) do
+		for _, fz in ipairs({-3.55, 3.55}) do
+			makeShredderPart(shredderModel, "CornerFoot", Vector3.new(0.9, 1.0, 0.9), baseCF * CFrame.new(fx, 0.5, fz), steelTrim, Enum.Material.Metal, true)
+		end
+	end
+
+	local core = makeShredderPart(shredderModel, "ShredderCore", Vector3.new(7.4, 2.5, 7.4), baseCF * CFrame.new(0, 1.9, 0), steelBody, Enum.Material.Metal, true)
+	shredderModel.PrimaryPart = core
+
+	makeShredderPart(shredderModel, "CrusherPit", Vector3.new(5.6, 0.3, 5.6), baseCF * CFrame.new(0, 3.1, 0), Color3.fromRGB(14, 16, 20), Enum.Material.SmoothPlastic, false)
+
+	for i = -3, 3 do
+		local stripeCol = (i % 2 == 0) and hazardYel or hazardBlk
+		local offset = i * 1.0
+		makeShredderPart(shredderModel, "HazardN", Vector3.new(0.98, 0.45, 0.14), baseCF * CFrame.new(offset, 2.92, -3.74), stripeCol, Enum.Material.SmoothPlastic, false)
+		makeShredderPart(shredderModel, "HazardS", Vector3.new(0.98, 0.45, 0.14), baseCF * CFrame.new(offset, 2.92,  3.74), stripeCol, Enum.Material.SmoothPlastic, false)
+		makeShredderPart(shredderModel, "HazardW", Vector3.new(0.14, 0.45, 0.98), baseCF * CFrame.new(-3.74, 2.92, offset), stripeCol, Enum.Material.SmoothPlastic, false)
+		makeShredderPart(shredderModel, "HazardE", Vector3.new(0.14, 0.45, 0.98), baseCF * CFrame.new( 3.74, 2.92, offset), stripeCol, Enum.Material.SmoothPlastic, false)
+	end
+
+	makeShredderPart(shredderModel, "DriveMotor", Vector3.new(1.1, 1.75, 1.75), baseCF * CFrame.new(-3.85, 1.75, 0), motorBlue, Enum.Material.Metal, false, Enum.PartType.Cylinder)
+	for f = -2, 2 do
+		makeShredderPart(shredderModel, "MotorFin", Vector3.new(0.85, 0.1, 1.88), baseCF * CFrame.new(-3.85, 1.75 + f * 0.3, 0), steelDark, Enum.Material.Metal, false)
+	end
+	makeShredderPart(shredderModel, "DischargePlate", Vector3.new(0.45, 1.4, 3.2), baseCF * CFrame.new(3.8, 1.45, 0), steelDark, Enum.Material.DiamondPlate, false)
+	makeShredderPart(shredderModel, "ExhaustPipe", Vector3.new(2.8, 0.55, 0.55), baseCF * CFrame.new(3.45, 4.1, -3.45) * CFrame.Angles(0, 0, math.rad(90)), steelDark, Enum.Material.Metal, false, Enum.PartType.Cylinder)
+
+	makeShredderPart(shredderModel, "ControlBox", Vector3.new(2.2, 1.45, 0.42), baseCF * CFrame.new(0, 1.85, 3.85), steelDark, Enum.Material.Metal, false)
+	makeShredderPart(shredderModel, "ControlFace", Vector3.new(1.9, 1.15, 0.08), baseCF * CFrame.new(0, 1.85, 4.06), Color3.fromRGB(32, 36, 44), Enum.Material.SmoothPlastic, false)
+	makeShredderPart(shredderModel, "LedGreen", Vector3.new(0.28, 0.28, 0.12), baseCF * CFrame.new(-0.55, 2.15, 4.10), Color3.fromRGB(60, 255, 120), Enum.Material.Neon, false)
+	makeShredderPart(shredderModel, "LedAmber", Vector3.new(0.28, 0.28, 0.12), baseCF * CFrame.new(-0.1,  2.15, 4.10), Color3.fromRGB(255, 190, 42), Enum.Material.Neon, false)
+	makeShredderPart(shredderModel, "EStopMount", Vector3.new(0.55, 0.55, 0.12), baseCF * CFrame.new(0.52, 1.85, 4.09), hazardYel, Enum.Material.SmoothPlastic, false)
+	makeShredderPart(shredderModel, "EStopButton", Vector3.new(0.22, 0.38, 0.38), baseCF * CFrame.new(0.52, 1.85, 4.18) * CFrame.Angles(0, math.rad(90), 0), Color3.fromRGB(230, 35, 42), Enum.Material.SmoothPlastic, false, Enum.PartType.Cylinder)
+
+	local hopperTilt = math.rad(22)
+	makeShredderPart(shredderModel, "HopperN", Vector3.new(8.0, 2.05, 0.36), baseCF * CFrame.new(0, 4.1, -3.35) * CFrame.Angles(-hopperTilt, 0, 0), steelBody, Enum.Material.Metal, true)
+	makeShredderPart(shredderModel, "HopperS", Vector3.new(8.0, 2.05, 0.36), baseCF * CFrame.new(0, 4.1,  3.35) * CFrame.Angles( hopperTilt, 0, 0), steelBody, Enum.Material.Metal, true)
+	makeShredderPart(shredderModel, "HopperW", Vector3.new(0.36, 2.05, 8.0), baseCF * CFrame.new(-3.35, 4.1, 0) * CFrame.Angles(0, 0,  hopperTilt), steelBody, Enum.Material.Metal, true)
+	makeShredderPart(shredderModel, "HopperE", Vector3.new(0.36, 2.05, 8.0), baseCF * CFrame.new( 3.35, 4.1, 0) * CFrame.Angles(0, 0, -hopperTilt), steelBody, Enum.Material.Metal, true)
+	makeShredderPart(shredderModel, "RimN", Vector3.new(8.0, 0.28, 0.42), baseCF * CFrame.new(0, 5.05, -3.79), steelTrim, Enum.Material.Metal, true)
+	makeShredderPart(shredderModel, "RimS", Vector3.new(8.0, 0.28, 0.42), baseCF * CFrame.new(0, 5.05,  3.79), steelTrim, Enum.Material.Metal, true)
+	makeShredderPart(shredderModel, "RimW", Vector3.new(0.42, 0.28, 8.0), baseCF * CFrame.new(-3.79, 5.05, 0), steelTrim, Enum.Material.Metal, true)
+	makeShredderPart(shredderModel, "RimE", Vector3.new(0.42, 0.28, 8.0), baseCF * CFrame.new( 3.79, 5.05, 0), steelTrim, Enum.Material.Metal, true)
+
+	local function buildShredderRotor(rotorName: string, zOffset: number, toothShift: number)
+		local rotor = Instance.new("Model")
+		rotor.Name = rotorName
+		rotor.Parent = shredderModel
+		local shaftCF = baseCF * CFrame.new(0, 3.62, zOffset)
+		local shaft = makeShredderPart(rotor, "Shaft", Vector3.new(5.6, 0.72, 0.72), shaftCF, steelTrim, Enum.Material.Metal, false, Enum.PartType.Cylinder)
+		rotor.PrimaryPart = shaft
+		for idx = -3, 3 do
+			local xOff = idx * 0.72 + toothShift
+			local baseRot = (idx * 35)
+			makeShredderPart(rotor, "BladeA", Vector3.new(0.28, 1.72, 0.48), shaftCF * CFrame.new(xOff, 0, 0) * CFrame.Angles(math.rad(baseRot), 0, 0), bladeSteel, Enum.Material.Metal, false)
+			makeShredderPart(rotor, "BladeB", Vector3.new(0.28, 1.72, 0.48), shaftCF * CFrame.new(xOff, 0, 0) * CFrame.Angles(math.rad(baseRot + 60), 0, 0), bladeSteel, Enum.Material.Metal, false)
+			makeShredderPart(rotor, "BladeC", Vector3.new(0.28, 1.72, 0.48), shaftCF * CFrame.new(xOff, 0, 0) * CFrame.Angles(math.rad(baseRot + 120), 0, 0), bladeSteel, Enum.Material.Metal, false)
+		end
+	end
+	buildShredderRotor("RotorA", -1.18, -0.18)
+	buildShredderRotor("RotorB",  1.18,  0.18)
+
+	local lightAnchor = makeShredderPart(shredderModel, "ShredderPromptAnchor", Vector3.new(1, 1, 1), baseCF * CFrame.new(0, 4.2, 0), steelDark, Enum.Material.SmoothPlastic, false)
+	lightAnchor.Transparency = 1
+	lightAnchor.CastShadow = false
+
+	local pl = Instance.new("PointLight")
+	pl.Color = Color3.fromRGB(255, 196, 95)
+	pl.Brightness = 0.85
+	pl.Range = 20
+	pl.Parent = lightAnchor
+	shredderLight = pl
+
+	local prompt = Instance.new("ProximityPrompt")
+	prompt.Name = "ShredderDepositPrompt"
+	prompt.ActionText = "Deposit Ores"
+	prompt.ObjectText = "ORE SHREDDER"
+	prompt.KeyboardKeyCode = Enum.KeyCode.E
+	prompt.HoldDuration = 0
+	prompt.MaxActivationDistance = 14
+	prompt.RequiresLineOfSight = false
+	prompt.Parent = lightAnchor
+	shredderPrompt = prompt
+
+	local signAnchor = makeShredderPart(shredderModel, "ShredderSignAnchor", Vector3.new(0.5, 0.5, 0.5), baseCF * CFrame.new(0, 6.9, 0), steelDark, Enum.Material.SmoothPlastic, false)
+	signAnchor.Transparency = 1
+	signAnchor.CastShadow = false
+
+	local bb = Instance.new("BillboardGui")
+	bb.Name = "ShredderSign"
+	bb.Adornee = signAnchor
+	bb.Size = UDim2.fromOffset(215, 56)
+	bb.MaxDistance = 90
+	bb.AlwaysOnTop = false
+	bb.Parent = signAnchor
+
+	local signBg = Instance.new("Frame")
+	signBg.Size = UDim2.fromScale(1, 1)
+	signBg.BackgroundColor3 = Color3.fromRGB(20, 24, 34)
+	signBg.BackgroundTransparency = 0.14
+	signBg.BorderSizePixel = 0
+	signBg.Parent = bb
+	local suc = Instance.new("UICorner") suc.CornerRadius = UDim.new(0, 10) suc.Parent = signBg
+	local sst = Instance.new("UIStroke") sst.Color = hazardYel sst.Thickness = 2.5 sst.Parent = signBg
+
+	local signTitle = Instance.new("TextLabel")
+	signTitle.Size = UDim2.new(1, -10, 0.56, 0)
+	signTitle.Position = UDim2.new(0, 5, 0.04, 0)
+	signTitle.BackgroundTransparency = 1
+	signTitle.Text = "⚙️ ORE SHREDDER"
+	signTitle.TextColor3 = hazardYel
+	signTitle.Font = Enum.Font.FredokaOne
+	signTitle.TextScaled = true
+	signTitle.Parent = signBg
+
+	local signSub = Instance.new("TextLabel")
+	signSub.Size = UDim2.new(1, -10, 0.36, 0)
+	signSub.Position = UDim2.new(0, 5, 0.60, 0)
+	signSub.BackgroundTransparency = 1
+	signSub.Text = "Press [E] to Shred Ores for Points"
+	signSub.TextColor3 = Color3.fromRGB(220, 232, 248)
+	signSub.Font = Enum.Font.GothamBold
+	signSub.TextScaled = true
+	signSub.Parent = signBg
 
 	-- B) Grounded Timber Support Arches, Continuous Rails & Voxel Minecarts along generated corridors!
 	local cartsPlaced = 0
@@ -854,6 +1126,9 @@ function VoxelMineService.DamageBlock(gx: number, gy: number, gz: number, damage
 		end
 		return {
 			broke = false,
+			gx = gx,
+			gy = gy,
+			gz = gz,
 			hp = curHp,
 			maxHp = def.Hardness,
 			worldPos = worldPos,
@@ -889,10 +1164,11 @@ function VoxelMineService.DamageBlock(gx: number, gy: number, gz: number, damage
 		end
 	end
 
-	spawnDebrisBurst(worldPos, def.FleckColor or def.Color, def.IsRare == true)
-
 	return {
 		broke = true,
+		gx = gx,
+		gy = gy,
+		gz = gz,
 		hp = 0,
 		maxHp = def.Hardness,
 		worldPos = worldPos,
@@ -922,7 +1198,7 @@ function VoxelMineService.PlaceBaitOre(originPos: Vector3, lookDir: Vector3)
 		local gx, gy, gz = GameConfig.WorldToGrid(sample)
 		if gx > 2 and gx < GX - 1 and gy > 1 and gy < GY - 1 and gz > 2 and gz < GZ - 1 then
 			local bType = grid[gx][gy][gz]
-			if bType == "Stone" or bType == "Deepslate" or bType == "MossStone" then
+			if bType == "Stone" or bType == "Deepslate" or bType == "MossStone" or bType == "MagmaRock" or bType == "Coal" or bType == "Iron" then
 				if not isExposedToAir(gx, gy, gz) then
 					seedX, seedY, seedZ = gx, gy, gz
 					break
@@ -939,7 +1215,7 @@ function VoxelMineService.PlaceBaitOre(originPos: Vector3, lookDir: Vector3)
 			local nx, ny, nz = fx + n[1], fy + n[2], fz + n[3]
 			if isInner(nx, ny, nz) then
 				local bt = grid[nx][ny][nz]
-				if (bt == "Stone" or bt == "Deepslate" or bt == "MossStone") and not isExposedToAir(nx, ny, nz) then
+				if (bt == "Stone" or bt == "Deepslate" or bt == "MossStone" or bt == "MagmaRock" or bt == "Coal" or bt == "Iron") and not isExposedToAir(nx, ny, nz) then
 					seedX, seedY, seedZ = nx, ny, nz
 					break
 				end
@@ -967,7 +1243,7 @@ function VoxelMineService.PlaceBaitOre(originPos: Vector3, lookDir: Vector3)
 			local nk = cellKey(nx, ny, nz)
 			if not chosenSet[nk] then
 				local bt = grid[nx][ny][nz]
-				if (bt == "Stone" or bt == "Deepslate" or bt == "MossStone" or bt == "Coal" or bt == "Iron") and not isExposedToAir(nx, ny, nz) then
+				if (bt == "Stone" or bt == "Deepslate" or bt == "MossStone" or bt == "MagmaRock" or bt == "Coal" or bt == "Iron") and not isExposedToAir(nx, ny, nz) then
 					chosenSet[nk] = true
 					table.insert(chosenList, {gx = nx, gy = ny, gz = nz})
 				end
@@ -980,6 +1256,12 @@ function VoxelMineService.PlaceBaitOre(originPos: Vector3, lookDir: Vector3)
 	for _, c in ipairs(chosenList) do
 		grid[c.gx][c.gy][c.gz] = "BaitDiamond"
 		local k = cellKey(c.gx, c.gy, c.gz)
+		hpGrid[k] = nil
+		if partMap[k] then
+			partMap[k]:Destroy()
+			partMap[k] = nil
+			spawnBlockPart(c.gx, c.gy, c.gz)
+		end
 		local wp = GameConfig.GridToWorld(c.gx, c.gy, c.gz)
 		local entry = {gx = c.gx, gy = c.gy, gz = c.gz, worldPos = wp, veinId = veinId}
 		baitOres[k] = entry
@@ -1030,6 +1312,7 @@ function VoxelMineService.GetHiddenOresNear(pos: Vector3, radiusStuds: number, o
 	local minZ, maxZ = math.max(2, cz - rCells), math.min(GZ - 1, cz + rCells)
 
 	local results = {}
+	local includedKeys: {[string]: boolean} = {}
 	for x = minX, maxX do
 		for y = minY, maxY do
 			for z = minZ, maxZ do
@@ -1044,13 +1327,14 @@ function VoxelMineService.GetHiddenOresNear(pos: Vector3, radiusStuds: number, o
 					if d <= radiusStuds then
 						local k = cellKey(x, y, z)
 						local exposed = (partMap[k] ~= nil)
-						if not (exposed and d < 8) then
+						if def.IsBait or not (exposed and d < 8) then
+							includedKeys[k] = true
 							table.insert(results, {
 								key = k,
 								pos = wp,
 								oreType = def.DisplayAs or bType,
 								dist = d,
-								prio = def.IsRare and 0 or 1,
+								prio = def.IsBait and -1 or (def.IsRare and 0 or 1),
 							})
 						end
 					end
@@ -1059,17 +1343,41 @@ function VoxelMineService.GetHiddenOresNear(pos: Vector3, radiusStuds: number, o
 		end
 	end
 
+	-- Always include active Admin Bait Veins on Cheater X-Ray regardless of range or ore cap!
+	if not onlyRare then
+		local baitDef = GameConfig.BLOCKS.BaitDiamond
+		local baitDisplay = (baitDef and baitDef.DisplayAs) or "Diamond"
+		for k, b in pairs(baitOres) do
+			if not includedKeys[k] and grid[b.gx] and grid[b.gx][b.gy] and grid[b.gx][b.gy][b.gz] == "BaitDiamond" then
+				local d = (b.worldPos - pos).Magnitude
+				includedKeys[k] = true
+				table.insert(results, {
+					key = k,
+					pos = b.worldPos,
+					oreType = baitDisplay,
+					dist = d,
+					prio = -1,
+				})
+			end
+		end
+	end
+
 	table.sort(results, function(a, b)
 		if a.prio ~= b.prio then return a.prio < b.prio end
 		return a.dist < b.dist
 	end)
-	local cap = onlyRare and 72 or 110
-	if #results > cap then
-		local trimmed = {}
-		for i = 1, cap do trimmed[i] = results[i] end
-		return trimmed
+	local cap = onlyRare and 360 or 220
+	local count = math.min(#results, cap)
+	local out = table.create(count)
+	for i = 1, count do
+		local r = results[i]
+		out[i] = {
+			key = r.key,
+			pos = r.pos,
+			oreType = r.oreType,
+		}
 	end
-	return results
+	return out
 end
 
 function VoxelMineService.FindBestCheaterTarget(pos: Vector3)
@@ -1122,6 +1430,60 @@ function VoxelMineService.FindAdjacentSolid(gx: number, gy: number, gz: number, 
 	return candidates[1]
 end
 
+function VoxelMineService.GetStartZoneSpawns(): {Vector3}
+	local list = {}
+	for _, p in ipairs(startZoneSpawns) do
+		table.insert(list, p)
+	end
+	if #list == 0 then
+		table.insert(list, adminSpawnPos)
+	end
+	for i = #list, 2, -1 do
+		local j = math.random(1, i)
+		list[i], list[j] = list[j], list[i]
+	end
+	return list
+end
+
+function VoxelMineService.GetShredderPosition(): Vector3
+	return shredderPos
+end
+
+function VoxelMineService.GetShredderPrompt(): ProximityPrompt?
+	return shredderPrompt
+end
+
+function VoxelMineService.PlayShredderEffect(oreColors: {Color3}?)
+	local colors = (oreColors and #oreColors > 0) and oreColors or {Color3.fromRGB(255, 204, 48)}
+	local origin = shredderPos + Vector3.new(0, 1.8, 0)
+	for i = 1, math.min(18, math.max(8, #colors * 3)) do
+		local col = colors[((i - 1) % #colors) + 1]
+		local chip = Instance.new("Part")
+		chip.Name = "ShredderSpark"
+		chip.Size = Vector3.new(0.55, 0.55, 0.55)
+		chip.Color = col
+		chip.Material = Enum.Material.Neon
+		chip.CanCollide = false
+		chip.CanQuery = false
+		chip.Position = origin + Vector3.new(math.random(-22, 22) / 10, math.random(-2, 6) / 10, math.random(-22, 22) / 10)
+		chip.AssemblyLinearVelocity = Vector3.new(math.random(-14, 14), math.random(10, 22), math.random(-14, 14))
+		chip.Parent = Workspace
+		Debris:AddItem(chip, 0.55)
+	end
+	if shredderLight and shredderLight.Parent then
+		local origCol = shredderLight.Color
+		local origBright = shredderLight.Brightness
+		shredderLight.Color = colors[1]
+		shredderLight.Brightness = 2.4
+		task.delay(0.35, function()
+			if shredderLight and shredderLight.Parent then
+				shredderLight.Color = origCol
+				shredderLight.Brightness = origBright
+			end
+		end)
+	end
+end
+
 function VoxelMineService.GetCavernSpawns(): {Vector3}
 	local list = {}
 	for _, p in ipairs(spawnPoints) do
@@ -1147,3 +1509,4 @@ function VoxelMineService.GetAdminSpawn(): Vector3
 end
 
 return VoxelMineService
+

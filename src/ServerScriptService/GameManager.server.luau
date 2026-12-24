@@ -54,11 +54,13 @@ type Actor = {
 	role: string, -- "CHEATER" | "DIGGER"
 	alive: boolean,
 	coins: number,
+	inventory: {string},
 	quotaClaimed: boolean?,
 	oresMined: number,
 	rareOres: number,
 	baitOres: number,
 	reports: number,
+	reportedUntil: number,
 	breakTimes: {number},
 	peakBpm: number,
 	trail: {Vector3},
@@ -71,6 +73,7 @@ local readyPlayers: {[Player]: boolean} = {}
 local profiles: {[Player]: PlayerProfile} = {}
 local rolePrefs: {[Player]: string} = {}
 local lastMineTime: {[Player]: number} = {}
+local lastFullAlertTime: {[Player]: number} = {}
 local lastReportTime: {[Player]: number} = {}
 local lastXRayScanPos: {[Player]: Vector3} = {}
 local lastXRayScanTime: {[Player]: number} = {}
@@ -292,16 +295,48 @@ local function setCharacterFrozen(player: Player, frozen: boolean)
 	end
 end
 
-local function teleportPlayer(player: Player, pos: Vector3, lookAtPos: Vector3?)
+local function teleportPlayer(player: Player, pos: Vector3, lookAtPos: Vector3?, settleSec: number?)
 	local char = player.Character
 	if not char then return end
 	local hrp = char:FindFirstChild("HumanoidRootPart")
+	local hum = char:FindFirstChildOfClass("Humanoid")
 	if hrp and hrp:IsA("BasePart") then
+		if settleSec and settleSec > 0 then
+			pcall(function()
+				player:RequestStreamAroundAsync(pos, 1.5)
+			end)
+		end
+
+		local targetPos = pos
+		local targetCF = lookAtPos
+			and CFrame.lookAt(targetPos, Vector3.new(lookAtPos.X, targetPos.Y, lookAtPos.Z))
+			or CFrame.new(targetPos)
+
+		local wasAnchored = hrp.Anchored
+		if settleSec and settleSec > 0 then
+			hrp.Anchored = true
+		end
+
 		hrp.AssemblyLinearVelocity = Vector3.zero
-		if lookAtPos then
-			char:PivotTo(CFrame.lookAt(pos, Vector3.new(lookAtPos.X, pos.Y, lookAtPos.Z)))
-		else
-			char:PivotTo(CFrame.new(pos))
+		hrp.AssemblyAngularVelocity = Vector3.zero
+		char:PivotTo(targetCF)
+		hrp.AssemblyLinearVelocity = Vector3.zero
+		hrp.AssemblyAngularVelocity = Vector3.zero
+
+		if hum then
+			hum:ChangeState(Enum.HumanoidStateType.GettingUp)
+		end
+
+		if settleSec and settleSec > 0 then
+			task.delay(settleSec, function()
+				if hrp and hrp.Parent and currentPhase == "MINING" then
+					hrp.AssemblyLinearVelocity = Vector3.zero
+					hrp.AssemblyAngularVelocity = Vector3.zero
+					if not wasAnchored then
+						hrp.Anchored = false
+					end
+				end
+			end)
 		end
 	end
 end
@@ -383,8 +418,11 @@ local function broadcastGameState()
 			suspects = suspectList,
 			cheats = act and act.cheats or nil,
 			abilities = abilityState,
+			inventory = act and act.inventory or nil,
+			maxInventory = GameConfig.INVENTORY_MAX_SLOTS,
 			trialCooldown = math.max(0, math.ceil((lastTrialEndTime + GameConfig.TRIAL_COOLDOWN) - os.clock())),
 			baitCooldown = math.max(0, math.ceil((lastBaitTime + GameConfig.BAIT_COOLDOWN) - os.clock())),
+			reportCooldown = lastReportTime[p] and math.max(0, math.ceil((lastReportTime[p] + (GameConfig.REPORT_COOLDOWN or 60)) - os.clock())) or 0,
 			rolePref = rolePrefs[p] or "AUTO",
 		})
 	end
@@ -408,49 +446,35 @@ local function refreshAdminOres()
 	if not scanPos then return end
 	lastXRayScanPos[adminPlayer] = scanPos
 	lastXRayScanTime[adminPlayer] = os.clock()
-	local ores = VoxelMineService.GetHiddenOresNear(scanPos, GameConfig.ADMIN_RESOURCE_RANGE or 52, true)
+	local ores = VoxelMineService.GetHiddenOresNear(scanPos, GameConfig.ADMIN_RESOURCE_RANGE or (15 * GameConfig.BLOCK_SIZE), true)
 	XRaySync:FireClient(adminPlayer, ores)
 end
 
-local function recordBreakAndTelemetry(act: Actor, res: any, forcedFast: boolean?)
+local function refreshActiveCheaterXRay()
+	if currentPhase ~= "MINING" then return end
 	local now = os.clock()
-	table.insert(act.breakTimes, now)
-	-- Keep only last 8 seconds for instantaneous Blocks/Sec calculation
-	while #act.breakTimes > 0 and (now - act.breakTimes[1]) > 8 do
-		table.remove(act.breakTimes, 1)
-	end
-	local bpm = #act.breakTimes / 8
-	if forcedFast then
-		bpm = math.max(bpm, 2.8)
-	end
-	if bpm > act.peakBpm then
-		act.peakBpm = bpm
-	end
-
-	act.coins += (res.coins or 0)
-	if res.isOre then act.oresMined += 1 end
-	if res.isRare then
-		act.rareOres += 1
-		refreshAdminOres()
-	end
-	if res.isBait then
-		act.baitOres += 1
-		-- Fire immediate BAIT VEIN TRIGGERED alert to Admin!
-		if adminPlayer and adminPlayer.Parent then
-			AdminAlert:FireClient(adminPlayer, {
-				kind = "BAIT",
-				text = "BAIT VEIN MINED BY " .. act.name .. "! (" .. act.baitOres .. " bait blocks!)",
-				pos = res.worldPos,
-				suspectId = act.id,
-			})
-			PlaySFX:FireClient(adminPlayer, "AlertBeep")
+	local range = (GameConfig.CHEAT_ABILITIES.XRay and GameConfig.CHEAT_ABILITIES.XRay.Range) or (10 * GameConfig.BLOCK_SIZE)
+	for _, act in pairs(actors) do
+		if act.alive and not act.isBot and act.role == "CHEATER" and act.player and act.player.Parent and act.abilityTimers then
+			if now < act.abilityTimers.XRay.activeUntil and act.player.Character then
+				local hrp = act.player.Character:FindFirstChild("HumanoidRootPart")
+				if hrp then
+					lastXRayScanPos[act.player] = hrp.Position
+					lastXRayScanTime[act.player] = now
+					local ores = VoxelMineService.GetHiddenOresNear(hrp.Position, range, false)
+					XRaySync:FireClient(act.player, ores)
+				end
+			end
 		end
 	end
+end
 
-	-- Award persistent coins to real player immediately
+local function awardShredderCoins(act: Actor, amount: number)
+	if amount <= 0 then return end
+	act.coins += amount
+
 	if act.player and profiles[act.player] then
-		profiles[act.player].Coins += (res.coins or 0)
-		-- Digger Quota Completion Bonus!
+		profiles[act.player].Coins += amount
 		if act.role == "DIGGER" and not act.quotaClaimed and act.coins >= GameConfig.DIGGER_QUOTA then
 			act.quotaClaimed = true
 			local bonus = GameConfig.DIGGER_QUOTA_BONUS or 150
@@ -464,10 +488,88 @@ local function recordBreakAndTelemetry(act: Actor, res: any, forcedFast: boolean
 		syncProfile(act.player)
 	end
 
-	-- Check Cheater Quota Win!
 	if act.role == "CHEATER" and act.alive and act.coins >= GameConfig.CHEATER_QUOTA and currentPhase == "MINING" then
 		roundWinner = "CHEATER"
 		roundWinReason = act.name .. " hit the " .. GameConfig.CHEATER_QUOTA .. " Coin Cheater Quota!"
+	end
+end
+
+local function depositActorInventory(act: Actor): (number, number)
+	if not act or not act.alive or not act.inventory or #act.inventory == 0 then
+		return 0, 0
+	end
+
+	local count = #act.inventory
+	local totalCoins = 0
+	local oreColors: {Color3} = {}
+	for _, oreType in ipairs(act.inventory) do
+		local def = GameConfig.BLOCKS[oreType]
+		if def and def.IsOre then
+			totalCoins += (def.Coins or 0)
+			table.insert(oreColors, def.FleckColor or def.Color)
+		end
+	end
+	table.clear(act.inventory)
+
+	local shredPos = VoxelMineService.GetShredderPosition()
+	VoxelMineService.PlayShredderEffect(oreColors)
+	PlaySFX:FireAllClients("MetalClang", shredPos)
+
+	if totalCoins > 0 then
+		awardShredderCoins(act, totalCoins)
+	end
+
+	if act.player and act.player.Parent then
+		PlaySFX:FireClient(act.player, (totalCoins >= 140) and "RareBell" or "OreCollect")
+		AdminAlert:FireClient(act.player, {
+			kind = "SHRED",
+			text = string.format("⚙️ SHREDDED %d ORE%s -> +%d POINTS!", count, count == 1 and "" or "S", totalCoins),
+		})
+	end
+
+	broadcastGameState()
+	return count, totalCoins
+end
+
+local function recordBreakAndTelemetry(act: Actor, res: any, forcedFast: boolean?)
+	local now = os.clock()
+	table.insert(act.breakTimes, now)
+	while #act.breakTimes > 0 and (now - act.breakTimes[1]) > 8 do
+		table.remove(act.breakTimes, 1)
+	end
+	local bpm = #act.breakTimes / 8
+	if forcedFast then
+		bpm = math.max(bpm, 2.8)
+	end
+	if bpm > act.peakBpm then
+		act.peakBpm = bpm
+	end
+
+	-- Stone & non-ores award 0 points. Ores go into the 5-slot inventory and award points at the Shredder!
+	if res.isOre then
+		act.oresMined += 1
+		if act.inventory and #act.inventory < GameConfig.INVENTORY_MAX_SLOTS then
+			table.insert(act.inventory, res.displayType or "Coal")
+		end
+	end
+	if res.isRare then
+		act.rareOres += 1
+		refreshAdminOres()
+	end
+	if res.isOre or res.isBait then
+		refreshActiveCheaterXRay()
+	end
+	if res.isBait then
+		act.baitOres += 1
+		if adminPlayer and adminPlayer.Parent then
+			AdminAlert:FireClient(adminPlayer, {
+				kind = "BAIT",
+				text = "BAIT VEIN MINED BY " .. act.name .. "! (" .. act.baitOres .. " bait blocks!)",
+				pos = res.worldPos,
+				suspectId = act.id,
+			})
+			PlaySFX:FireClient(adminPlayer, "AlertBeep")
+		end
 	end
 end
 
@@ -509,6 +611,7 @@ local function syncAdminTelemetryAndXRay()
 					local hrp = act.player.Character:FindFirstChild("HumanoidRootPart")
 					if hrp then pos = hrp.Position end
 				end
+				local reportedLeft = math.max(0, (act.reportedUntil or 0) - now)
 				table.insert(payload, {
 					id = id,
 					name = act.name,
@@ -518,6 +621,8 @@ local function syncAdminTelemetryAndXRay()
 					baitOres = act.baitOres,
 					peakBpm = math.floor(act.peakBpm * 10) / 10,
 					reports = act.reports,
+					reportedActive = (reportedLeft > 0),
+					reportedLeft = math.ceil(reportedLeft),
 					coins = act.coins,
 					trail = act.trail,
 				})
@@ -551,7 +656,7 @@ local function syncAdminTelemetryAndXRay()
 				if hrp then
 					lastXRayScanPos[act.player] = hrp.Position
 					lastXRayScanTime[act.player] = now
-					local range = (GameConfig.CHEAT_ABILITIES.XRay and GameConfig.CHEAT_ABILITIES.XRay.Range) or 42
+					local range = (GameConfig.CHEAT_ABILITIES.XRay and GameConfig.CHEAT_ABILITIES.XRay.Range) or (10 * GameConfig.BLOCK_SIZE)
 					local ores = VoxelMineService.GetHiddenOresNear(hrp.Position, range, false)
 					XRaySync:FireClient(act.player, ores)
 				end
@@ -886,18 +991,46 @@ end
 local function startRound()
 	table.clear(actors)
 	table.clear(playerToActorId)
+	table.clear(lastReportTime)
+	table.clear(lastFullAlertTime)
 	adminPlayer = nil
 	cheaterActorId = nil
 	adminVanished = false
 	adminLivePos = nil
 	adminStrikes = GameConfig.ADMIN_MAX_STRIKES
+	lastBaitTime = 0
 	roundWinner = nil
 	roundWinReason = ""
 	trialTriggered = false
 	trialSuspectId = nil
 
-	-- Generate fresh voxel mine!
+	-- Generate fresh voxel mine with Persistent Central Starting Platform & 2x2 Industrial Shredder!
 	VoxelMineService.GenerateMine()
+
+	local shredPrompt = VoxelMineService.GetShredderPrompt()
+	if shredPrompt then
+		shredPrompt.Triggered:Connect(function(triggerPlayer)
+			if currentPhase ~= "MINING" then return end
+			if triggerPlayer == adminPlayer then return end
+			local aid = playerToActorId[triggerPlayer]
+			local act = aid and actors[aid]
+			if not act or not act.alive then return end
+			local char = triggerPlayer.Character
+			local hrp = char and char:FindFirstChild("HumanoidRootPart")
+			if not hrp or (hrp.Position - VoxelMineService.GetShredderPosition()).Magnitude > 22 then
+				return
+			end
+			if #act.inventory == 0 then
+				AdminAlert:FireClient(triggerPlayer, {
+					kind = "INFO",
+					text = "Your Ore Bag is empty! Mine ores and bring them here.",
+				})
+				PlaySFX:FireClient(triggerPlayer, "UiClick")
+				return
+			end
+			depositActorInventory(act)
+		end)
+	end
 
 	-- Gather connected players
 	local pool = {}
@@ -949,10 +1082,11 @@ local function startRound()
 		humanCheater = pickPlayer("CHEATER", adminPlayer)
 	end
 
-	local spawns = VoxelMineService.GetCavernSpawns()
+	local spawns = VoxelMineService.GetStartZoneSpawns()
+	local shredCenter = VoxelMineService.GetShredderPosition()
 	local spawnIdx = 0
 
-	-- Set up human players
+	-- Set up human players (ALL spawn safely on the Persistent Central Starting Platform!)
 	for _, p in ipairs(pool) do
 		clearTools(p)
 		setCharacterFrozen(p, false)
@@ -964,11 +1098,12 @@ local function startRound()
 			local aSpawn = VoxelMineService.GetAdminSpawn()
 			adminLivePos = aSpawn
 			giveTool(p, prof.EquippedHammer or "BanHammer", true)
-			teleportPlayer(p, aSpawn)
+			teleportPlayer(p, aSpawn, shredCenter, 0.45)
 		else
 			spawnIdx += 1
 			local aid = "P_" .. p.UserId
 			local isCheat = (p == humanCheater)
+			local sp = spawns[((spawnIdx - 1) % #spawns) + 1]
 			actors[aid] = {
 				id = aid,
 				name = p.DisplayName or p.Name,
@@ -977,10 +1112,12 @@ local function startRound()
 				role = isCheat and "CHEATER" or "DIGGER",
 				alive = true,
 				coins = 0,
+				inventory = {},
 				oresMined = 0,
 				rareOres = 0,
 				baitOres = 0,
 				reports = 0,
+				reportedUntil = 0,
 				breakTimes = {},
 				peakBpm = 0,
 				trail = {},
@@ -990,16 +1127,16 @@ local function startRound()
 					FastMine   = {activeUntil = 0, cooldownUntil = 0},
 					SpeedReach = {activeUntil = 0, cooldownUntil = 0},
 				},
-				minePos = spawns[((spawnIdx - 1) % #spawns) + 1],
+				minePos = sp,
 			}
 			playerToActorId[p] = aid
 			if isCheat then cheaterActorId = aid end
 			giveTool(p, prof.EquippedPickaxe or "WoodPickaxe", true)
-			teleportPlayer(p, spawns[((spawnIdx - 1) % #spawns) + 1])
+			teleportPlayer(p, sp, shredCenter, 0.45)
 		end
 	end
 
-	-- Backfill with NPC Bot Miners up to MIN_TOTAL_MINERS (4) so every server feels lively!
+	-- Backfill with NPC Bot Miners up to MIN_TOTAL_MINERS (4) — also spawning in the Central Starting Zone!
 	local humanMiners = 0
 	for _ in pairs(actors) do humanMiners += 1 end
 	local botsNeeded = math.max(0, GameConfig.MIN_TOTAL_MINERS - humanMiners)
@@ -1009,7 +1146,8 @@ local function startRound()
 		local botSpawns = {}
 		for i = 1, botsNeeded do
 			spawnIdx += 1
-			table.insert(botSpawns, spawns[((spawnIdx - 1) % #spawns) + 1])
+			local sp = spawns[((spawnIdx - 1) % #spawns) + 1]
+			table.insert(botSpawns, sp - Vector3.new(0, 1.7, 0))
 		end
 		local spawnedBots = BotMinerService.SpawnBots(botsNeeded, needBotCheater, botSpawns,
 			function(bot, res, usedFast)
@@ -1017,6 +1155,9 @@ local function startRound()
 				if act and act.alive and currentPhase == "MINING" then
 					recordBreakAndTelemetry(act, res, usedFast)
 					PlaySFX:FireAllClients("RockBreak", res.worldPos)
+					if res.gx and res.gy and res.gz then
+						BlockMineFeedback:FireAllClients(nil, res.gx, res.gy, res.gz, 0, res.maxHp, true, res.displayType, 0, false, 0, res.worldPos, Vector3.new(0, 1, 0), usedFast == true)
+					end
 				end
 			end,
 			function(bot, pos)
@@ -1024,6 +1165,16 @@ local function startRound()
 				if act then
 					recordTrailPoint(act, pos)
 					act.minePos = pos
+				end
+			end,
+			function(bot)
+				local act = actors[bot.Id]
+				return (act and act.inventory) and #act.inventory or 0
+			end,
+			function(bot)
+				local act = actors[bot.Id]
+				if act and act.alive and currentPhase == "MINING" then
+					depositActorInventory(act)
 				end
 			end
 		)
@@ -1037,10 +1188,12 @@ local function startRound()
 				role = bot.IsCheater and "CHEATER" or "DIGGER",
 				alive = true,
 				coins = 0,
+				inventory = {},
 				oresMined = 0,
 				rareOres = 0,
 				baitOres = 0,
 				reports = 0,
+				reportedUntil = 0,
 				breakTimes = {},
 				peakBpm = 0,
 				trail = {bot.Root.Position},
@@ -1122,7 +1275,7 @@ end
 -- ============================================================
 -- REMOTE HANDLERS
 -- ============================================================
-MineBlockRequest.OnServerEvent:Connect(function(player, gx, gy, gz)
+MineBlockRequest.OnServerEvent:Connect(function(player, gx, gy, gz, hitPos, hitNormal)
 	if currentPhase ~= "MINING" then return end
 	if type(gx) ~= "number" or type(gy) ~= "number" or type(gz) ~= "number" then return end
 
@@ -1143,6 +1296,33 @@ MineBlockRequest.OnServerEvent:Connect(function(player, gx, gy, gz)
 	local maxRange = act.cheats.SpeedReach and GameConfig.REACH_MINING_RANGE or GameConfig.BASE_MINING_RANGE
 	if (hrp.Position - blockPos).Magnitude > maxRange then return end
 
+	-- Prevent breaking ore blocks when the 5-slot Ore Inventory is full (stone can still be mined to tunnel back!)
+	local targetType = VoxelMineService.GetBlockType(gx, gy, gz)
+	local targetDef = targetType and GameConfig.BLOCKS[targetType]
+	if targetDef and targetDef.IsOre and #act.inventory >= GameConfig.INVENTORY_MAX_SLOTS then
+		if (not lastFullAlertTime[player]) or (now - lastFullAlertTime[player]) >= 1.6 then
+			lastFullAlertTime[player] = now
+			AdminAlert:FireClient(player, {
+				kind = "INFO",
+				text = string.format("ORE BAG FULL (%d/%d)! Deposit ores at the Shredder!", #act.inventory, GameConfig.INVENTORY_MAX_SLOTS),
+			})
+			PlaySFX:FireClient(player, "MetalClang")
+		end
+		return
+	end
+
+	-- Validate optional raycast surface impact position & normal for crisp chip/spark VFX
+	local toMiner = hrp.Position - blockPos
+	local fallbackNorm = (toMiner.Magnitude > 0.05) and toMiner.Unit or Vector3.new(0, 1, 0)
+	local safeHitNormal = fallbackNorm
+	if typeof(hitNormal) == "Vector3" and hitNormal.Magnitude > 0.1 and hitNormal.X == hitNormal.X then
+		safeHitNormal = hitNormal.Unit
+	end
+	local safeHitPos = blockPos + safeHitNormal * (GameConfig.BLOCK_SIZE * 0.5)
+	if typeof(hitPos) == "Vector3" and hitPos.X == hitPos.X and (hitPos - blockPos).Magnitude <= (GameConfig.BLOCK_SIZE * 0.95) then
+		safeHitPos = hitPos
+	end
+
 	local prof = profiles[player]
 	local pickItem = prof and GameConfig.GetShopItem(prof.EquippedPickaxe)
 	local pickPower = (pickItem and pickItem.Power) or 1.0
@@ -1151,16 +1331,18 @@ MineBlockRequest.OnServerEvent:Connect(function(player, gx, gy, gz)
 	local res = VoxelMineService.DamageBlock(gx, gy, gz, damage)
 	if not res then return end
 
-	BlockMineFeedback:FireClient(player, gx, gy, gz, res.hp, res.maxHp, res.broke, res.displayType, res.coins or 0)
 	if res.broke then
 		recordBreakAndTelemetry(act, res, act.cheats.FastMine)
+		BlockMineFeedback:FireAllClients(player, gx, gy, gz, res.hp, res.maxHp, true, res.displayType, 0, res.isOre == true, #act.inventory, safeHitPos, safeHitNormal, act.cheats.FastMine)
 		PlaySFX:FireAllClients("RockBreak", res.worldPos)
 		if res.isRare then
 			PlaySFX:FireClient(player, "RareBell")
 		elseif res.isOre then
 			PlaySFX:FireClient(player, "OreCollect")
 		end
-		-- In Solo Cheater mode (no human admin), mining a Bait Ore triggers an automatic Security Trial!
+		if res.isOre then
+			broadcastGameState()
+		end
 		if res.isBait and not adminPlayer and not trialTriggered then
 			trialTriggered = true
 			task.spawn(function()
@@ -1172,7 +1354,8 @@ MineBlockRequest.OnServerEvent:Connect(function(player, gx, gy, gz)
 			end)
 		end
 	else
-		PlaySFX:FireClient(player, "RockHit")
+		BlockMineFeedback:FireAllClients(player, gx, gy, gz, res.hp, res.maxHp, false, res.displayType, 0, false, #act.inventory, safeHitPos, safeHitNormal, act.cheats.FastMine)
+		PlaySFX:FireAllClients("RockHit", safeHitPos)
 	end
 end)
 
@@ -1201,7 +1384,7 @@ ToggleCheatRequest.OnServerEvent:Connect(function(player, cheatName)
 		if hrp then
 			lastXRayScanPos[player] = hrp.Position
 			lastXRayScanTime[player] = now
-			local ores = VoxelMineService.GetHiddenOresNear(hrp.Position, cfg.Range or 38)
+			local ores = VoxelMineService.GetHiddenOresNear(hrp.Position, cfg.Range or (10 * GameConfig.BLOCK_SIZE), false)
 			XRaySync:FireClient(player, ores)
 		end
 		PlaySFX:FireClient(player, "AlertBeep")
@@ -1339,31 +1522,48 @@ end)
 
 ReportSuspectRequest.OnServerEvent:Connect(function(player, targetId)
 	if currentPhase ~= "MINING" then return end
+	if player == adminPlayer then return end
+	local reporterId = playerToActorId[player]
+	local reporter = reporterId and actors[reporterId]
+	if not reporter or not reporter.alive then return end
+
 	local now = os.clock()
-	if lastReportTime[player] and (now - lastReportTime[player]) < 8 then return end
+	local cooldown = GameConfig.REPORT_COOLDOWN or 60
+	if lastReportTime[player] and (now - lastReportTime[player]) < cooldown then
+		local left = math.ceil((lastReportTime[player] + cooldown) - now)
+		AdminAlert:FireClient(player, {
+			kind = "INFO",
+			text = "Report on cooldown (" .. tostring(left) .. "s)!",
+		})
+		return
+	end
+
 	local target = actors[tostring(targetId)]
 	if not target or not target.alive then return end
-	if playerToActorId[player] == target.id then return end
+	if reporterId == target.id then return end
 
+	local duration = GameConfig.REPORT_HIGHLIGHT_DURATION or 30
 	lastReportTime[player] = now
 	target.reports += 1
+	target.reportedUntil = now + duration
 	PlaySFX:FireClient(player, "AlertBeep")
+
+	AdminAlert:FireClient(player, {
+		kind = "INFO",
+		text = "🚩 REPORTED " .. target.name .. "! Highlighted for Admin (" .. tostring(duration) .. "s).",
+	})
 
 	if adminPlayer and adminPlayer.Parent then
 		AdminAlert:FireClient(adminPlayer, {
 			kind = "REPORT",
-			text = (player.DisplayName or player.Name) .. " REPORTED " .. target.name .. "!",
+			text = "🚩 " .. (player.DisplayName or player.Name) .. " REPORTED " .. target.name .. "! (" .. tostring(duration) .. "s)",
 			suspectId = target.id,
 		})
 		PlaySFX:FireClient(adminPlayer, "AlertBeep")
-	elseif not trialTriggered then
-		-- Solo Digger Mode: reporting a suspect automatically convenes Supreme Court!
-		trialTriggered = true
-		task.spawn(function()
-			runTrialPhase(target.id)
-			trialTriggered = false
-		end)
 	end
+
+	syncAdminTelemetryAndXRay()
+	broadcastGameState()
 end)
 
 VoteRequest.OnServerEvent:Connect(function(player, choice)
@@ -1630,4 +1830,5 @@ task.spawn(function()
 		end
 	end
 end)
+
 

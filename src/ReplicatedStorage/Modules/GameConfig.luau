@@ -15,6 +15,8 @@ GameConfig.TRIAL_TIME = 18
 GameConfig.ROUND_END_TIME = 7
 GameConfig.ADMIN_MAX_STRIKES = 2
 GameConfig.TRIAL_COOLDOWN = 12
+GameConfig.REPORT_COOLDOWN = 60 -- 1 minute cooldown for Digger Report ability
+GameConfig.REPORT_HIGHLIGHT_DURATION = 30 -- 30 seconds red aura & flag highlight for Admin
 GameConfig.BAIT_COOLDOWN = 9
 GameConfig.BAIT_MAX_ACTIVE = 4 -- Max active organic Bait Ore Veins (each vein is 4-6 blocks!)
 GameConfig.BAIT_VEIN_MIN = 4
@@ -23,6 +25,7 @@ GameConfig.BAIT_VEIN_MAX = 6
 GameConfig.CHEATER_QUOTA = 1800
 GameConfig.DIGGER_QUOTA = 600
 GameConfig.DIGGER_QUOTA_BONUS = 150
+GameConfig.INVENTORY_MAX_SLOTS = 5 -- Max ores a miner can carry before depositing at the Shredder
 GameConfig.MIN_TOTAL_MINERS = 4 -- Bots backfill up to 4 miners so solo & small servers feel alive!
 
 GameConfig.BASE_MINING_RANGE = 14
@@ -31,12 +34,14 @@ GameConfig.BASE_WALKSPEED = 16
 GameConfig.CHEAT_WALKSPEED = 26
 
 -- Cheater Timed Ability Durations, Cooldowns & Resource Vision Ranges
+GameConfig.XRAY_FADE_BLOCKS_CHEATER = 10
+GameConfig.XRAY_FADE_BLOCKS_ADMIN = 15
 GameConfig.CHEAT_ABILITIES = {
-	XRay       = {Duration = 8, Cooldown = 14, Range = 42},
+	XRay       = {Duration = 8, Cooldown = 14, Range = GameConfig.XRAY_FADE_BLOCKS_CHEATER * GameConfig.BLOCK_SIZE},
 	FastMine   = {Duration = 7, Cooldown = 15},
 	SpeedReach = {Duration = 7, Cooldown = 15},
 }
-GameConfig.ADMIN_RESOURCE_RANGE = 52
+GameConfig.ADMIN_RESOURCE_RANGE = GameConfig.XRAY_FADE_BLOCKS_ADMIN * GameConfig.BLOCK_SIZE
 GameConfig.ADMIN_ATTACK_RANGE = 42
 
 -- World Positions
@@ -60,35 +65,35 @@ GameConfig.BLOCKS = {
 		Color = Color3.fromRGB(128, 132, 140),
 		Material = Enum.Material.Slate,
 		Hardness = 2.0,
-		Coins = 2,
+		Coins = 0,
 		XRay = false,
 	},
 	Deepslate = {
 		Color = Color3.fromRGB(68, 73, 86),
 		Material = Enum.Material.Basalt,
 		Hardness = 2.8,
-		Coins = 4,
+		Coins = 0,
 		XRay = false,
 	},
 	WoodPlank = {
 		Color = Color3.fromRGB(138, 96, 54),
 		Material = Enum.Material.WoodPlanks,
 		Hardness = 3.0,
-		Coins = 3,
+		Coins = 0,
 		XRay = false,
 	},
 	MossStone = {
 		Color = Color3.fromRGB(84, 118, 76),
 		Material = Enum.Material.Slate,
 		Hardness = 2.2,
-		Coins = 4,
+		Coins = 0,
 		XRay = false,
 	},
 	MagmaRock = {
 		Color = Color3.fromRGB(185, 72, 24),
 		Material = Enum.Material.CrackedLava,
 		Hardness = 3.2,
-		Coins = 8,
+		Coins = 0,
 		XRay = false,
 	},
 	Coal = {

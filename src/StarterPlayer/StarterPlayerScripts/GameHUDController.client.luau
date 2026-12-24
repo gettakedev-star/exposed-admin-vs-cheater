@@ -4,6 +4,18 @@ local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local UserInputService = game:GetService("UserInputService")
 local Workspace = game:GetService("Workspace")
 local RunService = game:GetService("RunService")
+local StarterGui = game:GetService("StarterGui")
+
+-- Hide default Roblox Backpack/Tool hotbar (1, 2, 3...) — tools are auto-equipped cleanly!
+task.spawn(function()
+	for _ = 1, 10 do
+		local ok = pcall(function()
+			StarterGui:SetCoreGuiEnabled(Enum.CoreGuiType.Backpack, false)
+		end)
+		if ok then break end
+		task.wait(0.2)
+	end
+end)
 
 local localPlayer = Players.LocalPlayer
 local playerGui = localPlayer:WaitForChild("PlayerGui")
@@ -240,6 +252,186 @@ quotaText.Font = Enum.Font.GothamBold
 quotaText.TextScaled = true
 quotaText.TextXAlignment = Enum.TextXAlignment.Left
 quotaText.Parent = quotaFrame
+
+-- ============================================================
+-- 2B. 5-SLOT ORE INVENTORY BAR (Bottom-Right, Miners Only — Hidden for Admin!)
+-- ============================================================
+local MAX_INV_SLOTS = GameConfig.INVENTORY_MAX_SLOTS or 5
+local ORE_SHORT_NAMES: {[string]: string} = {
+	Coal = "COAL",
+	Iron = "IRON",
+	Gold = "GOLD",
+	Diamond = "DIAM",
+	Emerald = "EMER",
+}
+
+local inventoryFrame = Instance.new("Frame")
+inventoryFrame.Name = "OreInventoryBar"
+inventoryFrame.AnchorPoint = Vector2.new(1, 1)
+inventoryFrame.Size = UDim2.new(0, 316, 0, 96)
+inventoryFrame.Position = UDim2.new(1, -16, 1, -16)
+inventoryFrame.BackgroundColor3 = Color3.fromRGB(16, 20, 30)
+inventoryFrame.BackgroundTransparency = 0.12
+inventoryFrame.BorderSizePixel = 0
+inventoryFrame.Visible = false
+inventoryFrame.Parent = gui
+corner(inventoryFrame, 12)
+local invStroke = stroke(inventoryFrame, Color3.fromRGB(95, 195, 255), 2.2)
+
+local invTitle = Instance.new("TextLabel")
+invTitle.Name = "InvTitle"
+invTitle.Size = UDim2.new(0.68, -10, 0, 20)
+invTitle.Position = UDim2.new(0, 10, 0, 6)
+invTitle.BackgroundTransparency = 1
+invTitle.Text = "⛏️ ORE BAG  0 / 5"
+invTitle.TextColor3 = Color3.fromRGB(232, 240, 255)
+invTitle.Font = Enum.Font.FredokaOne
+invTitle.TextScaled = true
+invTitle.TextXAlignment = Enum.TextXAlignment.Left
+invTitle.Parent = inventoryFrame
+
+local invValueLbl = Instance.new("TextLabel")
+invValueLbl.Name = "InvValue"
+invValueLbl.Size = UDim2.new(0.32, -10, 0, 20)
+invValueLbl.Position = UDim2.new(0.68, 0, 0, 6)
+invValueLbl.BackgroundTransparency = 1
+invValueLbl.Text = "🪙 0"
+invValueLbl.TextColor3 = Color3.fromRGB(255, 215, 70)
+invValueLbl.Font = Enum.Font.FredokaOne
+invValueLbl.TextScaled = true
+invValueLbl.TextXAlignment = Enum.TextXAlignment.Right
+invValueLbl.Parent = inventoryFrame
+
+local invSlotsRow = Instance.new("Frame")
+invSlotsRow.Name = "SlotsRow"
+invSlotsRow.Size = UDim2.new(1, -16, 0, 58)
+invSlotsRow.Position = UDim2.new(0, 8, 0, 30)
+invSlotsRow.BackgroundTransparency = 1
+invSlotsRow.Parent = inventoryFrame
+
+local invRowLayout = Instance.new("UIListLayout")
+invRowLayout.FillDirection = Enum.FillDirection.Horizontal
+invRowLayout.HorizontalAlignment = Enum.HorizontalAlignment.Center
+invRowLayout.VerticalAlignment = Enum.VerticalAlignment.Center
+invRowLayout.Padding = UDim.new(0, 7)
+invRowLayout.Parent = invSlotsRow
+
+local invSlotRefs = {}
+for i = 1, MAX_INV_SLOTS do
+	local slot = Instance.new("Frame")
+	slot.Name = "InvSlot_" .. i
+	slot.Size = UDim2.new(0, 54, 0, 54)
+	slot.BackgroundColor3 = Color3.fromRGB(24, 28, 42)
+	slot.BorderSizePixel = 0
+	slot.Parent = invSlotsRow
+	corner(slot, 9)
+	local sst = stroke(slot, Color3.fromRGB(58, 66, 86), 1.8)
+
+	local emptyNum = Instance.new("TextLabel")
+	emptyNum.Name = "EmptyNum"
+	emptyNum.Size = UDim2.fromScale(1, 1)
+	emptyNum.BackgroundTransparency = 1
+	emptyNum.Text = tostring(i)
+	emptyNum.TextColor3 = Color3.fromRGB(72, 82, 106)
+	emptyNum.Font = Enum.Font.GothamBold
+	emptyNum.TextSize = 18
+	emptyNum.Parent = slot
+
+	local gem = Instance.new("Frame")
+	gem.Name = "OreGem"
+	gem.AnchorPoint = Vector2.new(0.5, 0.5)
+	gem.Size = UDim2.new(0, 18, 0, 18)
+	gem.Position = UDim2.new(0.5, 0, 0.32, 0)
+	gem.Rotation = 45
+	gem.BackgroundColor3 = Color3.fromRGB(48, 238, 255)
+	gem.BorderSizePixel = 0
+	gem.Visible = false
+	gem.Parent = slot
+	corner(gem, 4)
+
+	local nameLbl = Instance.new("TextLabel")
+	nameLbl.Name = "OreName"
+	nameLbl.Size = UDim2.new(1, -4, 0, 13)
+	nameLbl.Position = UDim2.new(0, 2, 0, 29)
+	nameLbl.BackgroundTransparency = 1
+	nameLbl.Text = ""
+	nameLbl.TextColor3 = Color3.new(1, 1, 1)
+	nameLbl.Font = Enum.Font.GothamBold
+	nameLbl.TextScaled = true
+	nameLbl.Visible = false
+	nameLbl.Parent = slot
+
+	local valLbl = Instance.new("TextLabel")
+	valLbl.Name = "OreVal"
+	valLbl.Size = UDim2.new(1, -4, 0, 11)
+	valLbl.Position = UDim2.new(0, 2, 1, -13)
+	valLbl.BackgroundTransparency = 1
+	valLbl.Text = ""
+	valLbl.TextColor3 = Color3.fromRGB(255, 222, 90)
+	valLbl.Font = Enum.Font.GothamBold
+	valLbl.TextScaled = true
+	valLbl.Visible = false
+	valLbl.Parent = slot
+
+	invSlotRefs[i] = {
+		Frame = slot,
+		Stroke = sst,
+		EmptyNum = emptyNum,
+		Gem = gem,
+		NameLbl = nameLbl,
+		ValLbl = valLbl,
+	}
+end
+
+local function updateInventoryUI(inv: {string}?, maxSlots: number?)
+	local items = inv or {}
+	local cap = maxSlots or MAX_INV_SLOTS
+	local count = #items
+	local totalVal = 0
+
+	for i = 1, MAX_INV_SLOTS do
+		local ref = invSlotRefs[i]
+		local oreType = items[i]
+		if oreType then
+			local def = GameConfig.BLOCKS[oreType]
+			local col = (def and (def.XRayColor or def.FleckColor or def.Color)) or Color3.fromRGB(48, 238, 255)
+			local val = (def and def.Coins) or 0
+			totalVal += val
+
+			ref.EmptyNum.Visible = false
+			ref.Gem.Visible = true
+			ref.Gem.BackgroundColor3 = col
+			ref.NameLbl.Visible = true
+			ref.NameLbl.Text = ORE_SHORT_NAMES[oreType] or string.upper(string.sub(oreType, 1, 4))
+			ref.NameLbl.TextColor3 = col
+			ref.ValLbl.Visible = true
+			ref.ValLbl.Text = "+" .. tostring(val)
+			ref.Frame.BackgroundColor3 = Color3.fromRGB(30, 36, 52)
+			ref.Stroke.Color = col
+			ref.Stroke.Thickness = 2
+		else
+			ref.EmptyNum.Visible = true
+			ref.Gem.Visible = false
+			ref.NameLbl.Visible = false
+			ref.ValLbl.Visible = false
+			ref.Frame.BackgroundColor3 = Color3.fromRGB(22, 26, 38)
+			ref.Stroke.Color = Color3.fromRGB(58, 66, 86)
+			ref.Stroke.Thickness = 1.6
+		end
+	end
+
+	local isFull = (count >= cap)
+	if isFull then
+		invTitle.Text = string.format("⚠️ FULL (%d/%d) — SHREDDER!", count, cap)
+		invTitle.TextColor3 = Color3.fromRGB(255, 195, 65)
+		invStroke.Color = Color3.fromRGB(255, 155, 40)
+	else
+		invTitle.Text = string.format("⛏️ ORE BAG  %d / %d", count, cap)
+		invTitle.TextColor3 = Color3.fromRGB(232, 240, 255)
+		invStroke.Color = (currentState.role == "CHEATER") and Color3.fromRGB(195, 85, 255) or Color3.fromRGB(65, 225, 255)
+	end
+	invValueLbl.Text = "🪙 " .. tostring(totalVal)
+end
 
 -- ============================================================
 -- 3. SLIM ADMIN TELEMETRY MINI-FEED (Top-Right, Compact & Read-Only!)
@@ -488,20 +680,23 @@ end
 
 local function doDiggerReport()
 	if currentState.role ~= "DIGGER" or currentState.phase ~= "MINING" then return end
+	local elapsed = os.clock() - lastStateSyncClock
+	local rcd = math.max(0, (currentState.reportCooldown or 0) - elapsed)
+	if rcd > 0.1 then
+		showAlert("🚩 Report on cooldown (" .. tostring(math.ceil(rcd)) .. "s)!", Color3.fromRGB(70, 74, 92))
+		return
+	end
 	local tid = localPlayer:GetAttribute("HoveredTargetId")
-	local tname = localPlayer:GetAttribute("HoveredTargetName")
 	if not tid or tid == "" then
 		for _, s in ipairs(currentState.suspects or {}) do
 			if s.id ~= currentState.myActorId then
 				tid = s.id
-				tname = s.name
 				break
 			end
 		end
 	end
 	if tid and tid ~= "" then
 		ReportSuspectRequest:FireServer(tid)
-		showAlert("🚨 REPORTED " .. tostring(tname or "Suspect") .. "!", Color3.fromRGB(225, 115, 30))
 	end
 end
 
@@ -723,7 +918,7 @@ local function rebuildAdminMiniList()
 		local t = latestTelemetryById[s.id]
 		local row = Instance.new("Frame")
 		row.Size = UDim2.new(1, 0, 0, 28)
-		row.BackgroundColor3 = (t and t.baitOres > 0) and Color3.fromRGB(110, 24, 32) or Color3.fromRGB(26, 32, 46)
+		row.BackgroundColor3 = (t and (t.baitOres > 0 or t.reportedActive)) and Color3.fromRGB(110, 24, 32) or Color3.fromRGB(26, 32, 46)
 		row.BorderSizePixel = 0
 		row.Parent = miniList
 		corner(row, 6)
@@ -733,8 +928,9 @@ local function rebuildAdminMiniList()
 		lbl.Position = UDim2.new(0, 5, 0, 0)
 		lbl.BackgroundTransparency = 1
 		if t then
-			lbl.Text = string.format("%s  💎%d ⚡%.1f B:%d", s.name, t.rareOres, t.peakBpm, t.baitOres)
-			lbl.TextColor3 = (t.baitOres > 0 or t.peakBpm >= 2.0) and Color3.fromRGB(255, 130, 110) or Color3.fromRGB(220, 232, 248)
+			local flagPrefix = t.reportedActive and "🚩" or ""
+			lbl.Text = string.format("%s%s  💎%d ⚡%.1f B:%d", flagPrefix, s.name, t.rareOres, t.peakBpm, t.baitOres)
+			lbl.TextColor3 = (t.baitOres > 0 or t.reportedActive or t.peakBpm >= 2.0) and Color3.fromRGB(255, 130, 110) or Color3.fromRGB(220, 232, 248)
 		else
 			lbl.Text = s.name .. "  (Scanning...)"
 			lbl.TextColor3 = Color3.fromRGB(175, 190, 215)
@@ -791,9 +987,15 @@ RunService.Heartbeat:Connect(function()
 			targetPill.BackgroundColor3 = Color3.fromRGB(195, 26, 36)
 		end
 	elseif hasHover and role == "DIGGER" then
+		local rcd = math.max(0, (currentState.reportCooldown or 0) - elapsed)
 		targetPill.Visible = true
-		targetPill.Text = "🚨 SUSPECT: " .. tostring(hovName) .. " — PRESS [R] TO REPORT!"
-		targetPill.BackgroundColor3 = Color3.fromRGB(205, 105, 24)
+		if rcd > 0.1 then
+			targetPill.Text = string.format("🚩 %s — REPORT READY IN %ds", tostring(hovName), math.ceil(rcd))
+			targetPill.BackgroundColor3 = Color3.fromRGB(70, 72, 88)
+		else
+			targetPill.Text = "🚩 SUSPECT: " .. tostring(hovName) .. " — PRESS [R] TO REPORT!"
+			targetPill.BackgroundColor3 = Color3.fromRGB(205, 105, 24)
+		end
 	else
 		targetPill.Visible = false
 	end
@@ -883,6 +1085,25 @@ RunService.Heartbeat:Connect(function()
 		local tr = abilitySlots.Trails
 		tr.Button.BackgroundColor3 = trailsEnabled and Color3.fromRGB(24, 68, 52) or Color3.fromRGB(22, 24, 34)
 		tr.ActiveBar.Visible = trailsEnabled
+	elseif role == "DIGGER" then
+		-- Report slot 60s cooldown sweep
+		local rp = abilitySlots.Report
+		local reportMaxCd = GameConfig.REPORT_COOLDOWN or 60
+		local rcd = math.max(0, (currentState.reportCooldown or 0) - elapsed)
+		if rcd > 0.1 then
+			rp.Overlay.Visible = true
+			rp.Overlay.Size = UDim2.fromScale(1, math.clamp(rcd / reportMaxCd, 0, 1))
+			rp.TimerLbl.Visible = true
+			rp.TimerLbl.Text = tostring(math.ceil(rcd)) .. "s"
+			rp.Stroke.Color = Color3.fromRGB(80, 76, 94)
+			rp.Button.BackgroundColor3 = Color3.fromRGB(20, 22, 32)
+		else
+			rp.Overlay.Visible = false
+			rp.TimerLbl.Visible = false
+			rp.Button.BackgroundColor3 = hasHover and Color3.fromRGB(165, 58, 28) or Color3.fromRGB(24, 30, 46)
+			rp.Stroke.Color = hasHover and Color3.fromRGB(255, 225, 70) or rp.Accent
+			rp.Stroke.Thickness = hasHover and 3.5 or 2.5
+		end
 	end
 end)
 
@@ -957,6 +1178,7 @@ GameStateSync.OnClientEvent:Connect(function(st)
 
 	adminMini.Visible = (inMining and st.role == "ADMIN")
 	quotaFrame.Visible = (inMining and (st.role == "CHEATER" or st.role == "DIGGER"))
+	inventoryFrame.Visible = (inMining and (st.role == "CHEATER" or st.role == "DIGGER"))
 
 	if quotaFrame.Visible then
 		local ratio = math.clamp((st.roundCoins or 0) / math.max(1, st.quotaTarget or 600), 0, 1)
@@ -966,6 +1188,10 @@ GameStateSync.OnClientEvent:Connect(function(st)
 		quotaStroke.Color = col
 		quotaText.Text = ((st.role == "CHEATER") and "CHEATER QUOTA: " or "DIGGER QUOTA: ")
 			.. (st.roundCoins or 0) .. " / " .. (st.quotaTarget or 600) .. " Coins"
+	end
+
+	if inventoryFrame.Visible then
+		updateInventoryUI(st.inventory, st.maxInventory)
 	end
 
 	local hearts = string.rep("❤️", math.max(0, st.adminStrikes or 0))
@@ -995,9 +1221,16 @@ end)
 
 AdminAlert.OnClientEvent:Connect(function(alert)
 	local col = Color3.fromRGB(205, 32, 42)
-	if alert.kind == "BAIT_PLACED" then col = Color3.fromRGB(135, 52, 210)
-	elseif alert.kind == "INFO" then col = Color3.fromRGB(48, 86, 165) end
-	showAlert("⚠️ " .. tostring(alert.text or ""), col)
+	local prefix = "⚠️ "
+	if alert.kind == "BAIT_PLACED" then
+		col = Color3.fromRGB(135, 52, 210)
+	elseif alert.kind == "SHRED" then
+		col = Color3.fromRGB(36, 152, 78)
+		prefix = ""
+	elseif alert.kind == "INFO" then
+		col = Color3.fromRGB(48, 86, 165)
+	end
+	showAlert(prefix .. tostring(alert.text or ""), col)
 end)
 
 TrialUpdate.OnClientEvent:Connect(function(data)
@@ -1026,4 +1259,5 @@ PlaySFX.OnClientEvent:Connect(function(sfxKey, worldPos)
 		AudioHelper.Play2D(sfxKey, 0.75)
 	end
 end)
+
 

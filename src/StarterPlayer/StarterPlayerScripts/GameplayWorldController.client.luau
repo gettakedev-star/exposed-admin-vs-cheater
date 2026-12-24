@@ -6,11 +6,13 @@ local UserInputService = game:GetService("UserInputService")
 local Workspace = game:GetService("Workspace")
 local Debris = game:GetService("Debris")
 local Lighting = game:GetService("Lighting")
+local TweenService = game:GetService("TweenService")
 
 local localPlayer = Players.LocalPlayer
 local playerGui = localPlayer:WaitForChild("PlayerGui")
 
 local GameConfig = require(ReplicatedStorage.Modules:WaitForChild("GameConfig"))
+local AudioHelper = require(ReplicatedStorage.Modules:WaitForChild("AudioHelper"))
 local Remotes = ReplicatedStorage:WaitForChild("Remotes")
 
 local MineBlockRequest   = Remotes:WaitForChild("MineBlockRequest")
@@ -32,6 +34,10 @@ xrayFolder.Parent = Workspace
 local adminVisualsFolder = Instance.new("Folder")
 adminVisualsFolder.Name = "ClientAdminVisuals"
 adminVisualsFolder.Parent = Workspace
+
+local mineVfxFolder = Instance.new("Folder")
+mineVfxFolder.Name = "ClientMineVFX"
+mineVfxFolder.Parent = Workspace
 
 -- Track direct-PlayerGui BillboardGuis cleanly so they always render and never leak
 local adminBillboards: {BillboardGui} = {}
@@ -71,6 +77,7 @@ local hoveredModel: Model? = nil
 
 UserInputService.InputBegan:Connect(function(input, gameProcessed)
 	if gameProcessed then return end
+	if localPlayer:GetAttribute("CutsceneActive") == true then return end
 	if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
 		local phase = localPlayer:GetAttribute("GamePhase")
 		local role = localPlayer:GetAttribute("GameRole")
@@ -94,7 +101,8 @@ end)
 local function getAimRay(): (Vector3?, Vector3?)
 	local cam = Workspace.CurrentCamera
 	if not cam then return nil, nil end
-	if UserInputService.PreferredInput == Enum.PreferredInput.Touch then
+	if UserInputService.PreferredInput == Enum.PreferredInput.Touch
+		or UserInputService.MouseBehavior == Enum.MouseBehavior.LockCenter then
 		local vp = cam.ViewportSize
 		local r = cam:ViewportPointToRay(vp.X * 0.5, vp.Y * 0.5)
 		return r.Origin, r.Direction
@@ -105,9 +113,9 @@ local function getAimRay(): (Vector3?, Vector3?)
 	end
 end
 
-local function getAimedMineBlock(): BasePart?
+local function getAimedMineBlock(): (BasePart?, Vector3?, Vector3?)
 	local origin, dir = getAimRay()
-	if not origin or not dir then return nil end
+	if not origin or not dir then return nil, nil, nil end
 
 	local params = RaycastParams.new()
 	params.FilterType = Enum.RaycastFilterType.Include
@@ -116,10 +124,12 @@ local function getAimedMineBlock(): BasePart?
 	local result = Workspace:Raycast(origin, dir * 60, params)
 	if result and result.Instance and result.Instance:IsA("BasePart") then
 		if result.Instance:GetAttribute("GX") then
-			return result.Instance
+			return result.Instance, result.Position, result.Normal
+		elseif result.Instance.Parent and result.Instance.Parent:IsA("BasePart") and result.Instance.Parent:GetAttribute("GX") then
+			return result.Instance.Parent, result.Position, result.Normal
 		end
 	end
-	return nil
+	return nil, nil, nil
 end
 
 -- Find hovered miner (real player OR BotMiner) under crosshair/cursor!
@@ -235,66 +245,516 @@ local function spawnCoinPopup(worldPos: Vector3, text: string, color: Color3)
 	Debris:AddItem(anchor, 1.2)
 end
 
-BlockMineFeedback.OnClientEvent:Connect(function(gx, gy, gz, hp, maxHp, broke, displayType, coins)
+-- ============================================================
+-- WEIGHTY PICKAXE IMPACT ANIMATION + HIT CHIPS/SPARKS + BLOCK SHATTER/DUST + 2s EVAPORATION
+-- ============================================================
+local toolBaseGrips: {[Tool]: CFrame} = {}
+local toolSwingSeq: {[Tool]: number} = {}
+local blockShakeSeq: {[BasePart]: number} = {}
+local cameraShakeAmp = 0
+local cameraShakeElapsed = 1
+local cameraShakeDuration = 0.11
+
+local function triggerMineCameraPunch(strength: number)
+	-- Uses Humanoid.CameraOffset (pure temporary shake, NEVER rotates or shifts Workspace.CurrentCamera!)
+	cameraShakeAmp = math.clamp(0.15 * strength, 0.08, 0.26)
+	cameraShakeElapsed = 0
+end
+
+local function scheduleEvaporatePart(part: BasePart, totalLifetime: number?)
+	local life = totalLifetime or 2.0
+	local holdTime = life * 0.48
+	local fadeTime = life - holdTime
+	Debris:AddItem(part, life + 0.35)
+
+	task.delay(holdTime, function()
+		if not part or not part.Parent then return end
+		part.Anchored = true
+		part.CanCollide = false
+		part.AssemblyLinearVelocity = Vector3.zero
+		part.AssemblyAngularVelocity = Vector3.zero
+
+		local drift = Vector3.new((math.random() - 0.5) * 0.5, 0.72 + math.random() * 0.45, (math.random() - 0.5) * 0.5)
+		local targetCF = part.CFrame + drift
+		local targetSize = part.Size * 0.22
+
+		local tw = TweenService:Create(
+			part,
+			TweenInfo.new(fadeTime, Enum.EasingStyle.Quad, Enum.EasingDirection.In),
+			{
+				Transparency = 1,
+				Size = targetSize,
+				CFrame = targetCF,
+			}
+		)
+		tw.Completed:Connect(function()
+			if part and part.Parent then
+				part:Destroy()
+			end
+		end)
+		tw:Play()
+	end)
+end
+
+local function pulseStruckBlock(gx: number, gy: number, gz: number, hitNormal: Vector3)
+	local blockName = string.format("Block_%d_%d_%d", gx, gy, gz)
+	local block = mineFolder:FindFirstChild(blockName)
+	if not block or not block:IsA("BasePart") then return end
+
+	local basePos = GameConfig.GridToWorld(gx, gy, gz)
+	local seq = (blockShakeSeq[block] or 0) + 1
+	blockShakeSeq[block] = seq
+
+	local pushDir = (hitNormal.Magnitude > 0.1) and (-hitNormal.Unit) or Vector3.new(0, -1, 0)
+	local jitter = Vector3.new((math.random() - 0.5) * 0.06, (math.random() - 0.5) * 0.06, (math.random() - 0.5) * 0.06)
+	local baseCF = CFrame.new(basePos) * block.CFrame.Rotation
+	local detailRel: {{part: BasePart, rel: CFrame}} = {}
+	for _, ch in block:GetChildren() do
+		if ch:IsA("BasePart") then
+			table.insert(detailRel, {part = ch, rel = block.CFrame:ToObjectSpace(ch.CFrame)})
+		end
+	end
+
+	local function applyCF(cf: CFrame)
+		block.CFrame = cf
+		for _, d in ipairs(detailRel) do
+			if d.part.Parent == block then
+				d.part.CFrame = cf * d.rel
+			end
+		end
+	end
+
+	task.spawn(function()
+		if block.Parent and blockShakeSeq[block] == seq then
+			applyCF(CFrame.new(basePos + pushDir * 0.12 + jitter) * baseCF.Rotation)
+		end
+		task.wait(0.035)
+		if block.Parent and blockShakeSeq[block] == seq then
+			applyCF(CFrame.new(basePos - pushDir * 0.04) * baseCF.Rotation)
+		end
+		task.wait(0.03)
+		if block.Parent and blockShakeSeq[block] == seq then
+			applyCF(baseCF)
+		end
+	end)
+end
+
+local function playPickaxeSwing(minerPlayer: Player?, fastMode: boolean, broke: boolean)
+	if not minerPlayer or not minerPlayer.Character then return end
+
+	local pickTool: Tool? = nil
+	for _, child in minerPlayer.Character:GetChildren() do
+		if child:IsA("Tool") then
+			pickTool = child
+			break
+		end
+	end
+	if not pickTool then return end
+
+	if not toolBaseGrips[pickTool] then
+		toolBaseGrips[pickTool] = pickTool.Grip
+		pickTool.Destroying:Connect(function()
+			toolBaseGrips[pickTool] = nil
+			toolSwingSeq[pickTool] = nil
+		end)
+	end
+
+	local origGrip = toolBaseGrips[pickTool]
+	local seq = (toolSwingSeq[pickTool] or 0) + 1
+	toolSwingSeq[pickTool] = seq
+
+	local speedScale = fastMode and 0.48 or 1.0
+	local windupPose = origGrip * CFrame.new(0, 0.30, 0.28) * CFrame.Angles(math.rad(48), math.rad(-4), math.rad(-14))
+	local impactPose = origGrip * CFrame.new(0, -0.34, -0.84) * CFrame.Angles(math.rad(-96), math.rad(8), math.rad(16))
+	local bouncePose = origGrip * CFrame.new(0, -0.18, -0.58) * CFrame.Angles(math.rad(-74), math.rad(4), math.rad(10))
+
+	task.spawn(function()
+		local windSteps = fastMode and 2 or 3
+		for i = 1, windSteps do
+			if not pickTool or not pickTool.Parent or toolSwingSeq[pickTool] ~= seq then return end
+			local t = i / windSteps
+			pickTool.Grip = origGrip:Lerp(windupPose, 1 - (1 - t) * (1 - t))
+			task.wait(0.014 * speedScale)
+		end
+
+		local strikeSteps = fastMode and 2 or 3
+		for i = 1, strikeSteps do
+			if not pickTool or not pickTool.Parent or toolSwingSeq[pickTool] ~= seq then return end
+			local t = i / strikeSteps
+			pickTool.Grip = windupPose:Lerp(impactPose, t * t)
+			task.wait(0.012 * speedScale)
+		end
+
+		if not pickTool or not pickTool.Parent or toolSwingSeq[pickTool] ~= seq then return end
+		pickTool.Grip = impactPose
+		if minerPlayer == localPlayer then
+			triggerMineCameraPunch(broke and 1.35 or 0.85)
+		end
+		task.wait(fastMode and 0.014 or 0.032)
+
+		if not pickTool or not pickTool.Parent or toolSwingSeq[pickTool] ~= seq then return end
+		pickTool.Grip = bouncePose
+		task.wait(fastMode and 0.016 or 0.032)
+
+		local recSteps = fastMode and 3 or 5
+		for i = 1, recSteps do
+			if not pickTool or not pickTool.Parent or toolSwingSeq[pickTool] ~= seq then return end
+			local t = i / recSteps
+			local ease = 1 - (1 - t) * (1 - t)
+			pickTool.Grip = bouncePose:Lerp(origGrip, ease)
+			task.wait(0.016 * speedScale)
+		end
+
+		if pickTool and pickTool.Parent and toolSwingSeq[pickTool] == seq then
+			pickTool.Grip = origGrip
+		end
+	end)
+end
+
+local function spawnHitChipAndSparkVFX(hitPos: Vector3, hitNormal: Vector3, displayType: string)
+	local def = GameConfig.BLOCKS[displayType]
+	local baseCol = (def and def.Color) or Color3.fromRGB(128, 132, 140)
+	local fleckCol = (def and def.FleckColor) or baseCol
+	local mat = (def and def.Material) or Enum.Material.Slate
+	local isOre = def and def.IsOre == true
+	local isRare = def and def.IsRare == true
+	local norm = (hitNormal.Magnitude > 0.1) and hitNormal.Unit or Vector3.new(0, 1, 0)
+	local spawnOrigin = hitPos + norm * 0.18
+
+	local chipCount = isOre and 6 or 5
+	for i = 1, chipCount do
+		local chip = Instance.new("Part")
+		chip.Name = "HitChip"
+		chip.Size = Vector3.new(0.20 + math.random() * 0.22, 0.18 + math.random() * 0.22, 0.20 + math.random() * 0.22)
+		local useFleck = isOre and (i % 2 == 0)
+		chip.Color = useFleck and fleckCol or baseCol
+		chip.Material = (useFleck and isRare) and Enum.Material.Neon or mat
+		chip.TopSurface = Enum.SurfaceType.Smooth
+		chip.BottomSurface = Enum.SurfaceType.Smooth
+		chip.CanCollide = true
+		chip.CanQuery = false
+		chip.CanTouch = false
+		chip.Massless = true
+		chip.CastShadow = false
+		chip.CFrame = CFrame.new(
+			spawnOrigin + Vector3.new((math.random() - 0.5) * 0.65, (math.random() - 0.5) * 0.65, (math.random() - 0.5) * 0.65)
+		) * CFrame.Angles(math.random() * 6, math.random() * 6, math.random() * 6)
+
+		local spread = Vector3.new((math.random() - 0.5) * 1.1, 0.35 + math.random() * 0.75, (math.random() - 0.5) * 1.1)
+		local launchDir = (norm + spread * 0.85).Unit
+		chip.AssemblyLinearVelocity = launchDir * (6.5 + math.random() * 7.5)
+		chip.AssemblyAngularVelocity = Vector3.new(math.random(-14, 14), math.random(-14, 14), math.random(-14, 14))
+		chip.Parent = mineVfxFolder
+		scheduleEvaporatePart(chip, 2.0)
+	end
+
+	local emitterPart = Instance.new("Part")
+	emitterPart.Name = "HitSparkEmitter"
+	emitterPart.Anchored = true
+	emitterPart.CanCollide = false
+	emitterPart.CanQuery = false
+	emitterPart.CanTouch = false
+	emitterPart.Transparency = 1
+	emitterPart.Size = Vector3.new(0.2, 0.2, 0.2)
+	emitterPart.CFrame = CFrame.lookAt(spawnOrigin, spawnOrigin + norm)
+	emitterPart.Parent = mineVfxFolder
+	Debris:AddItem(emitterPart, 2.3)
+
+	local sparkColor = isRare and ColorSequence.new({
+		ColorSequenceKeypoint.new(0, Color3.fromRGB(255, 252, 225)),
+		ColorSequenceKeypoint.new(0.45, fleckCol),
+		ColorSequenceKeypoint.new(1, Color3.fromRGB(255, 165, 55)),
+	}) or ColorSequence.new({
+		ColorSequenceKeypoint.new(0, Color3.fromRGB(255, 250, 205)),
+		ColorSequenceKeypoint.new(0.5, Color3.fromRGB(255, 190, 70)),
+		ColorSequenceKeypoint.new(1, Color3.fromRGB(255, 95, 25)),
+	})
+
+	local sparks = Instance.new("ParticleEmitter")
+	sparks.Name = "ImpactSparks"
+	sparks.EmissionDirection = Enum.NormalId.Front
+	sparks.Color = sparkColor
+	sparks.LightEmission = 1
+	sparks.LightInfluence = 0
+	sparks.Size = NumberSequence.new({
+		NumberSequenceKeypoint.new(0, 0.20),
+		NumberSequenceKeypoint.new(0.5, 0.11),
+		NumberSequenceKeypoint.new(1, 0),
+	})
+	sparks.Transparency = NumberSequence.new({
+		NumberSequenceKeypoint.new(0, 0),
+		NumberSequenceKeypoint.new(0.65, 0.15),
+		NumberSequenceKeypoint.new(1, 1),
+	})
+	sparks.Lifetime = NumberRange.new(0.25, 0.55)
+	sparks.Speed = NumberRange.new(10, 22)
+	sparks.SpreadAngle = Vector2.new(68, 68)
+	sparks.Acceleration = Vector3.new(0, -34, 0)
+	sparks.Drag = 1.8
+	sparks.Rate = 0
+	sparks.Parent = emitterPart
+	sparks:Emit(9)
+
+	local dustCol = baseCol:Lerp(Color3.fromRGB(210, 206, 198), 0.45)
+	local hitDust = Instance.new("ParticleEmitter")
+	hitDust.Name = "ImpactDust"
+	hitDust.EmissionDirection = Enum.NormalId.Front
+	hitDust.Color = ColorSequence.new(dustCol)
+	hitDust.Size = NumberSequence.new({
+		NumberSequenceKeypoint.new(0, 0.45),
+		NumberSequenceKeypoint.new(0.5, 1.35),
+		NumberSequenceKeypoint.new(1, 1.95),
+	})
+	hitDust.Transparency = NumberSequence.new({
+		NumberSequenceKeypoint.new(0, 0.45),
+		NumberSequenceKeypoint.new(0.55, 0.72),
+		NumberSequenceKeypoint.new(1, 1),
+	})
+	hitDust.Lifetime = NumberRange.new(1.1, 1.95)
+	hitDust.Speed = NumberRange.new(2, 5.5)
+	hitDust.SpreadAngle = Vector2.new(60, 60)
+	hitDust.Acceleration = Vector3.new(0, 1.1, 0)
+	hitDust.Drag = 3.2
+	hitDust.RotSpeed = NumberRange.new(-45, 45)
+	hitDust.Rate = 0
+	hitDust.Parent = emitterPart
+	hitDust:Emit(5)
+
+	for _ = 1, 2 do
+		local sp = Instance.new("Part")
+		sp.Name = "HitSparkChip"
+		sp.Size = Vector3.new(0.10, 0.10, 0.30)
+		sp.Color = isRare and fleckCol or Color3.fromRGB(255, 212, 92)
+		sp.Material = Enum.Material.Neon
+		sp.CanCollide = true
+		sp.CanQuery = false
+		sp.CanTouch = false
+		sp.Massless = true
+		sp.CastShadow = false
+		sp.CFrame = CFrame.new(spawnOrigin)
+		local dir = (norm + Vector3.new((math.random() - 0.5) * 1.4, 0.25 + math.random() * 0.8, (math.random() - 0.5) * 1.4)).Unit
+		sp.AssemblyLinearVelocity = dir * (12 + math.random() * 10)
+		sp.AssemblyAngularVelocity = Vector3.new(math.random(-22, 22), math.random(-22, 22), math.random(-22, 22))
+		sp.Parent = mineVfxFolder
+		scheduleEvaporatePart(sp, 0.65)
+	end
+end
+
+local function spawnBlockBreakVFX(worldPos: Vector3, displayType: string)
+	local def = GameConfig.BLOCKS[displayType]
+	local baseCol = (def and def.Color) or Color3.fromRGB(128, 132, 140)
+	local fleckCol = (def and def.FleckColor) or baseCol
+	local mat = (def and def.Material) or Enum.Material.Slate
+	local isOre = def and def.IsOre == true
+	local isRare = def and def.IsRare == true
+
+	local offsets = {
+		Vector3.new(-0.95, -0.95, -0.95), Vector3.new( 0.95, -0.95, -0.95),
+		Vector3.new(-0.95,  0.95, -0.95), Vector3.new( 0.95,  0.95, -0.95),
+		Vector3.new(-0.95, -0.95,  0.95), Vector3.new( 0.95, -0.95,  0.95),
+		Vector3.new(-0.95,  0.95,  0.95), Vector3.new( 0.95,  0.95,  0.95),
+		Vector3.new( 0.0,   0.45,  0.0),  Vector3.new( 0.0,  -0.55,  0.0),
+		Vector3.new( 0.65,  0.0,  -0.45), Vector3.new(-0.65,  0.0,   0.45),
+		Vector3.new(-0.45,  0.35, -0.55), Vector3.new( 0.45, -0.35,  0.55),
+	}
+
+	for i, off in ipairs(offsets) do
+		local chunk = Instance.new("Part")
+		chunk.Name = "BrokenBlockChunk"
+		local big = (i <= 8)
+		local sz = big and (0.68 + math.random() * 0.44) or (0.34 + math.random() * 0.28)
+		chunk.Size = Vector3.new(
+			sz * (0.85 + math.random() * 0.3),
+			sz * (0.80 + math.random() * 0.35),
+			sz * (0.85 + math.random() * 0.3)
+		)
+		local useFleck = isOre and (i % 2 == 1)
+		chunk.Color = useFleck and fleckCol or baseCol
+		chunk.Material = (useFleck and isRare) and Enum.Material.Neon or mat
+		chunk.TopSurface = Enum.SurfaceType.Smooth
+		chunk.BottomSurface = Enum.SurfaceType.Smooth
+		chunk.CanCollide = true
+		chunk.CanQuery = false
+		chunk.CanTouch = false
+		chunk.Massless = true
+		chunk.CastShadow = false
+
+		local jitter = Vector3.new((math.random() - 0.5) * 0.5, (math.random() - 0.5) * 0.5, (math.random() - 0.5) * 0.5)
+		local spawnPos = worldPos + off + jitter
+		chunk.CFrame = CFrame.new(spawnPos) * CFrame.Angles(math.random() * 6, math.random() * 6, math.random() * 6)
+
+		local outward = (off.Magnitude > 0.1) and off.Unit or Vector3.new(math.random() - 0.5, 0.5, math.random() - 0.5).Unit
+		chunk.AssemblyLinearVelocity = outward * (4.5 + math.random() * 7.5) + Vector3.new(0, 3.5 + math.random() * 6.5, 0)
+		chunk.AssemblyAngularVelocity = Vector3.new(math.random(-12, 12), math.random(-12, 12), math.random(-12, 12))
+		chunk.Parent = mineVfxFolder
+		scheduleEvaporatePart(chunk, 2.0)
+	end
+
+	local emitterPart = Instance.new("Part")
+	emitterPart.Name = "BreakDustEmitter"
+	emitterPart.Anchored = true
+	emitterPart.CanCollide = false
+	emitterPart.CanQuery = false
+	emitterPart.CanTouch = false
+	emitterPart.Transparency = 1
+	emitterPart.Size = Vector3.new(2.4, 2.4, 2.4)
+	emitterPart.Position = worldPos
+	emitterPart.Parent = mineVfxFolder
+	Debris:AddItem(emitterPart, 2.35)
+
+	local dustCol = baseCol:Lerp(Color3.fromRGB(206, 202, 194), 0.48)
+	local dust = Instance.new("ParticleEmitter")
+	dust.Name = "BreakDustCloud"
+	dust.Shape = Enum.ParticleEmitterShape.Box
+	dust.Color = ColorSequence.new(dustCol)
+	dust.Size = NumberSequence.new({
+		NumberSequenceKeypoint.new(0, 0.9),
+		NumberSequenceKeypoint.new(0.45, 2.6),
+		NumberSequenceKeypoint.new(1, 3.6),
+	})
+	dust.Transparency = NumberSequence.new({
+		NumberSequenceKeypoint.new(0, 0.36),
+		NumberSequenceKeypoint.new(0.55, 0.65),
+		NumberSequenceKeypoint.new(1, 1),
+	})
+	dust.Lifetime = NumberRange.new(1.6, 2.05)
+	dust.Speed = NumberRange.new(1.5, 5.5)
+	dust.SpreadAngle = Vector2.new(180, 180)
+	dust.Acceleration = Vector3.new(0, 1.5, 0)
+	dust.Drag = 3.4
+	dust.RotSpeed = NumberRange.new(-35, 35)
+	dust.Rotation = NumberRange.new(0, 360)
+	dust.Rate = 0
+	dust.Parent = emitterPart
+	dust:Emit(16)
+
+	local vapor = Instance.new("ParticleEmitter")
+	vapor.Name = "EvaporatingGrit"
+	vapor.Shape = Enum.ParticleEmitterShape.Box
+	vapor.Color = ColorSequence.new(isOre and fleckCol or dustCol)
+	vapor.LightEmission = isRare and 0.9 or 0.15
+	vapor.Size = NumberSequence.new({
+		NumberSequenceKeypoint.new(0, 0.24),
+		NumberSequenceKeypoint.new(0.6, 0.16),
+		NumberSequenceKeypoint.new(1, 0),
+	})
+	vapor.Transparency = NumberSequence.new({
+		NumberSequenceKeypoint.new(0, 0.08),
+		NumberSequenceKeypoint.new(0.6, 0.45),
+		NumberSequenceKeypoint.new(1, 1),
+	})
+	vapor.Lifetime = NumberRange.new(1.5, 2.0)
+	vapor.Speed = NumberRange.new(2.5, 8.5)
+	vapor.SpreadAngle = Vector2.new(180, 180)
+	vapor.Acceleration = Vector3.new(0, 2.2, 0)
+	vapor.Drag = 2.6
+	vapor.Rate = 0
+	vapor.Parent = emitterPart
+	vapor:Emit(isRare and 18 or 12)
+end
+
+BlockMineFeedback.OnClientEvent:Connect(function(minerPlayer, gx, gy, gz, hp, maxHp, broke, displayType, coins, storedOre, invCount, hitPos, hitNormal, fastMode)
 	local wp = GameConfig.GridToWorld(gx, gy, gz)
-	if broke and coins > 0 then
-		local def = GameConfig.BLOCKS[displayType]
-		local col = (def and def.FleckColor) or Color3.fromRGB(255, 220, 85)
-		local prefix = (def and def.IsRare) and "💎 " or "+"
-		spawnCoinPopup(wp, prefix .. tostring(coins) .. " Coins", col)
+	local cam = Workspace.CurrentCamera
+	local nearCam = (not cam) or ((cam.CFrame.Position - wp).Magnitude <= 95)
+
+	if nearCam then
+		if minerPlayer then
+			playPickaxeSwing(minerPlayer, fastMode == true, broke == true)
+		end
+
+		local norm = (typeof(hitNormal) == "Vector3" and hitNormal.Magnitude > 0.1) and hitNormal.Unit or Vector3.new(0, 1, 0)
+		local impactPos = (typeof(hitPos) == "Vector3") and hitPos or (wp + norm * (GameConfig.BLOCK_SIZE * 0.5))
+
+		if broke then
+			spawnHitChipAndSparkVFX(impactPos, norm, displayType)
+			spawnBlockBreakVFX(wp, displayType)
+		else
+			pulseStruckBlock(gx, gy, gz, norm)
+			spawnHitChipAndSparkVFX(impactPos, norm, displayType)
+		end
+	end
+
+	if minerPlayer == localPlayer then
+		if broke and storedOre then
+			local def = GameConfig.BLOCKS[displayType]
+			local col = (def and (def.XRayColor or def.FleckColor)) or Color3.fromRGB(255, 220, 85)
+			local prefix = (def and def.IsRare) and "💎 " or "⛏️ "
+			local maxSlots = GameConfig.INVENTORY_MAX_SLOTS or 5
+			spawnCoinPopup(wp, string.format("%s+1 %s (%d/%d)", prefix, tostring(displayType), invCount or 1, maxSlots), col)
+		elseif broke and coins and coins > 0 then
+			local def = GameConfig.BLOCKS[displayType]
+			local col = (def and def.FleckColor) or Color3.fromRGB(255, 220, 85)
+			local prefix = (def and def.IsRare) and "💎 " or "+"
+			spawnCoinPopup(wp, prefix .. tostring(coins) .. " Coins", col)
+		end
 	end
 end)
 
 -- ============================================================
--- COMFORTABLE, NON-INTRUSIVE RESOURCE HIGHLIGHTING (Cheater X-Ray Pulse & Admin Nearby Vision)
--- Sleek small inner crystal cores + subtle transparent outlines so mining & navigation stay 100% clear!
+-- FULL-BLOCK RESOURCE X-RAY WITH SMOOTH PER-BLOCK DISTANCE FADE
+-- Full block BoxHandleAdornments (no 31-Highlight limit!):
+-- Cheater: fades smoothly to minimum highlight at 10 blocks; Admin: fades smoothly to minimum highlight at 15 blocks!
 -- ============================================================
+local XRAY_BLOCK_SIZE = GameConfig.BLOCK_SIZE - 0.04
 local XRAY_STYLES = {
-	Diamond = {Fill = Color3.fromRGB(45, 240, 255),  Outline = Color3.fromRGB(130, 250, 255), FillTrans = 0.86, OutlineTrans = 0.14},
-	Emerald = {Fill = Color3.fromRGB(45, 255, 125),  Outline = Color3.fromRGB(145, 255, 185), FillTrans = 0.86, OutlineTrans = 0.14},
-	Gold    = {Fill = Color3.fromRGB(255, 204, 48),  Outline = Color3.fromRGB(255, 232, 120), FillTrans = 0.89, OutlineTrans = 0.24},
-	Iron    = {Fill = Color3.fromRGB(228, 178, 138), Outline = Color3.fromRGB(245, 212, 185), FillTrans = 0.93, OutlineTrans = 0.48},
-	Coal    = {Fill = Color3.fromRGB(115, 122, 138), Outline = Color3.fromRGB(185, 194, 210), FillTrans = 0.96, OutlineTrans = 0.62},
+	Diamond = {Fill = Color3.fromRGB(45, 240, 255),  NearTrans = 0.28, FarTrans = 0.88, ZIndex = 5},
+	Emerald = {Fill = Color3.fromRGB(45, 255, 125),  NearTrans = 0.28, FarTrans = 0.88, ZIndex = 5},
+	Gold    = {Fill = Color3.fromRGB(255, 204, 48),  NearTrans = 0.34, FarTrans = 0.90, ZIndex = 4},
+	Iron    = {Fill = Color3.fromRGB(228, 178, 138), NearTrans = 0.56, FarTrans = 0.93, ZIndex = 2},
+	Coal    = {Fill = Color3.fromRGB(130, 138, 155), NearTrans = 0.68, FarTrans = 0.95, ZIndex = 1},
 }
 
 local wasXRayActive = false
-local oreBucketModels: {[string]: Model} = {}
-local activeOreProxies: {[string]: {part: Part, oreType: string}} = {}
+local activeOreProxies: {[string]: {part: Part, adorn: BoxHandleAdornment, oreType: string, pos: Vector3}} = {}
 
 local function clearAllXRayProxies()
 	for _, entry in pairs(activeOreProxies) do
+		if entry.adorn and entry.adorn.Parent then
+			entry.adorn:Destroy()
+		end
 		if entry.part and entry.part.Parent then
 			entry.part:Destroy()
 		end
 	end
 	table.clear(activeOreProxies)
-	for _, m in pairs(oreBucketModels) do
-		if m then m:Destroy() end
-	end
-	table.clear(oreBucketModels)
 	xrayFolder:ClearAllChildren()
 end
 
-local function rebuildBucketHighlight(oreType: string)
-	local m = oreBucketModels[oreType]
-	local style = XRAY_STYLES[oreType]
-	if not m or not style then return end
+local function getXRayOriginAndMaxBlocks(): (Vector3?, number)
+	local role = localPlayer:GetAttribute("GameRole")
+	local maxBlocks = (role == "ADMIN")
+		and (GameConfig.XRAY_FADE_BLOCKS_ADMIN or 15)
+		or (GameConfig.XRAY_FADE_BLOCKS_CHEATER or 10)
+	local char = localPlayer.Character
+	local hrp = char and char:FindFirstChild("HumanoidRootPart")
+	if hrp and hrp:IsA("BasePart") then
+		return hrp.Position, maxBlocks
+	end
+	local cam = Workspace.CurrentCamera
+	if cam then
+		return cam.CFrame.Position, maxBlocks
+	end
+	return nil, maxBlocks
+end
 
-	local oldHl = m:FindFirstChildOfClass("Highlight")
-	if oldHl then oldHl:Destroy() end
+local function applyXRayDistanceFade(entry: {adorn: BoxHandleAdornment, oreType: string, pos: Vector3}, originPos: Vector3?, maxBlocks: number)
+	local style = XRAY_STYLES[entry.oreType]
+	if not style or not entry.adorn then return end
+	if not originPos then
+		entry.adorn.Transparency = style.NearTrans
+		return
+	end
+	local distBlocks = (entry.pos - originPos).Magnitude / GameConfig.BLOCK_SIZE
+	local t = math.clamp((distBlocks - 1) / math.max(1, maxBlocks - 1), 0, 1)
+	entry.adorn.Transparency = style.NearTrans + (style.FarTrans - style.NearTrans) * t
+end
 
-	if m:FindFirstChildWhichIsA("BasePart") then
-		m.Parent = xrayFolder
-		local hl = Instance.new("Highlight")
-		hl.Adornee = m
-		hl.FillColor = style.Fill
-		hl.OutlineColor = style.Outline
-		hl.FillTransparency = style.FillTrans
-		hl.OutlineTransparency = style.OutlineTrans
-		hl.DepthMode = Enum.HighlightDepthMode.AlwaysOnTop
-		hl.Parent = m
-	else
-		m.Parent = nil
+local function updateAllXRayDistanceFades()
+	if next(activeOreProxies) == nil then return end
+	local originPos, maxBlocks = getXRayOriginAndMaxBlocks()
+	for _, entry in pairs(activeOreProxies) do
+		applyXRayDistanceFade(entry, originPos, maxBlocks)
 	end
 end
 
@@ -338,7 +798,6 @@ XRaySync.OnClientEvent:Connect(function(ores)
 		return
 	end
 
-	-- Only fire the expanding radar pulse when Cheater activates X-Ray (not continuously for Admin!)
 	if not wasXRayActive then
 		wasXRayActive = true
 		if localPlayer:GetAttribute("GameRole") == "CHEATER" then
@@ -346,7 +805,6 @@ XRaySync.OnClientEvent:Connect(function(ores)
 		end
 	end
 
-	-- Incremental key-based diffing: zero flicker & zero unnecessary instance churn as Admin/Cheater moves!
 	local incoming: {[string]: {pos: Vector3, oreType: string}} = {}
 	for _, o in ipairs(ores) do
 		local t = XRAY_STYLES[o.oreType] and o.oreType or "Diamond"
@@ -354,55 +812,53 @@ XRaySync.OnClientEvent:Connect(function(ores)
 		incoming[k] = {pos = o.pos, oreType = t}
 	end
 
-	local dirtyBuckets: {[string]: boolean} = {}
-
-	-- 1. Remove ores that left range, were mined, or changed type
 	for k, existing in pairs(activeOreProxies) do
 		local inc = incoming[k]
 		if (not inc) or (inc.oreType ~= existing.oreType) then
+			if existing.adorn and existing.adorn.Parent then
+				existing.adorn:Destroy()
+			end
 			if existing.part and existing.part.Parent then
 				existing.part:Destroy()
 			end
-			dirtyBuckets[existing.oreType] = true
 			activeOreProxies[k] = nil
 		end
 	end
 
-	-- 2. Add newly discovered ores entering range
+	local originPos, maxBlocks = getXRayOriginAndMaxBlocks()
+
 	for k, inc in pairs(incoming) do
 		if not activeOreProxies[k] then
 			local oreType = inc.oreType
 			local style = XRAY_STYLES[oreType]
-			local m = oreBucketModels[oreType]
-			if not m then
-				m = Instance.new("Model")
-				m.Name = "XRay_" .. oreType
-				oreBucketModels[oreType] = m
-			end
 
 			local proxy = Instance.new("Part")
-			proxy.Name = "Ore_" .. k
+			proxy.Name = "Ore_" .. oreType .. "_" .. k
 			proxy.Anchored = true
 			proxy.CanCollide = false
 			proxy.CanQuery = false
 			proxy.CanTouch = false
 			proxy.CastShadow = false
-			proxy.Transparency = 0 -- MUST be 0 (opaque) so Roblox AlwaysOnTop Highlight always draws it!
-			proxy.Color = style.Fill
-			proxy.Material = Enum.Material.SmoothPlastic
-			-- Sleek 1.85 inner core gives crisp spacing between blocks so walls & tunnels stay completely readable!
-			proxy.Size = Vector3.new(1.85, 1.85, 1.85)
+			proxy.Transparency = 1
+			proxy.Size = Vector3.new(XRAY_BLOCK_SIZE, XRAY_BLOCK_SIZE, XRAY_BLOCK_SIZE)
 			proxy.Position = inc.pos
-			proxy.Parent = m
+			proxy.Parent = xrayFolder
 
-			activeOreProxies[k] = {part = proxy, oreType = oreType}
-			dirtyBuckets[oreType] = true
+			local adorn = Instance.new("BoxHandleAdornment")
+			adorn.Name = "XRayBox"
+			adorn.Adornee = proxy
+			adorn.Size = Vector3.new(XRAY_BLOCK_SIZE, XRAY_BLOCK_SIZE, XRAY_BLOCK_SIZE)
+			adorn.Color3 = style.Fill
+			adorn.Shading = Enum.AdornShading.XRay
+			adorn.AdornCullingMode = Enum.AdornCullingMode.Never
+			adorn.ZIndex = style.ZIndex
+			adorn.Transparency = style.FarTrans
+			adorn.Parent = proxy
+
+			local entry = {part = proxy, adorn = adorn, oreType = oreType, pos = inc.pos}
+			applyXRayDistanceFade(entry, originPos, maxBlocks)
+			activeOreProxies[k] = entry
 		end
-	end
-
-	-- 3. Rebind Highlight only on buckets whose children changed
-	for oreType in pairs(dirtyBuckets) do
-		rebuildBucketHighlight(oreType)
 	end
 end)
 
@@ -522,14 +978,20 @@ local TRAIL_COLORS = {
 	Color3.fromRGB(255, 95, 95),
 }
 
--- Track bait-flagged suspect IDs so Admin's through-wall player silhouettes turn red!
+-- Track bait-flagged and player-reported suspect IDs so Admin's through-wall silhouettes & red aura highlight them!
 local baitFlaggedActors: {[string]: boolean} = {}
+local reportedActors: {[string]: number} = {}
 local adminEspHighlights: {[Model]: Highlight} = {}
+local adminReportAuras: {[Model]: BasePart} = {}
 
 local function clearAdminPlayerESP()
 	for model, hl in pairs(adminEspHighlights) do
 		if hl and hl.Parent then hl:Destroy() end
 		adminEspHighlights[model] = nil
+	end
+	for model, aura in pairs(adminReportAuras) do
+		if aura and aura.Parent then aura:Destroy() end
+		adminReportAuras[model] = nil
 	end
 end
 
@@ -541,33 +1003,50 @@ local function updateAdminPlayerESP(activeHoverModel: Model?)
 		return
 	end
 
-	local validModels: {[Model]: {id: string, isBaitFlagged: boolean}} = {}
+	local validModels: {[Model]: {id: string, isBaitFlagged: boolean, isReported: boolean, root: BasePart}} = {}
 
-	-- All alive Bot Miners
 	for _, botModel in botsFolder:GetChildren() do
-		if botModel:IsA("Model") and botModel:FindFirstChild("HumanoidRootPart") then
+		local root = botModel:IsA("Model") and botModel:FindFirstChild("HumanoidRootPart")
+		if root and root:IsA("BasePart") then
 			local aid = tostring(botModel:GetAttribute("ActorId") or "")
-			validModels[botModel] = {id = aid, isBaitFlagged = (baitFlaggedActors[aid] == true)}
+			validModels[botModel] = {
+				id = aid,
+				isBaitFlagged = (baitFlaggedActors[aid] == true),
+				isReported = ((reportedActors[aid] or 0) > 0),
+				root = root,
+			}
 		end
 	end
 
-	-- All other real human players
 	for _, p in ipairs(Players:GetPlayers()) do
-		if p ~= localPlayer and p.Character and p.Character:FindFirstChild("HumanoidRootPart") then
+		local root = (p ~= localPlayer and p.Character) and p.Character:FindFirstChild("HumanoidRootPart")
+		if root and root:IsA("BasePart") then
 			local aid = "P_" .. p.UserId
-			validModels[p.Character] = {id = aid, isBaitFlagged = (baitFlaggedActors[aid] == true)}
+			validModels[p.Character] = {
+				id = aid,
+				isBaitFlagged = (baitFlaggedActors[aid] == true),
+				isReported = ((reportedActors[aid] or 0) > 0),
+				root = root,
+			}
 		end
 	end
 
-	-- Remove stale highlights
 	for model, hl in pairs(adminEspHighlights) do
 		if not validModels[model] or not model.Parent then
 			if hl and hl.Parent then hl:Destroy() end
 			adminEspHighlights[model] = nil
 		end
 	end
+	for model, aura in pairs(adminReportAuras) do
+		local info = validModels[model]
+		if not info or not info.isReported or not model.Parent then
+			if aura and aura.Parent then aura:Destroy() end
+			adminReportAuras[model] = nil
+		end
+	end
 
-	-- Create or update subtle crisp AlwaysOnTop player silhouette Highlights!
+	local pulse = 0.5 + 0.5 * math.sin(os.clock() * 5.5)
+
 	for model, info in pairs(validModels) do
 		local hl = adminEspHighlights[model]
 		if not hl or not hl.Parent then
@@ -579,12 +1058,16 @@ local function updateAdminPlayerESP(activeHoverModel: Model?)
 			adminEspHighlights[model] = hl
 		end
 
-		-- Step aside when hoverHighlight is actively targeting this character (prevents double-highlight!)
 		if model == activeHoverModel then
 			hl.Enabled = false
 		else
 			hl.Enabled = true
-			if info.isBaitFlagged then
+			if info.isReported then
+				hl.FillColor = Color3.fromRGB(255, 24, 34)
+				hl.OutlineColor = Color3.fromRGB(255, 110, 115)
+				hl.FillTransparency = 0.34 + pulse * 0.14
+				hl.OutlineTransparency = 0
+			elseif info.isBaitFlagged then
 				hl.FillColor = Color3.fromRGB(255, 48, 58)
 				hl.OutlineColor = Color3.fromRGB(255, 215, 70)
 				hl.FillTransparency = 0.58
@@ -596,6 +1079,35 @@ local function updateAdminPlayerESP(activeHoverModel: Model?)
 				hl.OutlineTransparency = 0.08
 			end
 		end
+
+		if info.isReported then
+			local aura = adminReportAuras[model]
+			if not aura or not aura.Parent then
+				aura = Instance.new("Part")
+				aura.Name = "AdminReportedRedAura"
+				aura.Shape = Enum.PartType.Ball
+				aura.Anchored = true
+				aura.CanCollide = false
+				aura.CanQuery = false
+				aura.CanTouch = false
+				aura.CastShadow = false
+				aura.Material = Enum.Material.Neon
+				aura.Color = Color3.fromRGB(255, 28, 38)
+				aura.Transparency = 0.72
+				aura.Size = Vector3.new(6.8, 6.8, 6.8)
+				local pl = Instance.new("PointLight")
+				pl.Color = Color3.fromRGB(255, 38, 45)
+				pl.Brightness = 1.4
+				pl.Range = 14
+				pl.Parent = aura
+				aura.Parent = Workspace
+				adminReportAuras[model] = aura
+			end
+			local sz = 6.4 + pulse * 0.9
+			aura.Size = Vector3.new(sz, sz, sz)
+			aura.Transparency = 0.72 + pulse * 0.12
+			aura.Position = info.root.Position
+		end
 	end
 end
 
@@ -603,15 +1115,20 @@ AdminTelemetrySync.OnClientEvent:Connect(function(data)
 	adminVisualsFolder:ClearAllChildren()
 	clearAdminBillboards()
 	table.clear(baitFlaggedActors)
+	table.clear(reportedActors)
 	if localPlayer:GetAttribute("GameRole") ~= "ADMIN" or localPlayer:GetAttribute("GamePhase") ~= "MINING" then
 		return
 	end
 
 	local showTrails = localPlayer:GetAttribute("AdminTrailsEnabled") ~= false
 
-	-- 1. Suspect Telemetry Tags + Breadcrumb Mining Trails
 	for idx, a in ipairs(data.actors or {}) do
 		local tCol = TRAIL_COLORS[((idx - 1) % #TRAIL_COLORS) + 1]
+		local isReported = (a.reportedActive == true) and ((a.reportedLeft or 0) > 0)
+		if isReported then
+			reportedActors[a.id] = a.reportedLeft
+			tCol = Color3.fromRGB(255, 32, 42)
+		end
 		if a.baitOres > 0 then
 			tCol = Color3.fromRGB(255, 45, 55)
 			baitFlaggedActors[a.id] = true
@@ -638,7 +1155,7 @@ AdminTelemetrySync.OnClientEvent:Connect(function(data)
 
 			local bg = Instance.new("Frame")
 			bg.Size = UDim2.fromScale(1, 1)
-			bg.BackgroundColor3 = (a.baitOres > 0) and Color3.fromRGB(145, 18, 28) or Color3.fromRGB(16, 20, 30)
+			bg.BackgroundColor3 = (a.baitOres > 0 or isReported) and Color3.fromRGB(145, 18, 28) or Color3.fromRGB(16, 20, 30)
 			bg.BackgroundTransparency = 0.2
 			bg.BorderSizePixel = 0
 			bg.Parent = bb
@@ -654,6 +1171,46 @@ AdminTelemetrySync.OnClientEvent:Connect(function(data)
 			lbl.Font = Enum.Font.GothamBold
 			lbl.TextScaled = true
 			lbl.Parent = bg
+
+			if isReported then
+				local flagAnchor = Instance.new("Part")
+				flagAnchor.Anchored = true
+				flagAnchor.CanCollide = false
+				flagAnchor.CanQuery = false
+				flagAnchor.Transparency = 1
+				flagAnchor.Size = Vector3.new(1, 1, 1)
+				flagAnchor.Position = a.pos + Vector3.new(0, 9.2, 0)
+				flagAnchor.Parent = adminVisualsFolder
+
+				local flagBb = Instance.new("BillboardGui")
+				flagBb.Name = "AdminReportFlag"
+				flagBb.Adornee = flagAnchor
+				flagBb.Size = UDim2.fromOffset(146, 36)
+				flagBb.AlwaysOnTop = true
+				flagBb.MaxDistance = 180
+				flagBb.Parent = playerGui
+				table.insert(adminBillboards, flagBb)
+
+				local flagBg = Instance.new("Frame")
+				flagBg.Size = UDim2.fromScale(1, 1)
+				flagBg.BackgroundColor3 = Color3.fromRGB(195, 22, 32)
+				flagBg.BackgroundTransparency = 0.08
+				flagBg.BorderSizePixel = 0
+				flagBg.Parent = flagBb
+				local fuc = Instance.new("UICorner") fuc.CornerRadius = UDim.new(0, 9) fuc.Parent = flagBg
+				local fst = Instance.new("UIStroke") fst.Color = Color3.fromRGB(255, 215, 75) fst.Thickness = 2.5 fst.Parent = flagBg
+
+				local flagLbl = Instance.new("TextLabel")
+				flagLbl.Size = UDim2.fromScale(0.92, 0.88)
+				flagLbl.Position = UDim2.fromScale(0.04, 0.06)
+				flagLbl.BackgroundTransparency = 1
+				flagLbl.Text = string.format("🚩 REPORTED (%ds)", a.reportedLeft or 0)
+				flagLbl.TextColor3 = Color3.new(1, 1, 1)
+				flagLbl.TextStrokeTransparency = 0.15
+				flagLbl.Font = Enum.Font.FredokaOne
+				flagLbl.TextScaled = true
+				flagLbl.Parent = flagBg
+			end
 		end
 
 		if showTrails and a.trail then
@@ -709,7 +1266,7 @@ AdminTelemetrySync.OnClientEvent:Connect(function(data)
 				bp.Transparency = 0 -- Opaque so AlwaysOnTop Highlight always draws!
 				bp.Color = Color3.fromRGB(255, 50, 225)
 				bp.Material = Enum.Material.SmoothPlastic
-				bp.Size = Vector3.new(2.3, 2.3, 2.3)
+				bp.Size = Vector3.new(XRAY_BLOCK_SIZE, XRAY_BLOCK_SIZE, XRAY_BLOCK_SIZE)
 				bp.Position = pos
 				bp.Parent = baitModel
 				totalParts += 1
@@ -911,7 +1468,458 @@ local function ensureFlightMovers(hrp: BasePart): (LinearVelocity, AlignOrientat
 	return flightVel :: LinearVelocity, flightOri :: AlignOrientation
 end
 
+local cachedRotorA: Model? = nil
+local cachedRotorB: Model? = nil
+local rotorBaseA: CFrame? = nil
+local rotorBaseB: CFrame? = nil
+local rotorAngle = 0
+
+local function updateShredderRotors(dt: number)
+	if not cachedRotorA or not cachedRotorA.Parent or not cachedRotorB or not cachedRotorB.Parent then
+		cachedRotorA = nil
+		cachedRotorB = nil
+		rotorBaseA = nil
+		rotorBaseB = nil
+		local arch = mineFolder:FindFirstChild("MineArchitecture")
+		local shredder = arch and arch:FindFirstChild("OreShredder")
+		if shredder then
+			local ra = shredder:FindFirstChild("RotorA")
+			local rb = shredder:FindFirstChild("RotorB")
+			if ra and ra:IsA("Model") and ra.PrimaryPart and rb and rb:IsA("Model") and rb.PrimaryPart then
+				cachedRotorA = ra
+				cachedRotorB = rb
+				rotorBaseA = ra:GetPivot()
+				rotorBaseB = rb:GetPivot()
+			end
+		end
+	end
+	if cachedRotorA and cachedRotorB and rotorBaseA and rotorBaseB then
+		rotorAngle = (rotorAngle + dt * 2.2) % (math.pi * 2)
+		cachedRotorA:PivotTo(rotorBaseA * CFrame.Angles(rotorAngle, 0, 0))
+		cachedRotorB:PivotTo(rotorBaseB * CFrame.Angles(-rotorAngle, 0, 0))
+	end
+end
+
+-- ============================================================
+-- ROUND START INTRO CUTSCENE (3rd-Person Side Character Shot -> Role Reveal -> Smooth Evaporation -> Fly Into 1st Person!)
+-- ============================================================
+local cutsceneActive = false
+local cutsceneSeq = 0
+local cutsceneStartClock = 0
+local cutsceneFlyStartCF: CFrame? = nil
+local cutsceneGui: ScreenGui? = nil
+local cutsceneRoleShown = false
+local cutsceneEvapStarted = false
+local cutsceneRoleName = "DIGGER"
+local adminFirstPersonHoldUntil = 0
+
+local ROLE_INTRO_META: {[string]: {title: string, subtitle: string, color: Color3, sfx: string}} = {
+	ADMIN = {
+		title = "🛡️ ADMIN",
+		subtitle = "WATCH THE MINERS. CATCH THE CHEATER!",
+		color = Color3.fromRGB(255, 78, 86),
+		sfx = "RareBell",
+	},
+	CHEATER = {
+		title = "💀 CHEATER",
+		subtitle = "USE CHEATS SECRETLY. REACH THE QUOTA!",
+		color = Color3.fromRGB(205, 105, 255),
+		sfx = "AlertBeep",
+	},
+	DIGGER = {
+		title = "⛏️ DIGGER",
+		subtitle = "MINE ORES, SHRED FOR POINTS & REPORT THE CHEATER!",
+		color = Color3.fromRGB(65, 225, 255),
+		sfx = "RareBell",
+	},
+}
+
+local CUTSCENE_SIDE_END = 1.15
+local CUTSCENE_ROLE_END = 2.60
+local CUTSCENE_TOTAL    = 3.70
+local cutsceneRefs: any = nil
+
+local function setCharLocalFade(char: Model?, alpha: number)
+	if not char then return end
+	for _, d in char:GetDescendants() do
+		if d:IsA("BasePart") and not d:FindFirstAncestorOfClass("Tool") then
+			if d.Name ~= "HumanoidRootPart" then
+				d.LocalTransparencyModifier = alpha
+			end
+		end
+	end
+end
+
+local function cleanupCutscene(restoreCamera: boolean)
+	cutsceneActive = false
+	cutsceneFlyStartCF = nil
+	cutsceneRoleShown = false
+	cutsceneEvapStarted = false
+	cutsceneRefs = nil
+	localPlayer:SetAttribute("CutsceneActive", false)
+	if cutsceneGui and cutsceneGui.Parent then
+		cutsceneGui:Destroy()
+	end
+	cutsceneGui = nil
+	setCharLocalFade(localPlayer.Character, 0)
+	if restoreCamera then
+		local cam = Workspace.CurrentCamera
+		if cam then
+			cam.CameraType = Enum.CameraType.Custom
+		end
+	end
+end
+
+local function startRoundIntroCutscene(role: string)
+	cleanupCutscene(false)
+	cutsceneSeq += 1
+	cutsceneActive = true
+	cutsceneStartClock = os.clock()
+	cutsceneFlyStartCF = nil
+	cutsceneRoleShown = false
+	cutsceneEvapStarted = false
+	cutsceneRoleName = role
+	isMiningHeld = false
+	localPlayer:SetAttribute("CutsceneActive", true)
+
+	local meta = ROLE_INTRO_META[role] or ROLE_INTRO_META.DIGGER
+
+	local sg = Instance.new("ScreenGui")
+	sg.Name = "RoundIntroCutscene"
+	sg.IgnoreGuiInset = true
+	sg.ResetOnSpawn = false
+	sg.DisplayOrder = 30
+	sg.Parent = playerGui
+	cutsceneGui = sg
+
+	local topLetter = Instance.new("Frame")
+	topLetter.Size = UDim2.new(1, 0, 0, 48)
+	topLetter.Position = UDim2.new(0, 0, 0, -48)
+	topLetter.BackgroundColor3 = Color3.fromRGB(8, 10, 16)
+	topLetter.BackgroundTransparency = 0.15
+	topLetter.BorderSizePixel = 0
+	topLetter.Parent = sg
+
+	local botLetter = Instance.new("Frame")
+	botLetter.AnchorPoint = Vector2.new(0, 1)
+	botLetter.Size = UDim2.new(1, 0, 0, 48)
+	botLetter.Position = UDim2.new(0, 0, 1, 48)
+	botLetter.BackgroundColor3 = Color3.fromRGB(8, 10, 16)
+	botLetter.BackgroundTransparency = 0.15
+	botLetter.BorderSizePixel = 0
+	botLetter.Parent = sg
+
+	TweenService:Create(topLetter, TweenInfo.new(0.45, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
+		Position = UDim2.new(0, 0, 0, 0),
+	}):Play()
+	TweenService:Create(botLetter, TweenInfo.new(0.45, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
+		Position = UDim2.new(0, 0, 1, 0),
+	}):Play()
+
+	local card = Instance.new("Frame")
+	card.Name = "RoleRevealCard"
+	card.AnchorPoint = Vector2.new(0.5, 0.5)
+	card.Position = UDim2.new(0.5, 0, 0.44, 0)
+	card.Size = UDim2.new(0, 560, 0, 148)
+	card.BackgroundColor3 = Color3.fromRGB(12, 16, 26)
+	card.BackgroundTransparency = 1
+	card.BorderSizePixel = 0
+	card.Visible = false
+	card.Parent = sg
+	local cardCorner = Instance.new("UICorner")
+	cardCorner.CornerRadius = UDim.new(0, 18)
+	cardCorner.Parent = card
+	local cardStroke = Instance.new("UIStroke")
+	cardStroke.Color = meta.color
+	cardStroke.Thickness = 3
+	cardStroke.Transparency = 1
+	cardStroke.Parent = card
+	local cardScale = Instance.new("UIScale")
+	cardScale.Scale = 0.78
+	cardScale.Parent = card
+
+	local roleHeader = Instance.new("TextLabel")
+	roleHeader.Size = UDim2.new(1, -24, 0, 22)
+	roleHeader.Position = UDim2.new(0, 12, 0, 12)
+	roleHeader.BackgroundTransparency = 1
+	roleHeader.Text = "YOUR ROLE"
+	roleHeader.TextColor3 = Color3.fromRGB(190, 204, 230)
+	roleHeader.TextTransparency = 1
+	roleHeader.Font = Enum.Font.GothamBold
+	roleHeader.TextScaled = true
+	roleHeader.Parent = card
+
+	local roleTitle = Instance.new("TextLabel")
+	roleTitle.Size = UDim2.new(1, -24, 0, 66)
+	roleTitle.Position = UDim2.new(0, 12, 0, 34)
+	roleTitle.BackgroundTransparency = 1
+	roleTitle.Text = meta.title
+	roleTitle.TextColor3 = meta.color
+	roleTitle.TextTransparency = 1
+	roleTitle.TextStrokeColor3 = Color3.fromRGB(8, 10, 16)
+	roleTitle.TextStrokeTransparency = 1
+	roleTitle.Font = Enum.Font.FredokaOne
+	roleTitle.TextScaled = true
+	roleTitle.Parent = card
+
+	local accentLine = Instance.new("Frame")
+	accentLine.AnchorPoint = Vector2.new(0.5, 0)
+	accentLine.Size = UDim2.new(0.05, 0, 0, 3)
+	accentLine.Position = UDim2.new(0.5, 0, 0, 104)
+	accentLine.BackgroundColor3 = meta.color
+	accentLine.BackgroundTransparency = 1
+	accentLine.BorderSizePixel = 0
+	accentLine.Parent = card
+
+	local roleSub = Instance.new("TextLabel")
+	roleSub.Size = UDim2.new(1, -30, 0, 24)
+	roleSub.Position = UDim2.new(0, 15, 0, 114)
+	roleSub.BackgroundTransparency = 1
+	roleSub.Text = meta.subtitle
+	roleSub.TextColor3 = Color3.fromRGB(238, 244, 255)
+	roleSub.TextTransparency = 1
+	roleSub.TextStrokeTransparency = 1
+	roleSub.Font = Enum.Font.GothamBold
+	roleSub.TextScaled = true
+	roleSub.Parent = card
+
+	cutsceneRefs = {
+		topLetter = topLetter,
+		botLetter = botLetter,
+		card = card,
+		cardStroke = cardStroke,
+		cardScale = cardScale,
+		roleHeader = roleHeader,
+		roleTitle = roleTitle,
+		accentLine = accentLine,
+		roleSub = roleSub,
+		meta = meta,
+	}
+
+	localPlayer.CameraMode = Enum.CameraMode.Classic
+	local cam = Workspace.CurrentCamera
+	if cam then
+		cam.CameraType = Enum.CameraType.Scriptable
+	end
+end
+
+local function computeSideOrbitCF(char: Model, hrp: BasePart, elapsed: number): CFrame
+	local lookTarget = hrp.Position + Vector3.new(0, 1.35, 0)
+	local p = math.clamp(elapsed / CUTSCENE_ROLE_END, 0, 1)
+	local ease = 1 - (1 - p) * (1 - p)
+	local angleRad = math.rad(54 - 74 * ease)
+	local dist = 8.0 - 1.9 * ease
+	local height = 1.45 - 0.25 * ease
+
+	local fwd = hrp.CFrame.LookVector
+	local flatFwd = Vector3.new(fwd.X, 0, fwd.Z)
+	if flatFwd.Magnitude < 0.05 then flatFwd = Vector3.new(0, 0, -1) else flatFwd = flatFwd.Unit end
+	local flatRight = flatFwd:Cross(Vector3.new(0, 1, 0)).Unit
+
+	local offsetDir = (flatFwd * math.cos(angleRad) + flatRight * math.sin(angleRad)).Unit
+	local desiredPos = lookTarget + offsetDir * dist + Vector3.new(0, height, 0)
+
+	local rayVec = desiredPos - lookTarget
+	local params = RaycastParams.new()
+	params.FilterType = Enum.RaycastFilterType.Exclude
+	params.FilterDescendantsInstances = {char, xrayFolder, mineVfxFolder, adminVisualsFolder}
+	local hit = Workspace:Raycast(lookTarget, rayVec, params)
+	if hit then
+		desiredPos = hit.Position - rayVec.Unit * 0.75
+	end
+
+	return CFrame.lookAt(desiredPos, lookTarget)
+end
+
+local function stepRoundIntroCutscene(phase: string?, role: string?, char: Model?, hrp: BasePart?)
+	if not cutsceneActive then return end
+	if phase ~= "MINING" or not char or not hrp then
+		cleanupCutscene(true)
+		return
+	end
+
+	local cam = Workspace.CurrentCamera
+	if not cam then return end
+	cam.CameraType = Enum.CameraType.Scriptable
+
+	local elapsed = os.clock() - cutsceneStartClock
+
+	if not cutsceneRoleShown and elapsed >= CUTSCENE_SIDE_END and cutsceneRefs then
+		cutsceneRoleShown = true
+		local r = cutsceneRefs
+		r.card.Visible = true
+		pcall(function() AudioHelper.Play2D(r.meta.sfx, 0.65) end)
+
+		local inInfo = TweenInfo.new(0.40, Enum.EasingStyle.Back, Enum.EasingDirection.Out)
+		local fadeInfo = TweenInfo.new(0.36, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
+		TweenService:Create(r.cardScale, inInfo, {Scale = 1}):Play()
+		TweenService:Create(r.card, fadeInfo, {BackgroundTransparency = 0.22}):Play()
+		TweenService:Create(r.cardStroke, fadeInfo, {Transparency = 0.08}):Play()
+		TweenService:Create(r.roleHeader, fadeInfo, {TextTransparency = 0.1}):Play()
+		TweenService:Create(r.roleTitle, fadeInfo, {TextTransparency = 0, TextStrokeTransparency = 0.15}):Play()
+		TweenService:Create(r.roleSub, fadeInfo, {TextTransparency = 0.05, TextStrokeTransparency = 0.45}):Play()
+		TweenService:Create(r.accentLine, TweenInfo.new(0.45, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
+			BackgroundTransparency = 0.1,
+			Size = UDim2.new(0.68, 0, 0, 3),
+		}):Play()
+	end
+
+	if not cutsceneEvapStarted and elapsed >= CUTSCENE_ROLE_END and cutsceneRefs then
+		cutsceneEvapStarted = true
+		cutsceneFlyStartCF = cam.CFrame
+		local r = cutsceneRefs
+		local evapInfo = TweenInfo.new(0.88, Enum.EasingStyle.Quad, Enum.EasingDirection.In)
+		TweenService:Create(r.card, evapInfo, {
+			BackgroundTransparency = 1,
+			Position = UDim2.new(0.5, 0, 0.44, -36),
+		}):Play()
+		TweenService:Create(r.cardScale, evapInfo, {Scale = 1.14}):Play()
+		TweenService:Create(r.cardStroke, evapInfo, {Transparency = 1}):Play()
+		TweenService:Create(r.roleHeader, evapInfo, {TextTransparency = 1}):Play()
+		TweenService:Create(r.roleTitle, evapInfo, {TextTransparency = 1, TextStrokeTransparency = 1}):Play()
+		TweenService:Create(r.roleSub, evapInfo, {TextTransparency = 1, TextStrokeTransparency = 1}):Play()
+		TweenService:Create(r.accentLine, evapInfo, {BackgroundTransparency = 1, Size = UDim2.new(0.92, 0, 0, 2)}):Play()
+
+		local barOut = TweenInfo.new(0.65, Enum.EasingStyle.Quad, Enum.EasingDirection.In)
+		TweenService:Create(r.topLetter, barOut, {Position = UDim2.new(0, 0, 0, -48), BackgroundTransparency = 1}):Play()
+		TweenService:Create(r.botLetter, barOut, {Position = UDim2.new(0, 0, 1, 48), BackgroundTransparency = 1}):Play()
+	end
+
+	local head = char:FindFirstChild("Head")
+	local eyePos = (head and head:IsA("BasePart")) and head.Position or (hrp.Position + Vector3.new(0, 1.5, 0))
+	local flatLook = Vector3.new(hrp.CFrame.LookVector.X, 0, hrp.CFrame.LookVector.Z)
+	if flatLook.Magnitude < 0.05 then flatLook = Vector3.new(0, 0, -1) else flatLook = flatLook.Unit end
+	local firstPersonCF = CFrame.lookAt(eyePos, eyePos + flatLook * 12)
+
+	if elapsed < CUTSCENE_ROLE_END then
+		cam.CFrame = computeSideOrbitCF(char, hrp, elapsed)
+	elseif elapsed < CUTSCENE_TOTAL then
+		local t = math.clamp((elapsed - CUTSCENE_ROLE_END) / (CUTSCENE_TOTAL - CUTSCENE_ROLE_END), 0, 1)
+		local ease = (t < 0.5) and (4 * t * t * t) or (1 - math.pow(-2 * t + 2, 3) / 2)
+		local startCF = cutsceneFlyStartCF or computeSideOrbitCF(char, hrp, CUTSCENE_ROLE_END)
+		cam.CFrame = startCF:Lerp(firstPersonCF, ease)
+		if t > 0.68 then
+			setCharLocalFade(char, math.clamp((t - 0.68) / 0.25, 0, 1))
+		end
+	else
+		cam.CFrame = firstPersonCF
+		cleanupCutscene(true)
+		if role ~= "ADMIN" then
+			localPlayer.CameraMode = Enum.CameraMode.LockFirstPerson
+			localPlayer.CameraMinZoomDistance = 0.5
+			localPlayer.CameraMaxZoomDistance = 0.5
+		else
+			localPlayer.CameraMode = Enum.CameraMode.Classic
+			localPlayer.CameraMinZoomDistance = 0.5
+			localPlayer.CameraMaxZoomDistance = 0.5
+			adminFirstPersonHoldUntil = os.clock() + 0.15
+		end
+	end
+end
+
+-- ============================================================
+-- ADMIN GHOST / VANISH SEE-THROUGH WALL VISION (Client-Only LocalTransparencyModifier!)
+-- ============================================================
+local GHOST_FAR_TRANS = 0.78
+local GHOST_NEAR_TRANS = 0.94
+local GHOST_ORE_DETAIL_TRANS = 0.22
+local GHOST_NEAR_RADIUS = 22
+
+local ghostVisionActive = false
+local ghostNearParts: {[BasePart]: boolean} = {}
+local lastGhostNearUpdate = 0
+local lastGhostCamPos: Vector3? = nil
+
+local function isGhostSeeThroughPart(inst: Instance): boolean
+	if not inst:IsA("BasePart") then return false end
+	if string.sub(inst.Name, 1, 5) == "Vault" then return false end
+	if inst:FindFirstAncestor("OreShredder") then return false end
+	if inst:GetAttribute("GX") ~= nil then return true end
+	if inst.Name == "OreDetail" then return true end
+	if inst.Parent and inst.Parent.Name == "StartZonePlatform" then return true end
+	if inst.Name == "HubCornerColumn" or string.sub(inst.Name, 1, 4) == "Arch" or string.sub(inst.Name, 1, 5) == "Brace" or string.sub(inst.Name, 1, 5) == "Spire" then
+		return true
+	end
+	return false
+end
+
+local function applyGhostBaseTransparency(part: BasePart)
+	if part.Name == "OreDetail" then
+		part.LocalTransparencyModifier = GHOST_ORE_DETAIL_TRANS
+	else
+		part.LocalTransparencyModifier = GHOST_FAR_TRANS
+	end
+end
+
+mineFolder.DescendantAdded:Connect(function(desc)
+	if ghostVisionActive and isGhostSeeThroughPart(desc) then
+		applyGhostBaseTransparency(desc :: BasePart)
+	end
+end)
+
+local function setAdminGhostVision(enabled: boolean)
+	if ghostVisionActive == enabled then return end
+	ghostVisionActive = enabled
+	table.clear(ghostNearParts)
+	lastGhostCamPos = nil
+
+	if enabled then
+		for _, desc in mineFolder:GetDescendants() do
+			if isGhostSeeThroughPart(desc) then
+				applyGhostBaseTransparency(desc :: BasePart)
+			end
+		end
+	else
+		for _, desc in mineFolder:GetDescendants() do
+			if desc:IsA("BasePart") and desc.LocalTransparencyModifier ~= 0 then
+				desc.LocalTransparencyModifier = 0
+			end
+		end
+	end
+end
+
+local function updateAdminGhostNearCamera()
+	if not ghostVisionActive then return end
+	local cam = Workspace.CurrentCamera
+	if not cam then return end
+
+	local now = os.clock()
+	local camPos = cam.CFrame.Position
+	if lastGhostCamPos and (camPos - lastGhostCamPos).Magnitude < 1.2 and (now - lastGhostNearUpdate) < 0.14 then
+		return
+	end
+	lastGhostNearUpdate = now
+	lastGhostCamPos = camPos
+
+	local params = OverlapParams.new()
+	params.FilterType = Enum.RaycastFilterType.Include
+	params.FilterDescendantsInstances = {mineFolder}
+
+	local nearby = Workspace:GetPartBoundsInRadius(camPos, GHOST_NEAR_RADIUS, params)
+	local newNear: {[BasePart]: boolean} = {}
+
+	for _, part in ipairs(nearby) do
+		if isGhostSeeThroughPart(part) then
+			newNear[part] = true
+			if part.Name == "OreDetail" then
+				part.LocalTransparencyModifier = 0.45
+			else
+				part.LocalTransparencyModifier = GHOST_NEAR_TRANS
+			end
+		end
+	end
+
+	for part in pairs(ghostNearParts) do
+		if not newNear[part] and part.Parent then
+			applyGhostBaseTransparency(part)
+		end
+	end
+	ghostNearParts = newNear
+end
+
 RunService.RenderStepped:Connect(function(dt)
+	updateShredderRotors(dt)
+
 	local phase = localPlayer:GetAttribute("GamePhase")
 	local role  = localPlayer:GetAttribute("GameRole")
 	local vanished = localPlayer:GetAttribute("AdminVanished") == true
@@ -919,24 +1927,65 @@ RunService.RenderStepped:Connect(function(dt)
 	local hrp = char and char:FindFirstChild("HumanoidRootPart")
 	local hum = char and char:FindFirstChildOfClass("Humanoid")
 
-	-- Snap camera nicely when entering Mining or Trial, and adapt Underground Cave Atmosphere & Zoom!
+	-- Trigger Round Start Intro Cutscene when entering a brand new round (NOT returning from Trial!)
+	if phase == "MINING" and lastPhaseSeen ~= "MINING" and lastPhaseSeen ~= "TRIAL" then
+		if role == "ADMIN" or role == "CHEATER" or role == "DIGGER" then
+			startRoundIntroCutscene(role)
+		end
+	elseif phase ~= "MINING" and cutsceneActive then
+		cleanupCutscene(true)
+	end
+
+	if cutsceneActive then
+		stepRoundIntroCutscene(phase, role, char, hrp)
+	end
+
+	-- Zero-drift pickaxe impact shake via Humanoid.CameraOffset (always returns to exact Vector3.zero, never tilts camera!)
+	if hum then
+		if cameraShakeElapsed < cameraShakeDuration and cameraShakeAmp > 0.001 then
+			cameraShakeElapsed += dt
+			local t = math.clamp(cameraShakeElapsed / cameraShakeDuration, 0, 1)
+			local env = (1 - t) * (1 - t)
+			local sx = math.sin(cameraShakeElapsed * 72) * cameraShakeAmp * env * 0.65
+			local sy = math.cos(cameraShakeElapsed * 58) * cameraShakeAmp * env
+			hum.CameraOffset = Vector3.new(sx, sy, 0)
+		elseif hum.CameraOffset ~= Vector3.zero then
+			hum.CameraOffset = Vector3.zero
+			cameraShakeAmp = 0
+		end
+	end
+
+	-- Underground Cave Atmosphere & Camera Perspective Rules:
+	-- Lobby / Round End -> 3rd person allowed; Active Round (Mining & Trial) -> strictly 1st person for everyone EXCEPT Admin!
 	local undergroundNow = (phase == "MINING" and hrp ~= nil and hrp.Position.Y < 5)
 	setUndergroundAmbiance(undergroundNow)
-	if undergroundNow then
-		local desiredMaxZoom = vanished and 24 or 14
+
+	local inActiveRound = (phase == "MINING" or phase == "TRIAL")
+	local forceFirstPerson = inActiveRound and (role == "CHEATER" or role == "DIGGER") and (not cutsceneActive)
+
+	if forceFirstPerson then
+		if localPlayer.CameraMode ~= Enum.CameraMode.LockFirstPerson then
+			localPlayer.CameraMode = Enum.CameraMode.LockFirstPerson
+		end
+		if localPlayer.CameraMinZoomDistance ~= 0.5 then
+			localPlayer.CameraMinZoomDistance = 0.5
+		end
+		if localPlayer.CameraMaxZoomDistance ~= 0.5 then
+			localPlayer.CameraMaxZoomDistance = 0.5
+		end
+	elseif not cutsceneActive then
+		if localPlayer.CameraMode ~= Enum.CameraMode.Classic then
+			localPlayer.CameraMode = Enum.CameraMode.Classic
+		end
+		if localPlayer.CameraMinZoomDistance ~= 0.5 then
+			localPlayer.CameraMinZoomDistance = 0.5
+		end
+		local desiredMaxZoom = undergroundNow and (vanished and 24 or 14) or 45
+		if role == "ADMIN" and os.clock() < adminFirstPersonHoldUntil then
+			desiredMaxZoom = 0.5
+		end
 		if localPlayer.CameraMaxZoomDistance ~= desiredMaxZoom then
 			localPlayer.CameraMaxZoomDistance = desiredMaxZoom
-		end
-		if lastPhaseSeen ~= "MINING" and hrp then
-			-- Pull camera cleanly inside the procedural shaft right on round start!
-			localPlayer.CameraMinZoomDistance = 8
-			task.delay(0.1, function()
-				localPlayer.CameraMinZoomDistance = 0.5
-			end)
-		end
-	else
-		if localPlayer.CameraMaxZoomDistance ~= 45 then
-			localPlayer.CameraMaxZoomDistance = 45
 		end
 	end
 
@@ -945,8 +1994,15 @@ RunService.RenderStepped:Connect(function(dt)
 		if cam and hrp then
 			task.delay(0.12, function()
 				if localPlayer:GetAttribute("GamePhase") == "TRIAL" and Workspace.CurrentCamera and hrp.Parent then
-					local eyePos = hrp.Position + Vector3.new(0, 5, 11)
-					Workspace.CurrentCamera.CFrame = CFrame.lookAt(eyePos, GameConfig.COURT_CENTER + Vector3.new(0, 7, -8))
+					local curRole = localPlayer:GetAttribute("GameRole")
+					if curRole == "CHEATER" or curRole == "DIGGER" then
+						local head = char and char:FindFirstChild("Head")
+						local eyePos = (head and head:IsA("BasePart")) and head.Position or (hrp.Position + Vector3.new(0, 1.5, 0))
+						Workspace.CurrentCamera.CFrame = CFrame.lookAt(eyePos, GameConfig.COURT_CENTER + Vector3.new(0, 5, 0))
+					else
+						local eyePos = hrp.Position + Vector3.new(0, 5, 11)
+						Workspace.CurrentCamera.CFrame = CFrame.lookAt(eyePos, GameConfig.COURT_CENTER + Vector3.new(0, 7, -8))
+					end
 				end
 			end)
 		end
@@ -986,6 +2042,9 @@ RunService.RenderStepped:Connect(function(dt)
 	-- 1b. Admin Through-Wall Player Silhouettes (AlwaysOnTop ESP on all miners!)
 	updateAdminPlayerESP(hoveredModel)
 
+	-- 1b-2. Smooth Per-Block Distance Fade on Active X-Ray / Resource Highlights
+	updateAllXRayDistanceFades()
+
 	-- 1c. Live Admin Position Heartbeat (keeps server ore scanning & attack checks 100% synced while walking or flying!)
 	if phase == "MINING" and role == "ADMIN" and hrp then
 		local now = os.clock()
@@ -999,9 +2058,11 @@ RunService.RenderStepped:Connect(function(dt)
 		lastSyncedAdminPos = nil
 	end
 
-	-- 2. Admin Vanish Smooth 3D Noclip Flight (Unanchored LinearVelocity so client-to-server physics replication stays live!)
-	local shouldFly = (phase == "MINING" and role == "ADMIN" and vanished and hrp and hum)
+	-- 2. Admin Vanish Smooth 3D Noclip Flight + See-Through Ghost Vision!
+	local shouldFly = (phase == "MINING" and role == "ADMIN" and vanished and hrp ~= nil and hum ~= nil)
+	setAdminGhostVision(shouldFly)
 	if shouldFly then
+		updateAdminGhostNearCamera()
 		wasFlying = true
 		hum.PlatformStand = true
 		hrp.Anchored = false
@@ -1085,9 +2146,9 @@ RunService.RenderStepped:Connect(function(dt)
 	end
 
 	-- 3. Mining Block Highlight & Hold-to-Mine
-	local canMine = (phase == "MINING" and (role == "CHEATER" or role == "DIGGER") and hrp)
+	local canMine = (phase == "MINING" and (role == "CHEATER" or role == "DIGGER") and hrp and not cutsceneActive)
 	if canMine then
-		local target = getAimedMineBlock()
+		local target, hitPos, hitNormal = getAimedMineBlock()
 		if target then
 			local maxRange = (localPlayer:GetAttribute("CheatSpeedReach") == true)
 				and GameConfig.REACH_MINING_RANGE or GameConfig.BASE_MINING_RANGE
@@ -1105,7 +2166,7 @@ RunService.RenderStepped:Connect(function(dt)
 					local gy = target:GetAttribute("GY")
 					local gz = target:GetAttribute("GZ")
 					if gx and gy and gz then
-						MineBlockRequest:FireServer(gx, gy, gz)
+						MineBlockRequest:FireServer(gx, gy, gz, hitPos, hitNormal)
 					end
 				end
 			end
@@ -1116,4 +2177,5 @@ RunService.RenderStepped:Connect(function(dt)
 		selBox.Adornee = nil
 	end
 end)
+
 

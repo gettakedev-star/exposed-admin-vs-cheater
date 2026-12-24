@@ -33,6 +33,8 @@ local activeBots: {[string]: BotRecord} = {}
 local runningLoop = false
 local onBotMineCallback: ((bot: BotRecord, result: any, usedFastMine: boolean) -> ())? = nil
 local onBotMoveCallback: ((bot: BotRecord, pos: Vector3) -> ())? = nil
+local getBotInvCountCallback: ((bot: BotRecord) -> number)? = nil
+local onBotDepositCallback: ((bot: BotRecord) -> ())? = nil
 
 local function makeWelded(parent: Instance, root: BasePart, name: string, size: Vector3, offset: CFrame, color: Color3, mat: Enum.Material?)
 	local p = Instance.new("Part")
@@ -122,10 +124,12 @@ function BotMinerService.ClearBots()
 	botsFolder:ClearAllChildren()
 end
 
-function BotMinerService.SpawnBots(count: number, needBotCheater: boolean, spawns: {Vector3}, onMine, onMove)
+function BotMinerService.SpawnBots(count: number, needBotCheater: boolean, spawns: {Vector3}, onMine, onMove, getInvCount, onDeposit)
 	BotMinerService.ClearBots()
 	onBotMineCallback = onMine
 	onBotMoveCallback = onMove
+	getBotInvCountCallback = getInvCount
+	onBotDepositCallback = onDeposit
 
 	local cheaterIndex = needBotCheater and math.random(1, math.max(1, count)) or -1
 
@@ -163,9 +167,24 @@ function BotMinerService.SpawnBots(count: number, needBotCheater: boolean, spawn
 					local gx, gy, gz = GameConfig.WorldToGrid(pos)
 					local preferDir = bot.WanderDir
 					local usedFastMine = false
+					local invCount = getBotInvCountCallback and getBotInvCountCallback(bot) or 0
+					local bagFull = (invCount >= (GameConfig.INVENTORY_MAX_SLOTS or 5))
+					local returningToShredder = false
+					local shredPos = VoxelMineService.GetShredderPosition()
 
-					-- Cheater Bot uses X-Ray to aim straight toward hidden Diamonds or Admin Bait Ores!
-					if bot.IsCheater then
+					-- If bot's 5-slot ore bag is full, walk/tunnel back to the Central Shredder and deposit!
+					if bagFull then
+						local toShred = shredPos - pos
+						if toShred.Magnitude <= 11 then
+							if onBotDepositCallback then
+								onBotDepositCallback(bot)
+							end
+							continue
+						else
+							returningToShredder = true
+							preferDir = toShred.Unit
+						end
+					elseif bot.IsCheater then
 						if stepTick % 4 == 0 or not bot.TargetOre or VoxelMineService.GetBlockType(bot.TargetOre.gx, bot.TargetOre.gy, bot.TargetOre.gz) == "Air" then
 							bot.TargetOre = VoxelMineService.FindBestCheaterTarget(pos)
 						end
@@ -175,12 +194,10 @@ function BotMinerService.SpawnBots(count: number, needBotCheater: boolean, spawn
 								preferDir = delta.Unit
 							end
 						end
-						-- Sneaky FastMine bursts (leaves detectable telemetry spikes for Admin!)
 						if math.random() < 0.28 then
 							usedFastMine = true
 						end
 					else
-						-- Innocent Bot wanders organically and occasionally changes heading
 						if math.random() < 0.12 then
 							local dirs = {Vector3.new(1,0,0), Vector3.new(-1,0,0), Vector3.new(0,0,1), Vector3.new(0,0,-1)}
 							bot.WanderDir = dirs[math.random(1, #dirs)]
@@ -192,7 +209,13 @@ function BotMinerService.SpawnBots(count: number, needBotCheater: boolean, spawn
 					local stepX = math.abs(preferDir.X) >= math.abs(preferDir.Z) and (preferDir.X >= 0 and 1 or -1) or 0
 					local stepZ = math.abs(preferDir.Z) > math.abs(preferDir.X) and (preferDir.Z >= 0 and 1 or -1) or 0
 					local stepY = 0
-					if bot.IsCheater and bot.TargetOre and math.abs(bot.TargetOre.gy - gy) >= 1 and math.random() < 0.45 then
+					if returningToShredder then
+						local _, sy, _ = GameConfig.WorldToGrid(shredPos)
+						if math.abs(sy - gy) >= 1 and math.random() < 0.5 then
+							stepY = (sy > gy) and 1 or -1
+							stepX, stepZ = 0, 0
+						end
+					elseif bot.IsCheater and bot.TargetOre and math.abs(bot.TargetOre.gy - gy) >= 1 and math.random() < 0.45 then
 						stepY = (bot.TargetOre.gy > gy) and 1 or -1
 						stepX, stepZ = 0, 0
 					end
@@ -350,4 +373,5 @@ function BotMinerService.CastBotJuryVotes(suspectId: string, evidence: any, cast
 end
 
 return BotMinerService
+
 
