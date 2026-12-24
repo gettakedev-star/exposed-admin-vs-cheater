@@ -22,8 +22,14 @@ GameConfig.BAIT_MAX_ACTIVE = 4 -- Max active organic Bait Ore Veins (each vein i
 GameConfig.BAIT_VEIN_MIN = 4
 GameConfig.BAIT_VEIN_MAX = 6
 
-GameConfig.CHEATER_QUOTA = 2200
-GameConfig.DIGGER_QUOTA = 850
+-- Shared Team Quotas (Separate for Diggers vs Cheaters, dynamically scaled by active player counts & hidden from Admin!)
+GameConfig.CHEATER_QUOTA_PER_HUMAN = 2000
+GameConfig.CHEATER_QUOTA_PER_BOT = 1500
+GameConfig.DIGGER_QUOTA_PER_HUMAN = 800
+GameConfig.DIGGER_QUOTA_PER_BOT = 420
+-- Legacy fallback constants
+GameConfig.CHEATER_QUOTA = GameConfig.CHEATER_QUOTA_PER_HUMAN
+GameConfig.DIGGER_QUOTA = GameConfig.DIGGER_QUOTA_PER_HUMAN
 GameConfig.DIGGER_QUOTA_BONUS = 200
 GameConfig.INVENTORY_MAX_SLOTS = 5 -- Base ores a miner can carry before depositing at the Shredder
 GameConfig.INVENTORY_UPGRADED_SLOTS = 8 -- Expanded slots after buying Bigger Ore Bag for the current round
@@ -261,6 +267,27 @@ function GameConfig.GetPickaxePower(pickaxeId: string?): number
 		return GameConfig.PICKAXE_POWER[pickaxeId]
 	end
 	return 1.0
+end
+
+function GameConfig.GetCheaterCount(totalMiners: number): number
+	if totalMiners >= 6 then
+		return 2
+	end
+	return 1
+end
+
+function GameConfig.ComputeDiggerTeamQuota(humanDiggers: number, botDiggers: number): number
+	local h = math.max(0, humanDiggers)
+	local b = math.max(0, botDiggers)
+	local raw = h * GameConfig.DIGGER_QUOTA_PER_HUMAN + b * GameConfig.DIGGER_QUOTA_PER_BOT
+	return math.max(GameConfig.DIGGER_QUOTA_PER_HUMAN, math.floor((raw + 25) / 50) * 50)
+end
+
+function GameConfig.ComputeCheaterTeamQuota(humanCheaters: number, botCheaters: number): number
+	local h = math.max(0, humanCheaters)
+	local b = math.max(0, botCheaters)
+	local raw = h * GameConfig.CHEATER_QUOTA_PER_HUMAN + b * GameConfig.CHEATER_QUOTA_PER_BOT
+	return math.max(GameConfig.CHEATER_QUOTA_PER_BOT, math.floor((raw + 25) / 50) * 50)
 end
 
 return GameConfig

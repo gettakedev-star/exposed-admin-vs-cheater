@@ -1033,7 +1033,7 @@ BlockMineFeedback.OnClientEvent:Connect(function(minerPlayer, gx, gy, gz, hp, ma
 			local def = GameConfig.BLOCKS[displayType]
 			local col = (def and (def.XRayColor or def.FleckColor)) or Color3.fromRGB(255, 220, 85)
 			local prefix = (def and def.IsRare) and "💎 " or "⛏️ "
-			local maxSlots = GameConfig.INVENTORY_MAX_SLOTS or 5
+			local maxSlots = localPlayer:GetAttribute("OreBagCap") or GameConfig.INVENTORY_MAX_SLOTS or 5
 			spawnCoinPopup(wp, string.format("%s+1 %s (%d/%d)", prefix, tostring(displayType), invCount or 1, maxSlots), col)
 		elseif broke and coins and coins > 0 then
 			local def = GameConfig.BLOCKS[displayType]
@@ -1873,6 +1873,223 @@ local function updateShredderRotors(dt: number)
 end
 
 -- ============================================================
+-- THROUGH-WALL ORE SHREDDER ESP + FULL-BAG 3D FLOATING GUIDE ARROW!
+-- ============================================================
+local shredderEspHighlight = Instance.new("Highlight")
+shredderEspHighlight.Name = "ShredderThroughWallESP"
+shredderEspHighlight.DepthMode = Enum.HighlightDepthMode.AlwaysOnTop
+shredderEspHighlight.FillColor = Color3.fromRGB(255, 196, 48)
+shredderEspHighlight.OutlineColor = Color3.fromRGB(255, 224, 82)
+shredderEspHighlight.FillTransparency = 0.84
+shredderEspHighlight.OutlineTransparency = 0.12
+shredderEspHighlight.Enabled = false
+shredderEspHighlight.Parent = Workspace
+
+local shredderBeaconAnchor = Instance.new("Part")
+shredderBeaconAnchor.Name = "ShredderBeaconAnchorClient"
+shredderBeaconAnchor.Anchored = true
+shredderBeaconAnchor.CanCollide = false
+shredderBeaconAnchor.CanQuery = false
+shredderBeaconAnchor.CanTouch = false
+shredderBeaconAnchor.Transparency = 1
+shredderBeaconAnchor.Size = Vector3.new(0.5, 0.5, 0.5)
+shredderBeaconAnchor.Parent = Workspace
+
+local shredderBeaconGui = Instance.new("BillboardGui")
+shredderBeaconGui.Name = "ShredderThroughWallBeacon"
+shredderBeaconGui.Adornee = shredderBeaconAnchor
+shredderBeaconGui.Size = UDim2.fromOffset(146, 40)
+shredderBeaconGui.AlwaysOnTop = true
+shredderBeaconGui.MaxDistance = 420
+shredderBeaconGui.Enabled = false
+shredderBeaconGui.Parent = playerGui
+
+local sbBg = Instance.new("Frame")
+sbBg.Size = UDim2.fromScale(1, 1)
+sbBg.BackgroundColor3 = Color3.fromRGB(20, 22, 32)
+sbBg.BackgroundTransparency = 0.16
+sbBg.BorderSizePixel = 0
+sbBg.Parent = shredderBeaconGui
+local sbCorner = Instance.new("UICorner") sbCorner.CornerRadius = UDim.new(0, 10) sbCorner.Parent = sbBg
+local sbStroke = Instance.new("UIStroke") sbStroke.Color = Color3.fromRGB(255, 206, 48) sbStroke.Thickness = 2.2 sbStroke.Parent = sbBg
+
+local sbTitle = Instance.new("TextLabel")
+sbTitle.Size = UDim2.new(1, -10, 0.56, 0)
+sbTitle.Position = UDim2.new(0, 5, 0.04, 0)
+sbTitle.BackgroundTransparency = 1
+sbTitle.Text = "⚙️ SHREDDER"
+sbTitle.TextColor3 = Color3.fromRGB(255, 218, 68)
+sbTitle.Font = Enum.Font.FredokaOne
+sbTitle.TextScaled = true
+sbTitle.Parent = sbBg
+
+local sbDist = Instance.new("TextLabel")
+sbDist.Size = UDim2.new(1, -10, 0.36, 0)
+sbDist.Position = UDim2.new(0, 5, 0.60, 0)
+sbDist.BackgroundTransparency = 1
+sbDist.Text = "0m"
+sbDist.TextColor3 = Color3.fromRGB(228, 238, 255)
+sbDist.Font = Enum.Font.GothamBold
+sbDist.TextScaled = true
+sbDist.Parent = sbBg
+
+-- 3D Diegetic Floating GPS Arrow (hovers gently in lower-center sightline and points in full 3D toward Shredder when Ore Bag is full!)
+local guideArrowModel = Instance.new("Model")
+guideArrowModel.Name = "ShredderGuideArrow3D"
+local arrowParts: {BasePart} = {}
+
+local function makeArrowPart(name: string, size: Vector3, relCF: CFrame, col: Color3)
+	local p = Instance.new("Part")
+	p.Name = name
+	p.Anchored = true
+	p.CanCollide = false
+	p.CanQuery = false
+	p.CanTouch = false
+	p.CastShadow = false
+	p.Material = Enum.Material.Neon
+	p.Color = col
+	p.Size = size
+	p.CFrame = relCF
+	p.Transparency = 1
+	p.Parent = guideArrowModel
+	table.insert(arrowParts, p)
+	return p
+end
+
+local arrowGold = Color3.fromRGB(255, 218, 52)
+local arrowTipCol = Color3.fromRGB(95, 255, 165)
+local arrowCore = makeArrowPart("ArrowShaft", Vector3.new(0.14, 0.14, 0.72), CFrame.new(0, 0, 0.14), arrowGold)
+makeArrowPart("ArrowWingL", Vector3.new(0.13, 0.14, 0.44), CFrame.new(-0.15, 0, -0.24) * CFrame.Angles(0, math.rad(-38), 0), arrowTipCol)
+makeArrowPart("ArrowWingR", Vector3.new(0.13, 0.14, 0.44), CFrame.new( 0.15, 0, -0.24) * CFrame.Angles(0, math.rad( 38), 0), arrowTipCol)
+makeArrowPart("ArrowTip",   Vector3.new(0.16, 0.16, 0.22), CFrame.new(0, 0, -0.39), arrowTipCol)
+guideArrowModel.PrimaryPart = arrowCore
+
+local guideArrowHL = Instance.new("Highlight")
+guideArrowHL.Name = "GuideArrowAlwaysOnTop"
+guideArrowHL.Adornee = guideArrowModel
+guideArrowHL.DepthMode = Enum.HighlightDepthMode.AlwaysOnTop
+guideArrowHL.FillColor = Color3.fromRGB(255, 224, 62)
+guideArrowHL.OutlineColor = Color3.fromRGB(110, 255, 175)
+guideArrowHL.FillTransparency = 0.20
+guideArrowHL.OutlineTransparency = 0
+guideArrowHL.Enabled = false
+guideArrowHL.Parent = guideArrowModel
+guideArrowModel.Parent = Workspace
+
+local guideArrowVisible = false
+local function setGuideArrowVisible(vis: boolean)
+	if guideArrowVisible == vis then return end
+	guideArrowVisible = vis
+	local tr = vis and 0.08 or 1
+	for _, p in ipairs(arrowParts) do
+		p.Transparency = tr
+	end
+	guideArrowHL.Enabled = vis
+end
+
+local function updateShredderESPAndGuide(phase: string?, role: string?, hrp: BasePart?)
+	local inMining = (phase == "MINING") and (role == "DIGGER" or role == "CHEATER" or role == "ADMIN")
+	if not inMining or not hrp then
+		shredderEspHighlight.Enabled = false
+		shredderEspHighlight.Adornee = nil
+		shredderBeaconGui.Enabled = false
+		setGuideArrowVisible(false)
+		return
+	end
+
+	local arch = mineFolder:FindFirstChild("MineArchitecture")
+	local shredder = arch and arch:FindFirstChild("OreShredder")
+	local shredPos: Vector3? = nil
+	if shredder and shredder:IsA("Model") then
+		local core = shredder:FindFirstChild("ShredderCore")
+		shredPos = (core and core:IsA("BasePart")) and core.Position or shredder:GetPivot().Position
+	else
+		local attrPos = localPlayer:GetAttribute("ShredderPos")
+		if typeof(attrPos) == "Vector3" then
+			shredPos = attrPos
+		end
+	end
+	if not shredPos then
+		shredderEspHighlight.Enabled = false
+		shredderBeaconGui.Enabled = false
+		setGuideArrowVisible(false)
+		return
+	end
+
+	local isMiner = (role == "DIGGER" or role == "CHEATER")
+	local bagFull = isMiner and (localPlayer:GetAttribute("OreBagFull") == true)
+	local pulse = 0.5 + 0.5 * math.sin(os.clock() * 6.0)
+	local distStuds = (shredPos - hrp.Position).Magnitude
+	local distMeters = math.max(1, math.round(distStuds / (GameConfig.BLOCK_SIZE or 4)))
+
+	-- 1. Through-Wall Shredder Model Highlight (visible through every wall in the mine!)
+	if shredder and shredder:IsA("Model") then
+		shredderEspHighlight.Adornee = shredder
+		shredderEspHighlight.Enabled = true
+		if bagFull then
+			shredderEspHighlight.FillColor = Color3.fromRGB(255, 206, 48):Lerp(Color3.fromRGB(64, 255, 148), pulse)
+			shredderEspHighlight.OutlineColor = Color3.fromRGB(255, 240, 120)
+			shredderEspHighlight.FillTransparency = 0.54 + pulse * 0.14
+			shredderEspHighlight.OutlineTransparency = 0
+		elseif isMiner then
+			shredderEspHighlight.FillColor = Color3.fromRGB(255, 186, 42)
+			shredderEspHighlight.OutlineColor = Color3.fromRGB(255, 224, 86)
+			shredderEspHighlight.FillTransparency = 0.84
+			shredderEspHighlight.OutlineTransparency = 0.12
+		else
+			-- Subtle center-room landmark for Admin so it never competes with player silhouettes or rare ores
+			shredderEspHighlight.FillColor = Color3.fromRGB(255, 196, 68)
+			shredderEspHighlight.OutlineColor = Color3.fromRGB(255, 214, 96)
+			shredderEspHighlight.FillTransparency = 0.92
+			shredderEspHighlight.OutlineTransparency = 0.42
+		end
+	else
+		shredderEspHighlight.Enabled = false
+	end
+
+	-- 2. Through-Wall Floating Beacon Pin (shown when outside immediate Shredder radius so it never doubles the in-room sign!)
+	local showBeacon = (bagFull and distStuds > 10) or ((not bagFull) and distStuds > 16)
+	shredderBeaconGui.Enabled = showBeacon
+	if showBeacon then
+		local bob = bagFull and (math.sin(os.clock() * 5.2) * 0.65) or 0
+		shredderBeaconAnchor.Position = shredPos + Vector3.new(0, 6.0 + bob, 0)
+		if bagFull then
+			shredderBeaconGui.Size = UDim2.fromOffset(184, 50)
+			sbBg.BackgroundColor3 = Color3.fromRGB(26, 20, 10)
+			sbStroke.Color = Color3.fromRGB(255, 212, 48):Lerp(Color3.fromRGB(72, 255, 150), pulse)
+			sbStroke.Thickness = 2.8
+			sbTitle.Text = "▼ DEPOSIT ORES! ▼"
+			sbTitle.TextColor3 = Color3.fromRGB(110, 255, 168)
+			sbDist.Text = string.format("⚙️ SHREDDER • %dm", distMeters)
+		else
+			shredderBeaconGui.Size = UDim2.fromOffset(146, 40)
+			sbBg.BackgroundColor3 = Color3.fromRGB(18, 22, 32)
+			sbStroke.Color = Color3.fromRGB(255, 206, 48)
+			sbStroke.Thickness = 2.0
+			sbTitle.Text = "⚙️ SHREDDER"
+			sbTitle.TextColor3 = Color3.fromRGB(255, 218, 68)
+			sbDist.Text = string.format("%dm away", distMeters)
+		end
+	end
+
+	-- 3. 3D Floating GPS Pointer Arrow in Full 3D Space when Ore Bag is Full!
+	local cam = Workspace.CurrentCamera
+	local show3DArrow = bagFull and (distStuds > 12) and (not cutsceneActive) and (localPlayer:GetAttribute("TraderModalOpen") ~= true) and (cam ~= nil)
+	if show3DArrow and cam then
+		setGuideArrowVisible(true)
+		local bobY = math.sin(os.clock() * 5.5) * 0.055
+		local arrowPos = cam.CFrame.Position + cam.CFrame.LookVector * 3.7 - cam.CFrame.UpVector * (1.12 + bobY)
+		local targetPt = shredPos + Vector3.new(0, 1.5, 0)
+		if (targetPt - arrowPos).Magnitude > 0.25 then
+			guideArrowModel:PivotTo(CFrame.lookAt(arrowPos, targetPt))
+		end
+		guideArrowHL.FillColor = Color3.fromRGB(255, 216, 48):Lerp(Color3.fromRGB(85, 255, 158), pulse)
+	else
+		setGuideArrowVisible(false)
+	end
+end
+
+-- ============================================================
 -- ROUND START INTRO CUTSCENE (3rd-Person Side Character Shot -> Role Reveal -> Smooth Evaporation -> Fly Into 1st Person!)
 -- ============================================================
 local cutsceneActive = false
@@ -2667,6 +2884,9 @@ RunService.RenderStepped:Connect(function(dt)
 
 	-- 1b-2. Smooth Per-Block Distance Fade on Active X-Ray / Resource Highlights
 	updateAllXRayDistanceFades()
+
+	-- 1b-3. Through-Wall Ore Shredder ESP + Full-Bag 3D Guiding Arrow
+	updateShredderESPAndGuide(phase, role, hrp)
 
 	-- 1c. Live Admin Position Heartbeat (keeps server ore scanning & attack checks 100% synced while walking or flying!)
 	if phase == "MINING" and role == "ADMIN" and hrp then

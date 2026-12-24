@@ -201,6 +201,91 @@ alertBanner.Parent = gui
 corner(alertBanner, 12)
 stroke(alertBanner, Color3.fromRGB(255, 215, 70), 3)
 
+-- Full-Bag Directional Compass Arrow Banner (Appears when Ore Bag is full to guide Miner to Shredder!)
+local shredderGuide = Instance.new("Frame")
+shredderGuide.Name = "ShredderArrowGuide"
+shredderGuide.AnchorPoint = Vector2.new(0.5, 0)
+shredderGuide.Size = UDim2.new(0, 368, 0, 54)
+shredderGuide.Position = UDim2.new(0.5, 0, 0, 108)
+shredderGuide.BackgroundColor3 = Color3.fromRGB(24, 18, 10)
+shredderGuide.BackgroundTransparency = 0.08
+shredderGuide.BorderSizePixel = 0
+shredderGuide.Visible = false
+shredderGuide.ZIndex = 9
+shredderGuide.Parent = gui
+corner(shredderGuide, 14)
+local shredderGuideStroke = stroke(shredderGuide, Color3.fromRGB(255, 206, 48), 2.8)
+
+local compassDial = Instance.new("Frame")
+compassDial.Name = "CompassDial"
+compassDial.Size = UDim2.new(0, 42, 0, 42)
+compassDial.Position = UDim2.new(0, 8, 0.5, -21)
+compassDial.BackgroundColor3 = Color3.fromRGB(38, 30, 16)
+compassDial.BorderSizePixel = 0
+compassDial.ZIndex = 10
+compassDial.Parent = shredderGuide
+corner(compassDial, 21)
+stroke(compassDial, Color3.fromRGB(255, 220, 82), 2)
+
+local arrowPivot = Instance.new("Frame")
+arrowPivot.Name = "ArrowPivot"
+arrowPivot.AnchorPoint = Vector2.new(0.5, 0.5)
+arrowPivot.Size = UDim2.fromScale(1, 1)
+arrowPivot.Position = UDim2.fromScale(0.5, 0.5)
+arrowPivot.BackgroundTransparency = 1
+arrowPivot.ZIndex = 11
+arrowPivot.Parent = compassDial
+
+local arrowHead = Instance.new("TextLabel")
+arrowHead.Name = "ArrowHead"
+arrowHead.AnchorPoint = Vector2.new(0.5, 0.5)
+arrowHead.Size = UDim2.new(0, 26, 0, 22)
+arrowHead.Position = UDim2.new(0.5, 0, 0.34, 0)
+arrowHead.BackgroundTransparency = 1
+arrowHead.Text = "▲"
+arrowHead.TextColor3 = Color3.fromRGB(255, 228, 72)
+arrowHead.Font = Enum.Font.FredokaOne
+arrowHead.TextScaled = true
+arrowHead.ZIndex = 12
+arrowHead.Parent = arrowPivot
+
+local arrowShaft = Instance.new("Frame")
+arrowShaft.Name = "ArrowShaft"
+arrowShaft.AnchorPoint = Vector2.new(0.5, 0.5)
+arrowShaft.Size = UDim2.new(0, 6, 0, 14)
+arrowShaft.Position = UDim2.new(0.5, 0, 0.67, 0)
+arrowShaft.BackgroundColor3 = Color3.fromRGB(255, 212, 56)
+arrowShaft.BorderSizePixel = 0
+arrowShaft.ZIndex = 11
+arrowShaft.Parent = arrowPivot
+corner(arrowShaft, 3)
+
+local guideTitle = Instance.new("TextLabel")
+guideTitle.Name = "GuideTitle"
+guideTitle.Size = UDim2.new(1, -66, 0, 24)
+guideTitle.Position = UDim2.new(0, 58, 0, 4)
+guideTitle.BackgroundTransparency = 1
+guideTitle.Text = "⚠️ BAG FULL! FOLLOW ARROW TO SHREDDER"
+guideTitle.TextColor3 = Color3.fromRGB(255, 224, 72)
+guideTitle.Font = Enum.Font.FredokaOne
+guideTitle.TextScaled = true
+guideTitle.TextXAlignment = Enum.TextXAlignment.Left
+guideTitle.ZIndex = 10
+guideTitle.Parent = shredderGuide
+
+local guideSub = Instance.new("TextLabel")
+guideSub.Name = "GuideSub"
+guideSub.Size = UDim2.new(1, -66, 0, 20)
+guideSub.Position = UDim2.new(0, 58, 0, 29)
+guideSub.BackgroundTransparency = 1
+guideSub.Text = "⚙️ SHREDDER • 0m"
+guideSub.TextColor3 = Color3.fromRGB(232, 242, 255)
+guideSub.Font = Enum.Font.GothamBold
+guideSub.TextScaled = true
+guideSub.TextXAlignment = Enum.TextXAlignment.Left
+guideSub.ZIndex = 10
+guideSub.Parent = shredderGuide
+
 local function showAlert(text: string, bgColor: Color3?)
 	alertBanner.Text = text
 	alertBanner.BackgroundColor3 = bgColor or Color3.fromRGB(195, 28, 38)
@@ -213,12 +298,12 @@ local function showAlert(text: string, bgColor: Color3?)
 end
 
 -- ============================================================
--- 2. QUOTA PROGRESS BAR (Bottom-Left)
+-- 2. SHARED TEAM QUOTA PROGRESS BAR (Bottom-Left — Strictly Hidden for Admin!)
 -- ============================================================
 local quotaFrame = Instance.new("Frame")
 quotaFrame.Name = "QuotaBar"
-quotaFrame.Size = UDim2.new(0, 260, 0, 46)
-quotaFrame.Position = UDim2.new(0, 16, 1, -64)
+quotaFrame.Size = UDim2.new(0, 296, 0, 48)
+quotaFrame.Position = UDim2.new(0, 16, 1, -66)
 quotaFrame.BackgroundColor3 = Color3.fromRGB(16, 20, 30)
 quotaFrame.BackgroundTransparency = 0.12
 quotaFrame.Visible = false
@@ -242,21 +327,21 @@ quotaFill.Parent = quotaFillBg
 corner(quotaFill, 6)
 
 local quotaText = Instance.new("TextLabel")
-quotaText.Size = UDim2.new(1, -16, 0, 18)
+quotaText.Size = UDim2.new(1, -16, 0, 20)
 quotaText.Position = UDim2.new(0, 8, 0, 3)
 quotaText.BackgroundTransparency = 1
-quotaText.Text = "QUOTA: 0 / 600 Coins"
+quotaText.Text = "TEAM QUOTA: 0 / 1600"
 quotaText.TextColor3 = Color3.new(1, 1, 1)
 quotaText.Font = Enum.Font.GothamBold
 quotaText.TextScaled = true
 quotaText.TextXAlignment = Enum.TextXAlignment.Left
 quotaText.Parent = quotaFrame
 
--- Compact Match Gold & Current Pickaxe Status Pill (above Bottom-Left Quota Bar)
+-- Compact Match Gold, Pickaxe & Personal Contribution Pill (above Bottom-Left Team Quota Bar)
 local matchGearBar = Instance.new("Frame")
 matchGearBar.Name = "MatchGearBar"
-matchGearBar.Size = UDim2.new(0, 260, 0, 32)
-matchGearBar.Position = UDim2.new(0, 16, 1, -102)
+matchGearBar.Size = UDim2.new(0, 296, 0, 32)
+matchGearBar.Position = UDim2.new(0, 16, 1, -104)
 matchGearBar.BackgroundColor3 = Color3.fromRGB(16, 26, 24)
 matchGearBar.BackgroundTransparency = 0.12
 matchGearBar.Visible = false
@@ -268,7 +353,7 @@ local matchGearLbl = Instance.new("TextLabel")
 matchGearLbl.Size = UDim2.new(1, -14, 1, -4)
 matchGearLbl.Position = UDim2.new(0, 7, 0, 2)
 matchGearLbl.BackgroundTransparency = 1
-matchGearLbl.Text = "💰 Match Gold: 0  •  ⛏️ Wood"
+matchGearLbl.Text = "💰 Gold: 0  •  ⛏️ Wood  •  You: +0"
 matchGearLbl.TextColor3 = Color3.fromRGB(255, 226, 95)
 matchGearLbl.Font = Enum.Font.FredokaOne
 matchGearLbl.TextScaled = true
@@ -1269,6 +1354,56 @@ RunService.Heartbeat:Connect(function()
 	local inMining = (phase == "MINING")
 	local elapsed = os.clock() - lastStateSyncClock
 
+	-- Full-Bag Live 360° Directional Compass Arrow toward the Ore Shredder!
+	local bagFullNow = inMining and (role == "DIGGER" or role == "CHEATER") and (localPlayer:GetAttribute("OreBagFull") == true)
+	local shredPosAttr = localPlayer:GetAttribute("ShredderPos")
+	local showGuide = false
+	if bagFullNow and typeof(shredPosAttr) == "Vector3" then
+		local hrp = localPlayer.Character and localPlayer.Character:FindFirstChild("HumanoidRootPart")
+		local cam = Workspace.CurrentCamera
+		if hrp and hrp:IsA("BasePart") and cam then
+			local delta = shredPosAttr - hrp.Position
+			local distStuds = delta.Magnitude
+			showGuide = true
+			local distMeters = math.max(1, math.round(distStuds / (GameConfig.BLOCK_SIZE or 4)))
+			local pulse = 0.5 + 0.5 * math.sin(os.clock() * 6.5)
+
+			if distStuds <= 13 then
+				arrowPivot.Rotation = 0
+				guideTitle.Text = "✅ AT SHREDDER! PRESS [E] TO DEPOSIT!"
+				guideTitle.TextColor3 = Color3.fromRGB(110, 255, 165)
+				guideSub.Text = "⚙️ DEPOSIT ORES TO ADD TO TEAM QUOTA & GOLD"
+				shredderGuideStroke.Color = Color3.fromRGB(64, 245, 145)
+				arrowHead.TextColor3 = Color3.fromRGB(90, 255, 155)
+				arrowShaft.BackgroundColor3 = Color3.fromRGB(90, 255, 155)
+			else
+				local flatTo = Vector3.new(delta.X, 0, delta.Z)
+				local flatFwd = Vector3.new(cam.CFrame.LookVector.X, 0, cam.CFrame.LookVector.Z)
+				local flatRight = Vector3.new(cam.CFrame.RightVector.X, 0, cam.CFrame.RightVector.Z)
+				if flatTo.Magnitude > 0.2 and flatFwd.Magnitude > 0.05 and flatRight.Magnitude > 0.05 then
+					local toDir = flatTo.Unit
+					local fwdDot = toDir:Dot(flatFwd.Unit)
+					local rightDot = toDir:Dot(flatRight.Unit)
+					arrowPivot.Rotation = math.deg(math.atan2(rightDot, fwdDot))
+				else
+					arrowPivot.Rotation = 0
+				end
+
+				local dy = delta.Y
+				local elevHint = (dy > 6) and "⬆ GO UP (HIGHER LEVEL)"
+					or ((dy < -6) and "⬇ GO DOWN (LOWER LEVEL)" or "➡ SAME LEVEL")
+				guideTitle.Text = "⚠️ BAG FULL! FOLLOW ARROW TO SHREDDER"
+				guideTitle.TextColor3 = Color3.fromRGB(255, 224, 72)
+				guideSub.Text = string.format("⚙️ %dm AWAY  •  %s", distMeters, elevHint)
+				shredderGuideStroke.Color = Color3.fromRGB(255, 185 + math.floor(pulse * 55), 42)
+				arrowHead.TextColor3 = Color3.fromRGB(255, 224, 68)
+				arrowShaft.BackgroundColor3 = Color3.fromRGB(255, 204, 52)
+			end
+		end
+	end
+	shredderGuide.Visible = showGuide
+	alertBanner.Position = showGuide and UDim2.new(0.5, -260, 0, 168) or UDim2.new(0.5, -260, 0, 108)
+
 	-- Auto-close Mine Trader modal if player walks away from the Trader or leaves MINING!
 	if traderModal.Visible then
 		if not inMining then
@@ -1432,6 +1567,15 @@ GameStateSync.OnClientEvent:Connect(function(st)
 	localPlayer:SetAttribute("CheatSpeedReach", st.cheats and st.cheats.SpeedReach == true or false)
 	localPlayer:SetAttribute("HasHasteGloves", st.roundUpgrades and st.roundUpgrades.HasteGloves == true or false)
 
+	local invCount = (st.inventory and #st.inventory) or 0
+	local invCap = st.maxInventory or GameConfig.INVENTORY_MAX_SLOTS or 5
+	local bagFull = (st.phase == "MINING") and (st.role == "DIGGER" or st.role == "CHEATER") and (invCount >= invCap)
+	localPlayer:SetAttribute("OreBagFull", bagFull)
+	localPlayer:SetAttribute("OreBagCap", invCap)
+	if typeof(st.shredderPos) == "Vector3" then
+		localPlayer:SetAttribute("ShredderPos", st.shredderPos)
+	end
+
 	cheaterCtx.Enabled = (st.phase == "MINING" and st.role == "CHEATER")
 	adminCtx.Enabled   = (st.phase == "MINING" and st.role == "ADMIN")
 	playCtx.Enabled    = (st.phase == "MINING" and st.role == "DIGGER")
@@ -1519,21 +1663,30 @@ GameStateSync.OnClientEvent:Connect(function(st)
 	abilitySlots.Report.Button.Visible     = (inMining and st.role == "DIGGER")
 
 	adminMini.Visible = (inMining and st.role == "ADMIN")
-	quotaFrame.Visible = (inMining and (st.role == "CHEATER" or st.role == "DIGGER"))
-	matchGearBar.Visible = quotaFrame.Visible
+	-- Shared Team Quota is ONLY shown to Diggers & Cheaters (strictly hidden for Admin!)
+	local showTeamQuota = inMining and (st.role == "CHEATER" or st.role == "DIGGER") and (st.teamQuotaTarget ~= nil)
+	quotaFrame.Visible = showTeamQuota
+	matchGearBar.Visible = showTeamQuota
 	inventoryFrame.Visible = (inMining and (st.role == "CHEATER" or st.role == "DIGGER"))
 
 	if quotaFrame.Visible then
-		local ratio = math.clamp((st.roundCoins or 0) / math.max(1, st.quotaTarget or 600), 0, 1)
+		local teamProg = st.teamQuotaProgress or 0
+		local teamGoal = math.max(1, st.teamQuotaTarget or 1)
+		local teamCount = st.teamMemberCount or 1
+		local ratio = math.clamp(teamProg / teamGoal, 0, 1)
 		quotaFill.Size = UDim2.fromScale(ratio, 1)
 		local col = (st.role == "CHEATER") and Color3.fromRGB(195, 85, 255) or Color3.fromRGB(65, 225, 255)
 		quotaFill.BackgroundColor3 = col
 		quotaStroke.Color = col
-		quotaText.Text = ((st.role == "CHEATER") and "CHEATER QUOTA: " or "DIGGER QUOTA: ")
-			.. (st.roundCoins or 0) .. " / " .. (st.quotaTarget or 600) .. " Coins"
+		if st.role == "CHEATER" then
+			local label = (teamCount > 1) and string.format("💀 CHEATERS TEAM (%d): ", teamCount) or "💀 CHEATER QUOTA: "
+			quotaText.Text = string.format("%s%d / %d", label, teamProg, teamGoal)
+		else
+			quotaText.Text = string.format("⛏️ DIGGERS TEAM (%d): %d / %d", teamCount, teamProg, teamGoal)
+		end
 
 		local pickShort = string.gsub(st.roundPickaxe or "WoodPickaxe", "Pickaxe", "")
-		matchGearLbl.Text = string.format("💰 Match Gold: %d  •  ⛏️ %s", st.roundGold or 0, pickShort)
+		matchGearLbl.Text = string.format("💰 Gold: %d  •  ⛏️ %s  •  You: +%d", st.roundGold or 0, pickShort, st.roundCoins or 0)
 	end
 
 	if traderModal.Visible then

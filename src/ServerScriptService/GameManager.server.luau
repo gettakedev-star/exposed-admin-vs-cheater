@@ -95,7 +95,37 @@ local lastBaitTime = 0
 local lastTrialEndTime = 0
 local actors: {[string]: Actor} = {}
 local playerToActorId: {[Player]: string} = {}
-local cheaterActorId: string? = nil
+local cheaterActorIds: {[string]: boolean} = {}
+local diggerTeamQuota = GameConfig.DIGGER_QUOTA
+local diggerTeamProgress = 0
+local diggerTeamCount = 0
+local diggerQuotaCompleted = false
+local cheaterTeamQuota = GameConfig.CHEATER_QUOTA
+local cheaterTeamProgress = 0
+local cheaterTeamCount = 0
+
+local function getAliveCheaterCount(): number
+	local n = 0
+	for cid in pairs(cheaterActorIds) do
+		local act = actors[cid]
+		if act and act.alive then
+			n += 1
+		end
+	end
+	return n
+end
+
+local function getAllCheaterNames(): string
+	local names = {}
+	for cid in pairs(cheaterActorIds) do
+		local act = actors[cid]
+		if act then
+			table.insert(names, act.name)
+		end
+	end
+	table.sort(names)
+	return (#names > 0) and table.concat(names, ", ") or "Unknown"
+end
 
 -- Active Trial State
 local trialSuspectId: string? = nil
@@ -647,17 +677,20 @@ local function broadcastGameState()
 	end
 	table.sort(suspectList, function(a, b) return a.name < b.name end)
 
-	local cheaterCoins = 0
-	if cheaterActorId and actors[cheaterActorId] then
-		cheaterCoins = actors[cheaterActorId].coins
-	end
+	local shredPos = (currentPhase == "MINING") and VoxelMineService.GetShredderPosition() or nil
 
 	for _, p in ipairs(Players:GetPlayers()) do
 		local role = getPlayerRole(p)
 		local aid = playerToActorId[p]
 		local act = aid and actors[aid]
-		local quotaTarget = (role == "CHEATER") and GameConfig.CHEATER_QUOTA or GameConfig.DIGGER_QUOTA
-		local myRoundCoins = act and act.coins or 0
+
+		-- Shared Team Quotas are STRICTLY hidden from the Admin (and each team only sees its own quota!)
+		local isDigger = (role == "DIGGER")
+		local isCheater = (role == "CHEATER")
+		local teamProgress = isDigger and diggerTeamProgress or (isCheater and cheaterTeamProgress or nil)
+		local teamQuota = isDigger and diggerTeamQuota or (isCheater and cheaterTeamQuota or nil)
+		local teamCount = isDigger and diggerTeamCount or (isCheater and cheaterTeamCount or nil)
+		local myContribution = (isDigger or isCheater) and (act and act.coins or 0) or nil
 
 		local abilityState = nil
 		if act and act.abilityTimers then
@@ -685,13 +718,15 @@ local function broadcastGameState()
 			adminStrikes = adminStrikes,
 			maxStrikes = GameConfig.ADMIN_MAX_STRIKES,
 			adminVanished = (p == adminPlayer) and adminVanished or false,
-			roundCoins = myRoundCoins,
-			roundGold = act and act.roundGold or 0,
-			roundPickaxe = act and act.roundPickaxe or "WoodPickaxe",
-			roundUpgrades = act and act.roundUpgrades or nil,
-			quotaTarget = quotaTarget,
-			cheaterCoins = cheaterCoins,
-			cheaterQuota = GameConfig.CHEATER_QUOTA,
+			roundCoins = myContribution,
+			roundGold = (isDigger or isCheater) and (act and act.roundGold or 0) or nil,
+			roundPickaxe = (isDigger or isCheater) and (act and act.roundPickaxe or "WoodPickaxe") or nil,
+			roundUpgrades = (isDigger or isCheater) and (act and act.roundUpgrades or nil) or nil,
+			teamQuotaProgress = teamProgress,
+			teamQuotaTarget = teamQuota,
+			teamMemberCount = teamCount,
+			quotaTarget = teamQuota,
+			shredderPos = shredPos,
 			suspects = suspectList,
 			cheats = act and act.cheats or nil,
 			abilities = abilityState,
@@ -756,22 +791,39 @@ local function awardShredderCoins(act: Actor, amount: number)
 
 	if act.player and profiles[act.player] then
 		profiles[act.player].Coins += amount
-		if act.role == "DIGGER" and not act.quotaClaimed and act.coins >= GameConfig.DIGGER_QUOTA then
-			act.quotaClaimed = true
-			local bonus = GameConfig.DIGGER_QUOTA_BONUS or 150
-			profiles[act.player].Coins += bonus
-			AdminAlert:FireClient(act.player, {
-				kind = "INFO",
-				text = "DIGGER QUOTA COMPLETE! +" .. bonus .. " Bonus Coins!",
-			})
-			PlaySFX:FireClient(act.player, "RareBell")
-		end
 		syncProfile(act.player)
 	end
 
-	if act.role == "CHEATER" and act.alive and act.coins >= GameConfig.CHEATER_QUOTA and currentPhase == "MINING" then
-		roundWinner = "CHEATER"
-		roundWinReason = act.name .. " hit the " .. GameConfig.CHEATER_QUOTA .. " Coin Cheater Quota!"
+	-- Add shredded ore points to the actor's SEPARATE SHARED TEAM QUOTA (Diggers vs Cheaters!)
+	if act.role == "DIGGER" then
+		diggerTeamProgress += amount
+		if not diggerQuotaCompleted and diggerTeamProgress >= diggerTeamQuota and currentPhase == "MINING" then
+			diggerQuotaCompleted = true
+			local bonus = GameConfig.DIGGER_QUOTA_BONUS or 200
+			for _, other in pairs(actors) do
+				if other.role == "DIGGER" and other.player and profiles[other.player] then
+					profiles[other.player].Coins += bonus
+					syncProfile(other.player)
+					AdminAlert:FireClient(other.player, {
+						kind = "SHRED",
+						text = string.format("🏆 DIGGERS TEAM QUOTA COMPLETE! +%d Bonus Coins!", bonus),
+					})
+					PlaySFX:FireClient(other.player, "RareBell")
+				end
+			end
+			if not roundWinner then
+				roundWinner = "ADMIN_TEAM"
+				roundWinReason = string.format("Diggers completed the shared %d pt Team Quota!", diggerTeamQuota)
+			end
+		end
+	elseif act.role == "CHEATER" then
+		cheaterTeamProgress += amount
+		if act.alive and cheaterTeamProgress >= cheaterTeamQuota and currentPhase == "MINING" and not roundWinner then
+			roundWinner = "CHEATER"
+			roundWinReason = (cheaterTeamCount > 1)
+				and string.format("Cheaters completed their shared %d pt Team Quota!", cheaterTeamQuota)
+				or string.format("%s hit the %d pt Cheater Quota!", act.name, cheaterTeamQuota)
+		end
 	end
 end
 
@@ -810,8 +862,21 @@ local function depositActorInventory(act: Actor): (number, number)
 		local bonusTag = hasFortune and " (🍀+25%)" or ""
 		AdminAlert:FireClient(act.player, {
 			kind = "SHRED",
-			text = string.format("⚙️ SHREDDED %d ORE%s -> +%d PTS & GOLD%s!", count, count == 1 and "" or "S", totalCoins, bonusTag),
+			text = string.format("⚙️ SHREDDED %d ORE%s -> +%d TEAM QUOTA & GOLD%s!", count, count == 1 and "" or "S", totalCoins, bonusTag),
 		})
+		-- Notify human teammates on the SAME team (NEVER the Admin!)
+		if totalCoins > 0 then
+			local curProg = (act.role == "CHEATER") and cheaterTeamProgress or diggerTeamProgress
+			local curGoal = (act.role == "CHEATER") and cheaterTeamQuota or diggerTeamQuota
+			for _, other in pairs(actors) do
+				if other ~= act and other.role == act.role and other.alive and other.player and other.player.Parent then
+					AdminAlert:FireClient(other.player, {
+						kind = "SHRED",
+						text = string.format("⚙️ %s deposited +%d to Team Quota (%d / %d)!", act.name, totalCoins, curProg, curGoal),
+					})
+				end
+			end
+		end
 	end
 
 	broadcastGameState()
@@ -911,7 +976,6 @@ local function syncAdminTelemetryAndXRay()
 					reports = act.reports,
 					reportedActive = (reportedLeft > 0),
 					reportedLeft = math.ceil(reportedLeft),
-					coins = act.coins,
 					trail = act.trail,
 				})
 			end
@@ -976,7 +1040,6 @@ local function computeEvidence(suspect: Actor)
 		baitOres = suspect.baitOres,
 		peakBpm = math.floor(suspect.peakBpm * 10) / 10,
 		reports = suspect.reports,
-		coins = suspect.coins,
 	}
 end
 
@@ -1001,8 +1064,8 @@ local function updateCourtroomEvidenceBoard(ev: any, guiltyCount: number, innoce
 		local baitFlag = (ev.baitOres > 0) and ("CAUGHT ON " .. ev.baitOres .. " BAIT ORE(S)!") or "0 (Clean)"
 		local speedFlag = (ev.peakBpm >= 2.7) and (ev.peakBpm .. " blk/s [FAST-MINE SPIKE!]") or (ev.peakBpm .. " blk/s (Normal)")
 		body.Text = string.format(
-			"RARE ORES: %d  (Lobby Avg: %.1f)\nPEAK SPEED: %s\nADMIN BAIT ORES: %s\nREPORTS: %d   |   ROUND COINS: %d",
-			ev.rareOres, ev.avgRare, speedFlag, baitFlag, ev.reports, ev.coins
+			"RARE ORES: %d  (Lobby Avg: %.1f)\nPEAK SPEED: %s\nADMIN BAIT ORES: %s\nREPORTS: %d   |   ORES MINED: %d",
+			ev.rareOres, ev.avgRare, speedFlag, baitFlag, ev.reports, ev.oresMined
 		)
 	end
 	if tally then
@@ -1209,11 +1272,20 @@ local function runTrialPhase(suspectId: string)
 
 		task.wait(1.6)
 		if suspect.role == "CHEATER" then
-			roundBanner = "EXPOSED! " .. suspect.name .. " WAS THE CHEATER!"
-			pushTrialSync("EXPOSED! " .. suspect.name .. " WAS THE CHEATER!")
+			local remainingCheaters = getAliveCheaterCount()
 			PlaySFX:FireAllClients("RareBell")
-			roundWinner = "ADMIN_TEAM"
-			roundWinReason = suspect.name .. " was EXPOSED and BANNED in Supreme Court!"
+			if remainingCheaters <= 0 then
+				roundBanner = "EXPOSED! " .. suspect.name .. " WAS THE CHEATER!"
+				pushTrialSync("EXPOSED! " .. suspect.name .. " WAS THE CHEATER!")
+				roundWinner = "ADMIN_TEAM"
+				roundWinReason = (cheaterTeamCount > 1)
+					and "All Cheaters were EXPOSED and BANNED in Supreme Court!"
+					or (suspect.name .. " was EXPOSED and BANNED in Supreme Court!")
+			else
+				roundBanner = string.format("EXPOSED! %s WAS A CHEATER! (%d Cheater%s STILL AT LARGE!)",
+					suspect.name, remainingCheaters, remainingCheaters == 1 and "" or "s")
+				pushTrialSync(string.format("EXPOSED! %s WAS A CHEATER! (%d LEFT)", suspect.name, remainingCheaters))
+			end
 		else
 			adminStrikes -= 1
 			roundBanner = "FALSE BAN! " .. suspect.name .. " WAS INNOCENT! (Strikes left: " .. adminStrikes .. ")"
@@ -1279,10 +1351,17 @@ end
 local function startRound(selectedPlayers: {Player}?)
 	table.clear(actors)
 	table.clear(playerToActorId)
+	table.clear(cheaterActorIds)
 	table.clear(lastReportTime)
 	table.clear(lastFullAlertTime)
 	adminPlayer = nil
-	cheaterActorId = nil
+	diggerTeamQuota = GameConfig.DIGGER_QUOTA
+	diggerTeamProgress = 0
+	diggerTeamCount = 0
+	diggerQuotaCompleted = false
+	cheaterTeamQuota = GameConfig.CHEATER_QUOTA
+	cheaterTeamProgress = 0
+	cheaterTeamCount = 0
 	adminVanished = false
 	adminLivePos = nil
 	adminStrikes = GameConfig.ADMIN_MAX_STRIKES
@@ -1335,12 +1414,12 @@ local function startRound(selectedPlayers: {Player}?)
 		end)
 	end
 
-	-- Helper to pick a player by rolePref
-	local function pickPlayer(preferredRole: string, exclude: Player?): Player?
+	-- Helper to pick a player by rolePref while excluding already-assigned players
+	local function pickPlayer(preferredRole: string, excluded: {[Player]: boolean}): Player?
 		local preferred = {}
 		local fallback = {}
 		for _, p in ipairs(pool) do
-			if p ~= exclude then
+			if not excluded[p] then
 				if rolePrefs[p] == preferredRole then
 					table.insert(preferred, p)
 				else
@@ -1356,14 +1435,16 @@ local function startRound(selectedPlayers: {Player}?)
 		return nil
 	end
 
-	local humanCheater: Player? = nil
+	local humanCheatersMap: {[Player]: boolean} = {}
+	local chosenHumanCheaterCount = 0
 
 	if #pool == 1 then
 		-- Solo / Studio Testing Mode: honor player's Role Preference Pad!
 		local solo = pool[1]
 		local pref = rolePrefs[solo] or "AUTO"
 		if pref == "CHEATER" then
-			humanCheater = solo
+			humanCheatersMap[solo] = true
+			chosenHumanCheaterCount = 1
 		elseif pref == "DIGGER" then
 			-- Solo plays Digger alongside 3 bots (1 is secret Cheater Bot!)
 		else
@@ -1371,9 +1452,23 @@ local function startRound(selectedPlayers: {Player}?)
 			adminPlayer = solo
 		end
 	else
-		-- Multiplayer: pick Admin first, then Cheater, rest Diggers
-		adminPlayer = pickPlayer("ADMIN", nil)
-		humanCheater = pickPlayer("CHEATER", adminPlayer)
+		-- Multiplayer: pick 1 Admin first, then 1 or 2 Cheaters (scaled by total miners!), rest Diggers
+		local excluded: {[Player]: boolean} = {}
+		adminPlayer = pickPlayer("ADMIN", excluded)
+		if adminPlayer then
+			excluded[adminPlayer] = true
+		end
+		local projectedMiners = math.max(GameConfig.MIN_TOTAL_MINERS, #pool - (adminPlayer and 1 or 0))
+		local desiredCheaters = GameConfig.GetCheaterCount(projectedMiners)
+		local maxHumanCheaters = math.min(desiredCheaters, math.max(1, #pool - (adminPlayer and 1 or 0)))
+		for _ = 1, maxHumanCheaters do
+			local ch = pickPlayer("CHEATER", excluded)
+			if ch then
+				humanCheatersMap[ch] = true
+				excluded[ch] = true
+				chosenHumanCheaterCount += 1
+			end
+		end
 	end
 
 	local spawns = VoxelMineService.GetStartZoneSpawns()
@@ -1397,7 +1492,7 @@ local function startRound(selectedPlayers: {Player}?)
 		else
 			spawnIdx += 1
 			local aid = "P_" .. p.UserId
-			local isCheat = (p == humanCheater)
+			local isCheat = (humanCheatersMap[p] == true)
 			local sp = spawns[((spawnIdx - 1) % #spawns) + 1]
 			actors[aid] = {
 				id = aid,
@@ -1429,7 +1524,7 @@ local function startRound(selectedPlayers: {Player}?)
 				minePos = sp,
 			}
 			playerToActorId[p] = aid
-			if isCheat then cheaterActorId = aid end
+			if isCheat then cheaterActorIds[aid] = true end
 			-- Every miner starts every round with a fresh WoodPickaxe (upgrades are match-local at the Central Room Trader!)
 			giveTool(p, "WoodPickaxe", true)
 			local hum = p.Character and p.Character:FindFirstChildOfClass("Humanoid")
@@ -1442,7 +1537,7 @@ local function startRound(selectedPlayers: {Player}?)
 	local humanMiners = 0
 	for _ in pairs(actors) do humanMiners += 1 end
 	local botsNeeded = math.max(0, GameConfig.MIN_TOTAL_MINERS - humanMiners)
-	local needBotCheater = (cheaterActorId == nil)
+	local needBotCheater = (chosenHumanCheaterCount == 0)
 
 	if botsNeeded > 0 then
 		local botSpawns = {}
@@ -1506,12 +1601,27 @@ local function startRound(selectedPlayers: {Player}?)
 				cheats = {XRay = bot.IsCheater, FastMine = false, SpeedReach = false},
 				minePos = bot.Root.Position,
 			}
-			if bot.IsCheater then cheaterActorId = botId end
+			if bot.IsCheater then cheaterActorIds[botId] = true end
 		end
 	end
 
+	-- Compute Dynamic Shared Team Quotas based on exact count of human & bot Diggers vs Cheaters!
+	local humanDiggers, botDiggers = 0, 0
+	local humanCheaters, botCheaters = 0, 0
+	for _, act in pairs(actors) do
+		if act.role == "CHEATER" then
+			if act.isBot then botCheaters += 1 else humanCheaters += 1 end
+		else
+			if act.isBot then botDiggers += 1 else humanDiggers += 1 end
+		end
+	end
+	diggerTeamCount = humanDiggers + botDiggers
+	cheaterTeamCount = humanCheaters + botCheaters
+	diggerTeamQuota = GameConfig.ComputeDiggerTeamQuota(humanDiggers, botDiggers)
+	cheaterTeamQuota = GameConfig.ComputeCheaterTeamQuota(humanCheaters, botCheaters)
+
 	-- In Solo Cheater mode (no human Admin), plant 2 secret Security Bait Ores automatically!
-	if not adminPlayer and humanCheater then
+	if not adminPlayer and chosenHumanCheaterCount > 0 then
 		for _ = 1, 2 do
 			local angle = math.random() * math.pi * 2
 			VoxelMineService.PlaceBaitOre(VoxelMineService.GetAdminSpawn(), Vector3.new(math.cos(angle), -0.3, math.sin(angle)))
@@ -1540,9 +1650,10 @@ local function endRound()
 		roundWinReason = "Time expired before the Cheater hit their quota!"
 	end
 
-	local cheaterName = (cheaterActorId and actors[cheaterActorId] and actors[cheaterActorId].name) or "Unknown"
-	roundBanner = ((roundWinner == "ADMIN_TEAM") and "ADMIN & DIGGERS WIN! " or "CHEATER WINS! ")
-		.. roundWinReason .. " (Cheater was: " .. cheaterName .. ")"
+	local cheaterLabel = (cheaterTeamCount > 1) and "Cheaters were: " or "Cheater was: "
+	local cheaterNames = getAllCheaterNames()
+	roundBanner = ((roundWinner == "ADMIN_TEAM") and "ADMIN & DIGGERS WIN! " or "CHEATERS WIN! ")
+		.. roundWinReason .. " (" .. cheaterLabel .. cheaterNames .. ")"
 
 	-- Award end-of-round payouts & return ONLY match participants back to Lobby (AFK Lobby players stay undisturbed!)
 	for _, p in ipairs(Players:GetPlayers()) do
@@ -2103,7 +2214,7 @@ Players.PlayerRemoving:Connect(function(player)
 	if aid and actors[aid] then
 		local act = actors[aid]
 		act.alive = false
-		if act.role == "CHEATER" and currentPhase == "MINING" then
+		if act.role == "CHEATER" and currentPhase == "MINING" and getAliveCheaterCount() <= 0 then
 			roundWinner = "ADMIN_TEAM"
 			roundWinReason = act.name .. " Combat-Logged (Auto-Banned)!"
 		end

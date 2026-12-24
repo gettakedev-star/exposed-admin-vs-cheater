@@ -911,6 +911,7 @@ function VoxelMineService.GenerateMine()
 	-- ============================================================
 	local shredderModel = Instance.new("Model")
 	shredderModel.Name = "OreShredder"
+	shredderModel.ModelStreamingMode = Enum.ModelStreamingMode.Persistent
 	shredderModel.Parent = decorFolder
 
 	local function makeShredderPart(parent: Instance, name: string, size: Vector3, cf: CFrame, color: Color3, mat: Enum.Material, canCollide: boolean?, shape: Enum.PartType?)
