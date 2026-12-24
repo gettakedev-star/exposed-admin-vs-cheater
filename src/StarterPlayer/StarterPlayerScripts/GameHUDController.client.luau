@@ -1114,7 +1114,9 @@ local function rebuildTraderShop()
 					btnText = "✓ OWNED"
 					btnCol = Color3.fromRGB(48, 118, 92)
 				elseif missingReq then
-					btnText = "🔒 NEED TIER I"
+					local reqDef = GameConfig.GetRoundUpgrade(upg.Requires)
+					local reqName = reqDef and string.gsub(string.gsub(reqDef.Name, " Pickaxe", ""), "Swift ", "") or "PREV"
+					btnText = "🔒 NEED " .. string.upper(reqName)
 					btnCol = Color3.fromRGB(68, 74, 88)
 				elseif canAfford then
 					btnText = "💰 " .. tostring(upg.Price)

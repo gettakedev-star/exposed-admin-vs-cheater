@@ -189,11 +189,11 @@ GameConfig.PICKAXE_POWER = {
 }
 
 GameConfig.ROUND_UPGRADES = {
-	-- Local Pickaxe Tiers (reset back to WoodPickaxe next match!)
-	{Id = "StonePickaxe",   Name = "Stone Pickaxe",   Category = "Pickaxe", Tier = 1, Price = 55,  Power = 1.35, Desc = "135% Mining Power",       Color = Color3.fromRGB(165, 172, 184)},
-	{Id = "IronPickaxe",    Name = "Iron Pickaxe",    Category = "Pickaxe", Tier = 2, Price = 140, Power = 1.75, Desc = "175% Mining Power",       Color = Color3.fromRGB(220, 230, 242)},
-	{Id = "GoldPickaxe",    Name = "Gold Pickaxe",    Category = "Pickaxe", Tier = 3, Price = 280, Power = 2.25, Desc = "225% Mining Power",       Color = Color3.fromRGB(255, 208, 56)},
-	{Id = "DiamondPickaxe", Name = "Diamond Pickaxe", Category = "Pickaxe", Tier = 4, Price = 460, Power = 3.00, Desc = "300% Mining Power",       Color = Color3.fromRGB(58, 238, 255)},
+	-- Local Pickaxe Tiers (sequential progression: Wood -> Stone -> Iron -> Gold -> Diamond; resets next match!)
+	{Id = "StonePickaxe",   Name = "Stone Pickaxe",   Category = "Pickaxe", Tier = 1, Price = 55,  Power = 1.35, Desc = "135% Mining Power", Color = Color3.fromRGB(165, 172, 184)},
+	{Id = "IronPickaxe",    Name = "Iron Pickaxe",    Category = "Pickaxe", Tier = 2, Price = 140, Power = 1.75, Requires = "StonePickaxe", Desc = "175% Mining Power", Color = Color3.fromRGB(220, 230, 242)},
+	{Id = "GoldPickaxe",    Name = "Gold Pickaxe",    Category = "Pickaxe", Tier = 3, Price = 280, Power = 2.25, Requires = "IronPickaxe",  Desc = "225% Mining Power", Color = Color3.fromRGB(255, 208, 56)},
+	{Id = "DiamondPickaxe", Name = "Diamond Pickaxe", Category = "Pickaxe", Tier = 4, Price = 460, Power = 3.00, Requires = "GoldPickaxe",  Desc = "300% Mining Power", Color = Color3.fromRGB(58, 238, 255)},
 	-- Local Character Boosts (reset next match!)
 	{Id = "SwiftBoots1",    Name = "Swift Boots I",   Category = "Boost",   Price = 80,  SpeedBonus = 3, Desc = "+3 Move Speed (19)",          Color = Color3.fromRGB(72, 235, 145)},
 	{Id = "SwiftBoots2",    Name = "Swift Boots II",  Category = "Boost",   Price = 200, SpeedBonus = 6, Requires = "SwiftBoots1", Desc = "+6 Move Speed (22)", Color = Color3.fromRGB(48, 245, 215)},
