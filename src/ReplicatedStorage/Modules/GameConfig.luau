@@ -1,0 +1,200 @@
+-- Shared configuration for EXPOSED! Admin vs. Cheater
+local GameConfig = {}
+
+-- Voxel Mine Grid
+GameConfig.BLOCK_SIZE = 4
+GameConfig.GRID_X = 24
+GameConfig.GRID_Y = 16
+GameConfig.GRID_Z = 24
+GameConfig.MINE_ORIGIN = Vector3.new(-48, -68, -48)
+
+-- Round Timings & Win Conditions
+GameConfig.INTERMISSION_TIME = 12
+GameConfig.ROUND_TIME = 180
+GameConfig.TRIAL_TIME = 18
+GameConfig.ROUND_END_TIME = 7
+GameConfig.ADMIN_MAX_STRIKES = 2
+GameConfig.TRIAL_COOLDOWN = 12
+GameConfig.BAIT_COOLDOWN = 9
+GameConfig.BAIT_MAX_ACTIVE = 4 -- Max active organic Bait Ore Veins (each vein is 4-6 blocks!)
+GameConfig.BAIT_VEIN_MIN = 4
+GameConfig.BAIT_VEIN_MAX = 6
+
+GameConfig.CHEATER_QUOTA = 1800
+GameConfig.DIGGER_QUOTA = 600
+GameConfig.DIGGER_QUOTA_BONUS = 150
+GameConfig.MIN_TOTAL_MINERS = 4 -- Bots backfill up to 4 miners so solo & small servers feel alive!
+
+GameConfig.BASE_MINING_RANGE = 14
+GameConfig.REACH_MINING_RANGE = 28
+GameConfig.BASE_WALKSPEED = 16
+GameConfig.CHEAT_WALKSPEED = 26
+
+-- Cheater Timed Ability Durations, Cooldowns & X-Ray Limited Range
+GameConfig.CHEAT_ABILITIES = {
+	XRay       = {Duration = 8, Cooldown = 14, Range = 38},
+	FastMine   = {Duration = 7, Cooldown = 15},
+	SpeedReach = {Duration = 7, Cooldown = 15},
+}
+GameConfig.ADMIN_ATTACK_RANGE = 38
+
+-- World Positions
+GameConfig.LOBBY_SPAWN = Vector3.new(0, 44, 16)
+GameConfig.COURT_CENTER = Vector3.new(220, 40, 0)
+GameConfig.COURT_SUSPECT_POS = Vector3.new(220, 43, 0)
+GameConfig.COURT_JUDGE_POS = Vector3.new(220, 49, 29)
+GameConfig.COURT_JURY_POS = Vector3.new(220, 43, 14)
+
+-- Block Definitions
+GameConfig.BLOCKS = {
+	Bedrock = {
+		Color = Color3.fromRGB(36, 38, 44),
+		Material = Enum.Material.Basalt,
+		Hardness = 999999,
+		Coins = 0,
+		Unbreakable = true,
+		XRay = false,
+	},
+	Stone = {
+		Color = Color3.fromRGB(128, 132, 140),
+		Material = Enum.Material.Slate,
+		Hardness = 2.0,
+		Coins = 2,
+		XRay = false,
+	},
+	Deepslate = {
+		Color = Color3.fromRGB(76, 80, 92),
+		Material = Enum.Material.Basalt,
+		Hardness = 2.8,
+		Coins = 4,
+		XRay = false,
+	},
+	Coal = {
+		Color = Color3.fromRGB(116, 120, 128),
+		FleckColor = Color3.fromRGB(28, 28, 32),
+		Material = Enum.Material.Slate,
+		Hardness = 2.6,
+		Coins = 18,
+		XRay = true,
+		XRayColor = Color3.fromRGB(130, 136, 148),
+		IsOre = true,
+	},
+	Iron = {
+		Color = Color3.fromRGB(118, 122, 130),
+		FleckColor = Color3.fromRGB(228, 188, 152),
+		Material = Enum.Material.Slate,
+		Hardness = 3.2,
+		Coins = 34,
+		XRay = true,
+		XRayColor = Color3.fromRGB(235, 185, 142),
+		IsOre = true,
+	},
+	Gold = {
+		Color = Color3.fromRGB(98, 102, 114),
+		FleckColor = Color3.fromRGB(255, 206, 48),
+		Material = Enum.Material.Slate,
+		Hardness = 3.6,
+		Coins = 75,
+		XRay = true,
+		XRayColor = Color3.fromRGB(255, 206, 48),
+		IsOre = true,
+		IsRare = true,
+		Glow = true,
+	},
+	Diamond = {
+		Color = Color3.fromRGB(68, 74, 88),
+		FleckColor = Color3.fromRGB(48, 238, 255),
+		Material = Enum.Material.Basalt,
+		Hardness = 4.2,
+		Coins = 145,
+		XRay = true,
+		XRayColor = Color3.fromRGB(48, 238, 255),
+		IsOre = true,
+		IsRare = true,
+		Glow = true,
+	},
+	Emerald = {
+		Color = Color3.fromRGB(62, 72, 74),
+		FleckColor = Color3.fromRGB(45, 255, 115),
+		Material = Enum.Material.Basalt,
+		Hardness = 4.6,
+		Coins = 195,
+		XRay = true,
+		XRayColor = Color3.fromRGB(45, 255, 115),
+		IsOre = true,
+		IsRare = true,
+		Glow = true,
+	},
+	-- Server-only Bait Ore: visually & on X-Ray 100% identical to natural Diamond veins!
+	BaitDiamond = {
+		DisplayAs = "Diamond",
+		Color = Color3.fromRGB(68, 74, 88),
+		FleckColor = Color3.fromRGB(48, 238, 255),
+		Material = Enum.Material.Basalt,
+		Hardness = 3.8,
+		Coins = 145,
+		XRay = true,
+		XRayColor = Color3.fromRGB(48, 238, 255),
+		IsOre = true,
+		IsRare = true,
+		IsBait = true,
+		Glow = true,
+	},
+}
+
+-- Shop Catalog (Cosmetics & Pickaxe Tiers)
+GameConfig.SHOP_ITEMS = {
+	{Id = "WoodPickaxe",    Name = "Wood Pickaxe",     Category = "Pickaxe", Price = 0,   Power = 1.0, Color = Color3.fromRGB(168, 122, 72)},
+	{Id = "StonePickaxe",   Name = "Stone Pickaxe",    Category = "Pickaxe", Price = 100, Power = 1.15, Color = Color3.fromRGB(148, 154, 165)},
+	{Id = "IronPickaxe",    Name = "Iron Pickaxe",     Category = "Pickaxe", Price = 250, Power = 1.3, Color = Color3.fromRGB(220, 228, 236)},
+	{Id = "GoldPickaxe",    Name = "Gold Pickaxe",     Category = "Pickaxe", Price = 500, Power = 1.45, Color = Color3.fromRGB(255, 206, 56)},
+	{Id = "DiamondPickaxe", Name = "Diamond Pickaxe",  Category = "Pickaxe", Price = 900, Power = 1.65, Color = Color3.fromRGB(58, 238, 255)},
+	{Id = "CyanTrail",      Name = "Diamond Aura",     Category = "Trail",   Price = 200, Color = Color3.fromRGB(48, 238, 255)},
+	{Id = "GoldTrail",      Name = "Royal Gold Trail", Category = "Trail",   Price = 400, Color = Color3.fromRGB(255, 206, 56)},
+	{Id = "HackerTrail",    Name = "Matrix Neon",      Category = "Trail",   Price = 650, Color = Color3.fromRGB(70, 255, 110)},
+	{Id = "BanHammer",      Name = "Classic Hammer",   Category = "Hammer",  Price = 0,   Color = Color3.fromRGB(225, 55, 65)},
+	{Id = "CyberBanHammer", Name = "Cyber Hammer",     Category = "Hammer",  Price = 750, Color = Color3.fromRGB(220, 50, 255)},
+}
+
+-- Non-Text Courtroom Emotes
+GameConfig.EMOTES = {
+	{Id = "INNOCENT", Icon = "😇", Text = "I'M INNOCENT!", Color = Color3.fromRGB(70, 235, 130)},
+	{Id = "SWEAT",    Icon = "😰", Text = "UH OH...",       Color = Color3.fromRGB(255, 195, 65)},
+	{Id = "SUS",      Icon = "🔍", Text = "SUPER SUS!",     Color = Color3.fromRGB(255, 80, 80)},
+	{Id = "LUCKY",    Icon = "💎", Text = "JUST LUCKY!",    Color = Color3.fromRGB(65, 230, 255)},
+}
+
+-- Verified Free Roblox Creator Store SFX Assets (for AudioPlayer.Asset)
+GameConfig.SFX = {
+	RockHit     = "rbxassetid://9118608146",
+	RockBreak   = "rbxassetid://9118588165",
+	OreCollect  = "rbxassetid://73185454281235",
+	RareBell    = "rbxassetid://107123499340448",
+	TrialAlarm  = "rbxassetid://82844146352901",
+	HammerSlam  = "rbxassetid://110143052710363",
+	MetalClang  = "rbxassetid://9125660048",
+	UiClick     = "rbxassetid://101404943278256",
+	AlertBeep   = "rbxassetid://78456742583226",
+}
+
+function GameConfig.GridToWorld(gx: number, gy: number, gz: number): Vector3
+	local bs = GameConfig.BLOCK_SIZE
+	return GameConfig.MINE_ORIGIN + Vector3.new((gx - 0.5) * bs, (gy - 0.5) * bs, (gz - 0.5) * bs)
+end
+
+function GameConfig.WorldToGrid(pos: Vector3): (number, number, number)
+	local rel = pos - GameConfig.MINE_ORIGIN
+	local bs = GameConfig.BLOCK_SIZE
+	return math.floor(rel.X / bs) + 1, math.floor(rel.Y / bs) + 1, math.floor(rel.Z / bs) + 1
+end
+
+function GameConfig.GetShopItem(itemId: string)
+	for _, item in ipairs(GameConfig.SHOP_ITEMS) do
+		if item.Id == itemId then
+			return item
+		end
+	end
+	return nil
+end
+
+return GameConfig

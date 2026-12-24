@@ -1,0 +1,1522 @@
+-- Server GameManager for EXPOSED! Admin vs. Cheater
+local Players = game:GetService("Players")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local Workspace = game:GetService("Workspace")
+local DataStoreService = game:GetService("DataStoreService")
+local RunService = game:GetService("RunService")
+
+local GameConfig = require(ReplicatedStorage.Modules:WaitForChild("GameConfig"))
+local VoxelMineService = require(script.Parent:WaitForChild("VoxelMineService"))
+local BotMinerService = require(script.Parent:WaitForChild("BotMinerService"))
+
+local Remotes = ReplicatedStorage:WaitForChild("Remotes")
+local ToolsAssets = ReplicatedStorage:WaitForChild("Assets"):WaitForChild("Tools")
+
+local MineBlockRequest     = Remotes:WaitForChild("MineBlockRequest")
+local BlockMineFeedback    = Remotes:WaitForChild("BlockMineFeedback")
+local ToggleCheatRequest   = Remotes:WaitForChild("ToggleCheatRequest")
+local XRaySync             = Remotes:WaitForChild("XRaySync")
+local AdminActionRequest   = Remotes:WaitForChild("AdminActionRequest")
+local AdminAttackEffect    = Remotes:WaitForChild("AdminAttackEffect")
+local AdminTelemetrySync   = Remotes:WaitForChild("AdminTelemetrySync")
+local AdminAlert           = Remotes:WaitForChild("AdminAlert")
+local ReportSuspectRequest = Remotes:WaitForChild("ReportSuspectRequest")
+local GameStateSync        = Remotes:WaitForChild("GameStateSync")
+local TrialUpdate          = Remotes:WaitForChild("TrialUpdate")
+local VoteRequest          = Remotes:WaitForChild("VoteRequest")
+local EmoteRequest         = Remotes:WaitForChild("EmoteRequest")
+local EmoteBroadcast       = Remotes:WaitForChild("EmoteBroadcast")
+local ShopActionRequest    = Remotes:WaitForChild("ShopActionRequest")
+local ProfileSync          = Remotes:WaitForChild("ProfileSync")
+local RolePrefRequest      = Remotes:WaitForChild("RolePrefRequest")
+local PlaySFX              = Remotes:WaitForChild("PlaySFX")
+
+-- DataStore (uses Player.UserId key; gracefully falls back in unpublished local Studio places)
+local profileStore = nil
+pcall(function()
+	profileStore = DataStoreService:GetDataStore("ExposedGameProfiles_v1")
+end)
+
+type PlayerProfile = {
+	Coins: number,
+	Wins: number,
+	Owned: {[string]: boolean},
+	EquippedPickaxe: string,
+	EquippedTrail: string,
+	EquippedHammer: string,
+}
+
+type Actor = {
+	id: string,
+	name: string,
+	isBot: boolean,
+	player: Player?,
+	role: string, -- "CHEATER" | "DIGGER"
+	alive: boolean,
+	coins: number,
+	quotaClaimed: boolean?,
+	oresMined: number,
+	rareOres: number,
+	baitOres: number,
+	reports: number,
+	breakTimes: {number},
+	peakBpm: number,
+	trail: {Vector3},
+	cheats: {XRay: boolean, FastMine: boolean, SpeedReach: boolean},
+	abilityTimers: {[string]: {activeUntil: number, cooldownUntil: number}}?,
+	minePos: Vector3?,
+}
+
+local readyPlayers: {[Player]: boolean} = {}
+local profiles: {[Player]: PlayerProfile} = {}
+local rolePrefs: {[Player]: string} = {}
+local lastMineTime: {[Player]: number} = {}
+local lastReportTime: {[Player]: number} = {}
+local lastXRayScanPos: {[Player]: Vector3} = {}
+local lastXRayScanTime: {[Player]: number} = {}
+
+-- Active Round State
+local currentPhase = "INTERMISSION" -- INTERMISSION | MINING | TRIAL | ROUND_END
+local phaseTimer = GameConfig.INTERMISSION_TIME
+local roundBanner = "Waiting for miners..."
+local adminPlayer: Player? = nil
+local adminVanished = false
+local adminStrikes = GameConfig.ADMIN_MAX_STRIKES
+local lastBaitTime = 0
+local lastTrialEndTime = 0
+local actors: {[string]: Actor} = {}
+local playerToActorId: {[Player]: string} = {}
+local cheaterActorId: string? = nil
+
+-- Active Trial State
+local trialSuspectId: string? = nil
+local trialVotes: {[string]: string} = {} -- voterKey -> "GUILTY" | "INNOCENT"
+local trialTriggered = false
+local trialResolved = false
+local roundWinner: string? = nil -- "ADMIN_TEAM" | "CHEATER"
+local roundWinReason = ""
+
+-- ============================================================
+-- PROFILES, LEADERSTATS & COSMETICS
+-- ============================================================
+local function defaultProfile(): PlayerProfile
+	return {
+		Coins = 120,
+		Wins = 0,
+		Owned = {
+			WoodPickaxe = true,
+			BanHammer = true,
+		},
+		EquippedPickaxe = "WoodPickaxe",
+		EquippedTrail = "",
+		EquippedHammer = "BanHammer",
+	}
+end
+
+local function updateLeaderstats(player: Player)
+	local prof = profiles[player]
+	if not prof then return end
+	local ls = player:FindFirstChild("leaderstats")
+	if not ls then
+		ls = Instance.new("Folder")
+		ls.Name = "leaderstats"
+		ls.Parent = player
+		local c = Instance.new("IntValue") c.Name = "Coins" c.Parent = ls
+		local w = Instance.new("IntValue") w.Name = "Wins" w.Parent = ls
+	end
+	local cv = ls:FindFirstChild("Coins")
+	local wv = ls:FindFirstChild("Wins")
+	if cv then cv.Value = math.floor(prof.Coins) end
+	if wv then wv.Value = math.floor(prof.Wins) end
+end
+
+local function syncProfile(player: Player)
+	local prof = profiles[player]
+	if not prof then return end
+	updateLeaderstats(player)
+	ProfileSync:FireClient(player, {
+		Coins = math.floor(prof.Coins),
+		Wins = math.floor(prof.Wins),
+		Owned = prof.Owned,
+		EquippedPickaxe = prof.EquippedPickaxe,
+		EquippedTrail = prof.EquippedTrail,
+		EquippedHammer = prof.EquippedHammer,
+		RolePref = rolePrefs[player] or "AUTO",
+	})
+end
+
+local function applyCosmeticTrail(player: Player)
+	local prof = profiles[player]
+	local char = player.Character
+	if not prof or not char then return end
+	local hrp = char:FindFirstChild("HumanoidRootPart")
+	if not hrp then return end
+
+	for _, c in hrp:GetChildren() do
+		if c.Name == "CosmeticTrail" or c.Name == "TrailAtt0" or c.Name == "TrailAtt1" then
+			c:Destroy()
+		end
+	end
+	if prof.EquippedTrail == "" then return end
+	local item = GameConfig.GetShopItem(prof.EquippedTrail)
+	if not item then return end
+
+	local a0 = Instance.new("Attachment")
+	a0.Name = "TrailAtt0"
+	a0.Position = Vector3.new(0, 1.2, 0)
+	a0.Parent = hrp
+
+	local a1 = Instance.new("Attachment")
+	a1.Name = "TrailAtt1"
+	a1.Position = Vector3.new(0, -1.2, 0)
+	a1.Parent = hrp
+
+	local tr = Instance.new("Trail")
+	tr.Name = "CosmeticTrail"
+	tr.Attachment0 = a0
+	tr.Attachment1 = a1
+	tr.Lifetime = 0.45
+	tr.LightEmission = 0.8
+	tr.Color = ColorSequence.new(item.Color)
+	tr.Transparency = NumberSequence.new({NumberSequenceKeypoint.new(0, 0.15), NumberSequenceKeypoint.new(1, 1)})
+	tr.Parent = hrp
+end
+
+local function loadProfile(player: Player)
+	local prof = defaultProfile()
+	if profileStore then
+		local ok, saved = pcall(function()
+			return profileStore:GetAsync("PlayerData_" .. tostring(player.UserId))
+		end)
+		if ok and type(saved) == "table" then
+			prof.Coins = tonumber(saved.Coins) or prof.Coins
+			prof.Wins = tonumber(saved.Wins) or prof.Wins
+			if type(saved.Owned) == "table" then
+				for k, v in pairs(saved.Owned) do prof.Owned[k] = v == true end
+			end
+			if type(saved.EquippedPickaxe) == "string" and prof.Owned[saved.EquippedPickaxe] then
+				prof.EquippedPickaxe = saved.EquippedPickaxe
+			end
+			if type(saved.EquippedTrail) == "string" and (saved.EquippedTrail == "" or prof.Owned[saved.EquippedTrail]) then
+				prof.EquippedTrail = saved.EquippedTrail
+			end
+			if type(saved.EquippedHammer) == "string" and prof.Owned[saved.EquippedHammer] then
+				prof.EquippedHammer = saved.EquippedHammer
+			end
+		end
+	end
+	profiles[player] = prof
+	if not rolePrefs[player] then
+		rolePrefs[player] = "AUTO"
+	end
+	syncProfile(player)
+end
+
+local function saveProfile(player: Player)
+	local prof = profiles[player]
+	if not prof or not profileStore then return end
+	pcall(function()
+		profileStore:SetAsync("PlayerData_" .. tostring(player.UserId), {
+			Coins = prof.Coins,
+			Wins = prof.Wins,
+			Owned = prof.Owned,
+			EquippedPickaxe = prof.EquippedPickaxe,
+			EquippedTrail = prof.EquippedTrail,
+			EquippedHammer = prof.EquippedHammer,
+		})
+	end)
+end
+
+-- ============================================================
+-- CHARACTER HELPERS (TOOLS, VANISH, TELEPORT, FREEZE)
+-- ============================================================
+local function clearTools(player: Player)
+	local bp = player:FindFirstChildOfClass("Backpack")
+	if bp then
+		for _, t in bp:GetChildren() do if t:IsA("Tool") then t:Destroy() end end
+	end
+	if player.Character then
+		for _, t in player.Character:GetChildren() do if t:IsA("Tool") then t:Destroy() end end
+	end
+end
+
+local function giveTool(player: Player, toolName: string, autoEquip: boolean)
+	local template = ToolsAssets:FindFirstChild(toolName)
+	if not template then return end
+	local clone = template:Clone()
+	local bp = player:FindFirstChildOfClass("Backpack")
+	if bp then
+		clone.Parent = bp
+		if autoEquip and player.Character then
+			local hum = player.Character:FindFirstChildOfClass("Humanoid")
+			if hum then
+				pcall(function() hum:EquipTool(clone) end)
+			end
+		end
+	end
+end
+
+local function setCharacterVanished(player: Player, vanished: boolean)
+	local char = player.Character
+	if not char then return end
+	char:SetAttribute("AdminVanished", vanished)
+	for _, desc in char:GetDescendants() do
+		if desc:IsA("BasePart") then
+			if desc.Name == "HumanoidRootPart" then
+				desc.Transparency = 1
+			else
+				desc.Transparency = vanished and 1 or 0
+			end
+			if vanished then
+				desc.CanCollide = false
+			end
+		elseif desc:IsA("Decal") or desc:IsA("Texture") then
+			desc.Transparency = vanished and 1 or 0
+		end
+	end
+end
+
+local function setCharacterFrozen(player: Player, frozen: boolean)
+	local char = player.Character
+	if not char then return end
+	local hrp = char:FindFirstChild("HumanoidRootPart")
+	local hum = char:FindFirstChildOfClass("Humanoid")
+	if hrp and hrp:IsA("BasePart") then
+		hrp.Anchored = frozen
+	end
+	if hum then
+		hum.WalkSpeed = frozen and 0 or GameConfig.BASE_WALKSPEED
+	end
+end
+
+local function teleportPlayer(player: Player, pos: Vector3, lookAtPos: Vector3?)
+	local char = player.Character
+	if not char then return end
+	local hrp = char:FindFirstChild("HumanoidRootPart")
+	if hrp and hrp:IsA("BasePart") then
+		hrp.AssemblyLinearVelocity = Vector3.zero
+		if lookAtPos then
+			char:PivotTo(CFrame.lookAt(pos, Vector3.new(lookAtPos.X, pos.Y, lookAtPos.Z)))
+		else
+			char:PivotTo(CFrame.new(pos))
+		end
+	end
+end
+
+-- ============================================================
+-- BROADCAST GAME STATE & TELEMETRY
+-- ============================================================
+local function getPlayerRole(player: Player): string
+	if currentPhase == "INTERMISSION" or currentPhase == "ROUND_END" then
+		return "LOBBY"
+	end
+	if player == adminPlayer then
+		return "ADMIN"
+	end
+	local aid = playerToActorId[player]
+	local act = aid and actors[aid]
+	if act then
+		if not act.alive then return "SPECTATOR" end
+		return act.role
+	end
+	return "SPECTATOR"
+end
+
+local function broadcastGameState()
+	local suspectList = {}
+	for id, act in pairs(actors) do
+		if act.alive then
+			table.insert(suspectList, {
+				id = id,
+				name = act.name,
+				isBot = act.isBot,
+			})
+		end
+	end
+	table.sort(suspectList, function(a, b) return a.name < b.name end)
+
+	local cheaterCoins = 0
+	if cheaterActorId and actors[cheaterActorId] then
+		cheaterCoins = actors[cheaterActorId].coins
+	end
+
+	for _, p in ipairs(Players:GetPlayers()) do
+		local role = getPlayerRole(p)
+		local aid = playerToActorId[p]
+		local act = aid and actors[aid]
+		local quotaTarget = (role == "CHEATER") and GameConfig.CHEATER_QUOTA or GameConfig.DIGGER_QUOTA
+		local myRoundCoins = act and act.coins or 0
+
+		local abilityState = nil
+		if act and act.abilityTimers then
+			local now = os.clock()
+			abilityState = {}
+			for abName, cfg in pairs(GameConfig.CHEAT_ABILITIES) do
+				local st = act.abilityTimers[abName]
+				local activeLeft = st and math.max(0, st.activeUntil - now) or 0
+				local cdLeft = (st and activeLeft <= 0) and math.max(0, st.cooldownUntil - now) or 0
+				abilityState[abName] = {
+					activeLeft = math.floor(activeLeft * 10) / 10,
+					cdLeft = math.floor(cdLeft * 10) / 10,
+					duration = cfg.Duration,
+					cooldown = cfg.Cooldown,
+				}
+			end
+		end
+
+		GameStateSync:FireClient(p, {
+			phase = currentPhase,
+			timer = math.max(0, math.ceil(phaseTimer)),
+			banner = roundBanner,
+			role = role,
+			myActorId = aid,
+			adminStrikes = adminStrikes,
+			maxStrikes = GameConfig.ADMIN_MAX_STRIKES,
+			adminVanished = (p == adminPlayer) and adminVanished or false,
+			roundCoins = myRoundCoins,
+			quotaTarget = quotaTarget,
+			cheaterCoins = cheaterCoins,
+			cheaterQuota = GameConfig.CHEATER_QUOTA,
+			suspects = suspectList,
+			cheats = act and act.cheats or nil,
+			abilities = abilityState,
+			trialCooldown = math.max(0, math.ceil((lastTrialEndTime + GameConfig.TRIAL_COOLDOWN) - os.clock())),
+			baitCooldown = math.max(0, math.ceil((lastBaitTime + GameConfig.BAIT_COOLDOWN) - os.clock())),
+			rolePref = rolePrefs[p] or "AUTO",
+		})
+	end
+end
+
+local function recordBreakAndTelemetry(act: Actor, res: any, forcedFast: boolean?)
+	local now = os.clock()
+	table.insert(act.breakTimes, now)
+	-- Keep only last 8 seconds for instantaneous Blocks/Sec calculation
+	while #act.breakTimes > 0 and (now - act.breakTimes[1]) > 8 do
+		table.remove(act.breakTimes, 1)
+	end
+	local bpm = #act.breakTimes / 8
+	if forcedFast then
+		bpm = math.max(bpm, 2.8)
+	end
+	if bpm > act.peakBpm then
+		act.peakBpm = bpm
+	end
+
+	act.coins += (res.coins or 0)
+	if res.isOre then act.oresMined += 1 end
+	if res.isRare then act.rareOres += 1 end
+	if res.isBait then
+		act.baitOres += 1
+		-- Fire immediate BAIT VEIN TRIGGERED alert to Admin!
+		if adminPlayer and adminPlayer.Parent then
+			AdminAlert:FireClient(adminPlayer, {
+				kind = "BAIT",
+				text = "BAIT VEIN MINED BY " .. act.name .. "! (" .. act.baitOres .. " bait blocks!)",
+				pos = res.worldPos,
+				suspectId = act.id,
+			})
+			PlaySFX:FireClient(adminPlayer, "AlertBeep")
+		end
+	end
+
+	-- Award persistent coins to real player immediately
+	if act.player and profiles[act.player] then
+		profiles[act.player].Coins += (res.coins or 0)
+		-- Digger Quota Completion Bonus!
+		if act.role == "DIGGER" and not act.quotaClaimed and act.coins >= GameConfig.DIGGER_QUOTA then
+			act.quotaClaimed = true
+			local bonus = GameConfig.DIGGER_QUOTA_BONUS or 150
+			profiles[act.player].Coins += bonus
+			AdminAlert:FireClient(act.player, {
+				kind = "INFO",
+				text = "DIGGER QUOTA COMPLETE! +" .. bonus .. " Bonus Coins!",
+			})
+			PlaySFX:FireClient(act.player, "RareBell")
+		end
+		syncProfile(act.player)
+	end
+
+	-- Check Cheater Quota Win!
+	if act.role == "CHEATER" and act.alive and act.coins >= GameConfig.CHEATER_QUOTA and currentPhase == "MINING" then
+		roundWinner = "CHEATER"
+		roundWinReason = act.name .. " hit the " .. GameConfig.CHEATER_QUOTA .. " Coin Cheater Quota!"
+	end
+end
+
+local function recordTrailPoint(act: Actor, pos: Vector3)
+	local n = #act.trail
+	if n == 0 or (act.trail[n] - pos).Magnitude >= 4.5 then
+		table.insert(act.trail, pos)
+		if #act.trail > 18 then
+			table.remove(act.trail, 1)
+		end
+	end
+end
+
+local function syncAdminTelemetryAndXRay()
+	if currentPhase ~= "MINING" then return end
+
+	-- 1. Update player positions into trail
+	for _, act in pairs(actors) do
+		if act.alive and not act.isBot and act.player and act.player.Character then
+			local hrp = act.player.Character:FindFirstChild("HumanoidRootPart")
+			if hrp and hrp:IsA("BasePart") then
+				recordTrailPoint(act, hrp.Position)
+				act.minePos = hrp.Position
+			end
+		end
+	end
+
+	-- 2. Send Telemetry + Trails + Active Baits to Admin ONLY
+	if adminPlayer and adminPlayer.Parent then
+		local payload = {}
+		for id, act in pairs(actors) do
+			if act.alive then
+				local pos = nil
+				if act.isBot then
+					local b = BotMinerService.GetBot(id)
+					if b and b.Root and b.Root.Parent then pos = b.Root.Position end
+				elseif act.player and act.player.Character then
+					local hrp = act.player.Character:FindFirstChild("HumanoidRootPart")
+					if hrp then pos = hrp.Position end
+				end
+				table.insert(payload, {
+					id = id,
+					name = act.name,
+					pos = pos,
+					oresMined = act.oresMined,
+					rareOres = act.rareOres,
+					baitOres = act.baitOres,
+					peakBpm = math.floor(act.peakBpm * 10) / 10,
+					reports = act.reports,
+					coins = act.coins,
+					trail = act.trail,
+				})
+			end
+		end
+		AdminTelemetrySync:FireClient(adminPlayer, {
+			actors = payload,
+			baits = VoxelMineService.GetActiveBaitOres(),
+		})
+	end
+
+	-- 3. Tick Cheater timed abilities & send Limited-Range All-Resources X-Ray ONLY while active!
+	local now = os.clock()
+	for _, act in pairs(actors) do
+		if act.alive and not act.isBot and act.role == "CHEATER" and act.player and act.player.Parent and act.abilityTimers then
+			local wasXRay = act.cheats.XRay
+			local wasSpeed = act.cheats.SpeedReach
+			act.cheats.XRay       = (now < act.abilityTimers.XRay.activeUntil)
+			act.cheats.FastMine   = (now < act.abilityTimers.FastMine.activeUntil)
+			act.cheats.SpeedReach = (now < act.abilityTimers.SpeedReach.activeUntil)
+
+			if wasSpeed and not act.cheats.SpeedReach then
+				local hum = act.player.Character and act.player.Character:FindFirstChildOfClass("Humanoid")
+				if hum then hum.WalkSpeed = GameConfig.BASE_WALKSPEED end
+			end
+
+			if act.cheats.XRay and act.player.Character then
+				local hrp = act.player.Character:FindFirstChild("HumanoidRootPart")
+				if hrp then
+					local prevPos = lastXRayScanPos[act.player]
+					local prevT = lastXRayScanTime[act.player] or 0
+					-- Only refresh X-Ray highlights when Cheater moves >= 8 studs or every 2.0s (prevents highlight flicker!)
+					if (not prevPos) or ((hrp.Position - prevPos).Magnitude >= 8) or ((now - prevT) >= 2.0) then
+						lastXRayScanPos[act.player] = hrp.Position
+						lastXRayScanTime[act.player] = now
+						local range = (GameConfig.CHEAT_ABILITIES.XRay and GameConfig.CHEAT_ABILITIES.XRay.Range) or 38
+						local ores = VoxelMineService.GetHiddenOresNear(hrp.Position, range)
+						XRaySync:FireClient(act.player, ores)
+					end
+				end
+			elseif wasXRay and not act.cheats.XRay then
+				lastXRayScanPos[act.player] = nil
+				XRaySync:FireClient(act.player, {})
+			end
+		end
+	end
+end
+
+-- ============================================================
+-- COURTROOM EVIDENCE BOARD & BAN HAMMER ANIMATION
+-- ============================================================
+local function computeEvidence(suspect: Actor)
+	local totalRare, count = 0, 0
+	for _, act in pairs(actors) do
+		if act.alive then
+			totalRare += act.rareOres
+			count += 1
+		end
+	end
+	local avgRare = count > 0 and (math.floor((totalRare / count) * 10) / 10) or 0
+	return {
+		name = suspect.name,
+		oresMined = suspect.oresMined,
+		rareOres = suspect.rareOres,
+		avgRare = avgRare,
+		baitOres = suspect.baitOres,
+		peakBpm = math.floor(suspect.peakBpm * 10) / 10,
+		reports = suspect.reports,
+		coins = suspect.coins,
+	}
+end
+
+local function updateCourtroomEvidenceBoard(ev: any, guiltyCount: number, innocentCount: number, verdictText: string?)
+	local court = Workspace:FindFirstChild("Courtroom")
+	if not court then return end
+	local evBoard = court:FindFirstChild("EvidenceBoard")
+	if not evBoard then return end
+	local sg = evBoard:FindFirstChild("EvidenceGui")
+	if not sg then return end
+	local root = sg:FindFirstChild("Root")
+	if not root then return end
+
+	local title = root:FindFirstChild("SuspectTitle")
+	local body = root:FindFirstChild("EvidenceBody")
+	local tally = root:FindFirstChild("VoteTally")
+
+	if title then
+		title.Text = verdictText or ("ON TRIAL: " .. ev.name)
+	end
+	if body then
+		local baitFlag = (ev.baitOres > 0) and ("CAUGHT ON " .. ev.baitOres .. " BAIT ORE(S)!") or "0 (Clean)"
+		local speedFlag = (ev.peakBpm >= 2.0) and (ev.peakBpm .. " blk/s [FAST-MINE SPIKE!]") or (ev.peakBpm .. " blk/s (Normal)")
+		body.Text = string.format(
+			"RARE ORES: %d  (Lobby Avg: %.1f)\nPEAK SPEED: %s\nADMIN BAIT ORES: %s\nREPORTS: %d   |   ROUND COINS: %d",
+			ev.rareOres, ev.avgRare, speedFlag, baitFlag, ev.reports, ev.coins
+		)
+	end
+	if tally then
+		tally.Text = string.format("GUILTY: %d   |   INNOCENT: %d", guiltyCount, innocentCount)
+	end
+end
+
+local function setTrapdoorClosed(closed: boolean)
+	local court = Workspace:FindFirstChild("Courtroom")
+	local cage = court and court:FindFirstChild("InterrogationCage")
+	local td = cage and cage:FindFirstChild("Trapdoor")
+	if td and td:IsA("BasePart") then
+		td.CanCollide = closed
+		td.Transparency = closed and 0.45 or 1
+	end
+end
+
+local function animateGiantBanHammer(smash: boolean)
+	local court = Workspace:FindFirstChild("Courtroom")
+	local hammer = court and court:FindFirstChild("GiantBanHammer")
+	if not hammer or not hammer.PrimaryPart then return end
+
+	local CX, CY, CZ = GameConfig.COURT_CENTER.X, GameConfig.COURT_CENTER.Y, GameConfig.COURT_CENTER.Z
+	local pivotPos = Vector3.new(CX + 13, CY + 13, CZ)
+
+	if not smash then
+		hammer:PivotTo(CFrame.new(pivotPos) * CFrame.Angles(0, 0, math.rad(-22)))
+		return
+	end
+
+	-- Dramatic wind-up and SLAM onto the cage!
+	for i = 1, 6 do
+		local ang = math.rad(-22 - i * 4)
+		hammer:PivotTo(CFrame.new(pivotPos) * CFrame.Angles(0, 0, ang))
+		task.wait(0.03)
+	end
+	task.wait(0.12)
+	for i = 1, 8 do
+		local t = i / 8
+		local ang = math.rad(-46 + t * 116) -- slams right onto +70 deg across the glass cage!
+		hammer:PivotTo(CFrame.new(pivotPos) * CFrame.Angles(0, 0, ang))
+		task.wait(0.02)
+	end
+end
+
+local function countVotes(): (number, number)
+	local g, inn = 0, 0
+	for voterKey, choice in pairs(trialVotes) do
+		local weight = (adminPlayer and voterKey == "P_" .. adminPlayer.UserId) and 2 or 1
+		if choice == "GUILTY" then g += weight
+		elseif choice == "INNOCENT" then inn += weight end
+	end
+	return g, inn
+end
+
+-- ============================================================
+-- COURTROOM TRIAL EXECUTION
+-- ============================================================
+local function runTrialPhase(suspectId: string)
+	local suspect = actors[suspectId]
+	if not suspect or not suspect.alive then return end
+
+	currentPhase = "TRIAL"
+	phaseTimer = GameConfig.TRIAL_TIME
+	trialSuspectId = suspectId
+	table.clear(trialVotes)
+	trialResolved = false
+	roundBanner = "TRIAL IN SESSION: " .. suspect.name .. " IS IN THE CAGE!"
+
+	-- Freeze bots & prepare Courtroom
+	BotMinerService.SetAllFrozen(true)
+	setTrapdoorClosed(true)
+	animateGiantBanHammer(false)
+
+	-- Teleport Admin, Suspect, Diggers, and Bots into Supreme Courtroom
+	if adminPlayer and adminPlayer.Parent then
+		adminVanished = false
+		setCharacterVanished(adminPlayer, false)
+		setCharacterFrozen(adminPlayer, false)
+		teleportPlayer(adminPlayer, GameConfig.COURT_JUDGE_POS, GameConfig.COURT_SUSPECT_POS)
+	end
+
+	local juryIdx = 0
+	for id, act in pairs(actors) do
+		if act.alive then
+			if id == suspectId then
+				if act.isBot then
+					BotMinerService.TeleportBot(id, CFrame.lookAt(GameConfig.COURT_SUSPECT_POS, GameConfig.COURT_JURY_POS))
+				elseif act.player then
+					teleportPlayer(act.player, GameConfig.COURT_SUSPECT_POS, GameConfig.COURT_JURY_POS)
+					setCharacterFrozen(act.player, true)
+				end
+			else
+				juryIdx += 1
+				local offset = Vector3.new(((juryIdx - 2) * 5), 0, (juryIdx % 2) * 3)
+				local jPos = GameConfig.COURT_JURY_POS + offset
+				if act.isBot then
+					BotMinerService.TeleportBot(id, CFrame.lookAt(jPos, GameConfig.COURT_SUSPECT_POS))
+				elseif act.player then
+					setCharacterFrozen(act.player, false)
+					teleportPlayer(act.player, jPos, GameConfig.COURT_SUSPECT_POS)
+				end
+			end
+		end
+	end
+
+	-- Clear X-Ray highlights during trial
+	for _, p in ipairs(Players:GetPlayers()) do
+		XRaySync:FireClient(p, {})
+	end
+
+	local ev = computeEvidence(suspect)
+	updateCourtroomEvidenceBoard(ev, 0, 0)
+	PlaySFX:FireAllClients("TrialAlarm")
+
+	local function pushTrialSync(verdictMsg: string?)
+		local g, inn = countVotes()
+		updateCourtroomEvidenceBoard(ev, g, inn, verdictMsg)
+		TrialUpdate:FireAllClients({
+			active = true,
+			suspectId = suspectId,
+			evidence = ev,
+			guilty = g,
+			innocent = inn,
+			timer = math.max(0, math.ceil(phaseTimer)),
+			verdict = verdictMsg,
+		})
+	end
+
+	-- Bot Jurors walk onto GUILTY / INNOCENT pads automatically based on Evidence!
+	BotMinerService.CastBotJuryVotes(suspectId, ev, function(botId, vote)
+		if currentPhase == "TRIAL" and not trialResolved then
+			trialVotes[botId] = vote
+			pushTrialSync()
+		end
+	end)
+
+	pushTrialSync()
+	broadcastGameState()
+
+	-- Wait out voting timer while checking physical Walk-On Pads!
+	local CX, CZ = GameConfig.COURT_CENTER.X, GameConfig.COURT_CENTER.Z
+	while phaseTimer > 0 and currentPhase == "TRIAL" do
+		task.wait(0.35)
+		phaseTimer -= 0.35
+
+		-- Check physical walk-on pads for real players (non-suspect)
+		for _, p in ipairs(Players:GetPlayers()) do
+			local pid = "P_" .. p.UserId
+			if pid ~= suspectId and p.Character then
+				local hrp = p.Character:FindFirstChild("HumanoidRootPart")
+				if hrp and hrp:IsA("BasePart") then
+					local pos = hrp.Position
+					-- GuiltyPad centered at (CX-14, CY, CZ+20), size 22x14
+					if math.abs(pos.X - (CX - 14)) <= 11 and math.abs(pos.Z - (CZ + 20)) <= 7 then
+						if trialVotes[pid] ~= "GUILTY" then
+							trialVotes[pid] = "GUILTY"
+							PlaySFX:FireClient(p, "UiClick")
+						end
+					-- InnocentPad centered at (CX+14, CY, CZ+20), size 22x14
+					elseif math.abs(pos.X - (CX + 14)) <= 11 and math.abs(pos.Z - (CZ + 20)) <= 7 then
+						if trialVotes[pid] ~= "INNOCENT" then
+							trialVotes[pid] = "INNOCENT"
+							PlaySFX:FireClient(p, "UiClick")
+						end
+					end
+				end
+			end
+		end
+
+		pushTrialSync()
+		broadcastGameState()
+	end
+
+	-- Tally Final Verdict!
+	trialResolved = true
+	local g, inn = countVotes()
+	local isGuilty = (g > inn) or (g == inn and g > 0)
+
+	if isGuilty then
+		roundBanner = "VERDICT: GUILTY! DROP THE BAN HAMMER!"
+		pushTrialSync("VERDICT: GUILTY! BANNING " .. suspect.name .. "...")
+		broadcastGameState()
+
+		-- Swing the Giant Ban Hammer!
+		animateGiantBanHammer(true)
+		PlaySFX:FireAllClients("HammerSlam")
+		task.wait(0.15)
+		-- Open Trapdoor & Drop Suspect into Lava!
+		setTrapdoorClosed(false)
+		suspect.alive = false
+
+		if suspect.isBot then
+			BotMinerService.DropBotIntoLava(suspectId)
+		elseif suspect.player then
+			setCharacterFrozen(suspect.player, false)
+			local char = suspect.player.Character
+			if char then
+				local hrp = char:FindFirstChild("HumanoidRootPart")
+				if hrp then hrp.AssemblyLinearVelocity = Vector3.new(0, -35, 0) end
+			end
+		end
+
+		task.wait(1.6)
+		if suspect.role == "CHEATER" then
+			roundBanner = "EXPOSED! " .. suspect.name .. " WAS THE CHEATER!"
+			pushTrialSync("EXPOSED! " .. suspect.name .. " WAS THE CHEATER!")
+			PlaySFX:FireAllClients("RareBell")
+			roundWinner = "ADMIN_TEAM"
+			roundWinReason = suspect.name .. " was EXPOSED and BANNED in Supreme Court!"
+		else
+			adminStrikes -= 1
+			roundBanner = "FALSE BAN! " .. suspect.name .. " WAS INNOCENT! (Strikes left: " .. adminStrikes .. ")"
+			pushTrialSync("FALSE BAN! " .. suspect.name .. " WAS INNOCENT!")
+			PlaySFX:FireAllClients("MetalClang")
+			if adminStrikes <= 0 then
+				roundWinner = "CHEATER"
+				roundWinReason = "Admin ran out of Strikes from false bans and was DEMOTED!"
+			end
+		end
+		broadcastGameState()
+		task.wait(3.2)
+	else
+		roundBanner = "VERDICT: SPARED! " .. suspect.name .. " RETURNS TO THE MINE!"
+		pushTrialSync("VERDICT: INNOCENT! SPARED!")
+		PlaySFX:FireAllClients("RareBell")
+		broadcastGameState()
+		task.wait(2.8)
+	end
+
+	-- Reset Courtroom & return survivors to the Mine (unless round ended!)
+	TrialUpdate:FireAllClients({active = false})
+	setTrapdoorClosed(true)
+	animateGiantBanHammer(false)
+	lastTrialEndTime = os.clock()
+	trialSuspectId = nil
+
+	if not roundWinner then
+		currentPhase = "MINING"
+		roundBanner = "BACK TO THE MINE! Catch the Cheater!"
+		local spawns = VoxelMineService.GetCavernSpawns()
+		local idx = 0
+		for id, act in pairs(actors) do
+			if act.alive then
+				idx += 1
+				local returnPos = act.minePos or spawns[((idx - 1) % #spawns) + 1]
+				if act.isBot then
+					BotMinerService.TeleportBot(id, CFrame.new(returnPos))
+				elseif act.player then
+					setCharacterFrozen(act.player, false)
+					teleportPlayer(act.player, returnPos)
+				end
+			elseif not act.isBot and act.player then
+				-- Banned player returns to Lobby as Spectator
+				setCharacterFrozen(act.player, false)
+				teleportPlayer(act.player, GameConfig.LOBBY_SPAWN)
+			end
+		end
+		if adminPlayer and adminPlayer.Parent then
+			teleportPlayer(adminPlayer, VoxelMineService.GetAdminSpawn())
+		end
+		BotMinerService.SetAllFrozen(false)
+		broadcastGameState()
+	end
+end
+
+-- ============================================================
+-- START & END ROUND
+-- ============================================================
+local function startRound()
+	table.clear(actors)
+	table.clear(playerToActorId)
+	adminPlayer = nil
+	cheaterActorId = nil
+	adminVanished = false
+	adminStrikes = GameConfig.ADMIN_MAX_STRIKES
+	roundWinner = nil
+	roundWinReason = ""
+	trialTriggered = false
+	trialSuspectId = nil
+
+	-- Generate fresh voxel mine!
+	VoxelMineService.GenerateMine()
+
+	-- Gather connected players
+	local pool = {}
+	for _, p in ipairs(Players:GetPlayers()) do
+		if readyPlayers[p] then
+			table.insert(pool, p)
+		end
+	end
+	if #pool == 0 then return end
+
+	-- Helper to pick a player by rolePref
+	local function pickPlayer(preferredRole: string, exclude: Player?): Player?
+		local preferred = {}
+		local fallback = {}
+		for _, p in ipairs(pool) do
+			if p ~= exclude then
+				if rolePrefs[p] == preferredRole then
+					table.insert(preferred, p)
+				else
+					table.insert(fallback, p)
+				end
+			end
+		end
+		if #preferred > 0 then
+			return preferred[math.random(1, #preferred)]
+		elseif #fallback > 0 then
+			return fallback[math.random(1, #fallback)]
+		end
+		return nil
+	end
+
+	local humanCheater: Player? = nil
+
+	if #pool == 1 then
+		-- Solo / Studio Testing Mode: honor player's Role Preference Pad!
+		local solo = pool[1]
+		local pref = rolePrefs[solo] or "AUTO"
+		if pref == "CHEATER" then
+			humanCheater = solo
+		elseif pref == "DIGGER" then
+			-- Solo plays Digger alongside 3 bots (1 is secret Cheater Bot!)
+		else
+			-- AUTO or ADMIN -> Solo plays the signature ADMIN role hunting 4 bots (1 is secret Cheater Bot)!
+			adminPlayer = solo
+		end
+	else
+		-- Multiplayer: pick Admin first, then Cheater, rest Diggers
+		adminPlayer = pickPlayer("ADMIN", nil)
+		humanCheater = pickPlayer("CHEATER", adminPlayer)
+	end
+
+	local spawns = VoxelMineService.GetCavernSpawns()
+	local spawnIdx = 0
+
+	-- Set up human players
+	for _, p in ipairs(pool) do
+		clearTools(p)
+		setCharacterFrozen(p, false)
+		setCharacterVanished(p, false)
+		applyCosmeticTrail(p)
+
+		local prof = profiles[p] or defaultProfile()
+		if p == adminPlayer then
+			giveTool(p, prof.EquippedHammer or "BanHammer", true)
+			teleportPlayer(p, VoxelMineService.GetAdminSpawn())
+		else
+			spawnIdx += 1
+			local aid = "P_" .. p.UserId
+			local isCheat = (p == humanCheater)
+			actors[aid] = {
+				id = aid,
+				name = p.DisplayName or p.Name,
+				isBot = false,
+				player = p,
+				role = isCheat and "CHEATER" or "DIGGER",
+				alive = true,
+				coins = 0,
+				oresMined = 0,
+				rareOres = 0,
+				baitOres = 0,
+				reports = 0,
+				breakTimes = {},
+				peakBpm = 0,
+				trail = {},
+				cheats = {XRay = false, FastMine = false, SpeedReach = false},
+				abilityTimers = {
+					XRay       = {activeUntil = 0, cooldownUntil = 0},
+					FastMine   = {activeUntil = 0, cooldownUntil = 0},
+					SpeedReach = {activeUntil = 0, cooldownUntil = 0},
+				},
+				minePos = spawns[((spawnIdx - 1) % #spawns) + 1],
+			}
+			playerToActorId[p] = aid
+			if isCheat then cheaterActorId = aid end
+			giveTool(p, prof.EquippedPickaxe or "WoodPickaxe", true)
+			teleportPlayer(p, spawns[((spawnIdx - 1) % #spawns) + 1])
+		end
+	end
+
+	-- Backfill with NPC Bot Miners up to MIN_TOTAL_MINERS (4) so every server feels lively!
+	local humanMiners = 0
+	for _ in pairs(actors) do humanMiners += 1 end
+	local botsNeeded = math.max(0, GameConfig.MIN_TOTAL_MINERS - humanMiners)
+	local needBotCheater = (cheaterActorId == nil)
+
+	if botsNeeded > 0 then
+		local botSpawns = {}
+		for i = 1, botsNeeded do
+			spawnIdx += 1
+			table.insert(botSpawns, spawns[((spawnIdx - 1) % #spawns) + 1])
+		end
+		local spawnedBots = BotMinerService.SpawnBots(botsNeeded, needBotCheater, botSpawns,
+			function(bot, res, usedFast)
+				local act = actors[bot.Id]
+				if act and act.alive and currentPhase == "MINING" then
+					recordBreakAndTelemetry(act, res, usedFast)
+					PlaySFX:FireAllClients("RockBreak", res.worldPos)
+				end
+			end,
+			function(bot, pos)
+				local act = actors[bot.Id]
+				if act then
+					recordTrailPoint(act, pos)
+					act.minePos = pos
+				end
+			end
+		)
+
+		for botId, bot in pairs(spawnedBots) do
+			actors[botId] = {
+				id = botId,
+				name = bot.DisplayName,
+				isBot = true,
+				player = nil,
+				role = bot.IsCheater and "CHEATER" or "DIGGER",
+				alive = true,
+				coins = 0,
+				oresMined = 0,
+				rareOres = 0,
+				baitOres = 0,
+				reports = 0,
+				breakTimes = {},
+				peakBpm = 0,
+				trail = {bot.Root.Position},
+				cheats = {XRay = bot.IsCheater, FastMine = false, SpeedReach = false},
+				minePos = bot.Root.Position,
+			}
+			if bot.IsCheater then cheaterActorId = botId end
+		end
+	end
+
+	-- In Solo Cheater mode (no human Admin), plant 2 secret Security Bait Ores automatically!
+	if not adminPlayer and humanCheater then
+		for _ = 1, 2 do
+			local angle = math.random() * math.pi * 2
+			VoxelMineService.PlaceBaitOre(VoxelMineService.GetAdminSpawn(), Vector3.new(math.cos(angle), -0.3, math.sin(angle)))
+		end
+	end
+
+	currentPhase = "MINING"
+	phaseTimer = GameConfig.ROUND_TIME
+	roundBanner = "MINING STARTED! Watch closely... someone is cheating!"
+	lastTrialEndTime = os.clock() - GameConfig.TRIAL_COOLDOWN -- Ready immediately once evidence builds!
+	broadcastGameState()
+end
+
+local function endRound()
+	currentPhase = "ROUND_END"
+	phaseTimer = GameConfig.ROUND_END_TIME
+	BotMinerService.ClearBots()
+
+	if not roundWinner then
+		-- Timer expired without Cheater hitting quota -> Admin & Diggers Win!
+		roundWinner = "ADMIN_TEAM"
+		roundWinReason = "Time expired before the Cheater hit their quota!"
+	end
+
+	local cheaterName = (cheaterActorId and actors[cheaterActorId] and actors[cheaterActorId].name) or "Unknown"
+	roundBanner = ((roundWinner == "ADMIN_TEAM") and "ADMIN & DIGGERS WIN! " or "CHEATER WINS! ")
+		.. roundWinReason .. " (Cheater was: " .. cheaterName .. ")"
+
+	-- Award end-of-round payouts & return everyone to Lobby
+	for _, p in ipairs(Players:GetPlayers()) do
+		clearTools(p)
+		setCharacterFrozen(p, false)
+		setCharacterVanished(p, false)
+		XRaySync:FireClient(p, {})
+		AdminTelemetrySync:FireClient(p, {actors = {}, baits = {}})
+
+		local hum = p.Character and p.Character:FindFirstChildOfClass("Humanoid")
+		if hum then hum.WalkSpeed = GameConfig.BASE_WALKSPEED end
+
+		local prof = profiles[p]
+		if prof then
+			local aid = playerToActorId[p]
+			local act = aid and actors[aid]
+			local won = false
+			if roundWinner == "ADMIN_TEAM" and (p == adminPlayer or (act and act.role == "DIGGER")) then
+				won = true
+			elseif roundWinner == "CHEATER" and act and act.role == "CHEATER" then
+				won = true
+			end
+			if won then
+				prof.Coins += 150
+				prof.Wins += 1
+			else
+				prof.Coins += 40
+			end
+			syncProfile(p)
+		end
+		teleportPlayer(p, GameConfig.LOBBY_SPAWN + Vector3.new(math.random(-5, 5), 0, math.random(-5, 5)))
+	end
+
+	PlaySFX:FireAllClients("RareBell")
+	broadcastGameState()
+end
+
+-- ============================================================
+-- REMOTE HANDLERS
+-- ============================================================
+MineBlockRequest.OnServerEvent:Connect(function(player, gx, gy, gz)
+	if currentPhase ~= "MINING" then return end
+	if type(gx) ~= "number" or type(gy) ~= "number" or type(gz) ~= "number" then return end
+
+	local aid = playerToActorId[player]
+	local act = aid and actors[aid]
+	if not act or not act.alive then return end
+
+	local now = os.clock()
+	local cooldown = act.cheats.FastMine and 0.10 or 0.24
+	if lastMineTime[player] and (now - lastMineTime[player]) < cooldown then return end
+	lastMineTime[player] = now
+
+	local char = player.Character
+	local hrp = char and char:FindFirstChild("HumanoidRootPart")
+	if not hrp then return end
+
+	local blockPos = GameConfig.GridToWorld(gx, gy, gz)
+	local maxRange = act.cheats.SpeedReach and GameConfig.REACH_MINING_RANGE or GameConfig.BASE_MINING_RANGE
+	if (hrp.Position - blockPos).Magnitude > maxRange then return end
+
+	local prof = profiles[player]
+	local pickItem = prof and GameConfig.GetShopItem(prof.EquippedPickaxe)
+	local pickPower = (pickItem and pickItem.Power) or 1.0
+	local damage = pickPower * (act.cheats.FastMine and 3.2 or 1.0)
+
+	local res = VoxelMineService.DamageBlock(gx, gy, gz, damage)
+	if not res then return end
+
+	BlockMineFeedback:FireClient(player, gx, gy, gz, res.hp, res.maxHp, res.broke, res.displayType, res.coins or 0)
+	if res.broke then
+		recordBreakAndTelemetry(act, res, act.cheats.FastMine)
+		PlaySFX:FireAllClients("RockBreak", res.worldPos)
+		if res.isRare then
+			PlaySFX:FireClient(player, "RareBell")
+		elseif res.isOre then
+			PlaySFX:FireClient(player, "OreCollect")
+		end
+		-- In Solo Cheater mode (no human admin), mining a Bait Ore triggers an automatic Security Trial!
+		if res.isBait and not adminPlayer and not trialTriggered then
+			trialTriggered = true
+			task.spawn(function()
+				task.wait(0.8)
+				if currentPhase == "MINING" then
+					runTrialPhase(act.id)
+					trialTriggered = false
+				end
+			end)
+		end
+	else
+		PlaySFX:FireClient(player, "RockHit")
+	end
+end)
+
+ToggleCheatRequest.OnServerEvent:Connect(function(player, cheatName)
+	if currentPhase ~= "MINING" then return end
+	local aid = playerToActorId[player]
+	local act = aid and actors[aid]
+	if not act or not act.alive or act.role ~= "CHEATER" or not act.abilityTimers then return end
+
+	local cfg = GameConfig.CHEAT_ABILITIES[cheatName]
+	local st = act.abilityTimers[cheatName]
+	if not cfg or not st then return end
+
+	local now = os.clock()
+	-- Cannot activate while already active or on cooldown!
+	if now < st.activeUntil or now < st.cooldownUntil then
+		return
+	end
+
+	st.activeUntil = now + cfg.Duration
+	st.cooldownUntil = now + cfg.Duration + cfg.Cooldown
+	act.cheats[cheatName] = true
+
+	if cheatName == "XRay" then
+		local hrp = player.Character and player.Character:FindFirstChild("HumanoidRootPart")
+		if hrp then
+			lastXRayScanPos[player] = hrp.Position
+			lastXRayScanTime[player] = now
+			local ores = VoxelMineService.GetHiddenOresNear(hrp.Position, cfg.Range or 38)
+			XRaySync:FireClient(player, ores)
+		end
+		PlaySFX:FireClient(player, "AlertBeep")
+	elseif cheatName == "SpeedReach" then
+		local hum = player.Character and player.Character:FindFirstChildOfClass("Humanoid")
+		if hum then
+			hum.WalkSpeed = GameConfig.CHEAT_WALKSPEED
+		end
+		PlaySFX:FireClient(player, "OreCollect")
+	else
+		PlaySFX:FireClient(player, "OreCollect")
+	end
+
+	broadcastGameState()
+end)
+
+AdminActionRequest.OnServerEvent:Connect(function(player, action, payload)
+	if player ~= adminPlayer then return end
+
+	if action == "TOGGLE_VANISH" and currentPhase == "MINING" then
+		adminVanished = not adminVanished
+		setCharacterVanished(player, adminVanished)
+		PlaySFX:FireAllClients(adminVanished and "UiClick" or "MetalClang")
+		broadcastGameState()
+
+	elseif action == "PLACE_BAIT" and currentPhase == "MINING" then
+		local now = os.clock()
+		if (now - lastBaitTime) < GameConfig.BAIT_COOLDOWN then
+			AdminAlert:FireClient(player, {kind = "INFO", text = "Bait Vein on cooldown!"})
+			return
+		end
+		if type(payload) ~= "table" or typeof(payload.origin) ~= "Vector3" or typeof(payload.lookDir) ~= "Vector3" then return end
+		local bait, err = VoxelMineService.PlaceBaitOre(payload.origin, payload.lookDir)
+		if bait then
+			lastBaitTime = now
+			PlaySFX:FireClient(player, "OreCollect")
+			AdminAlert:FireClient(player, {
+				kind = "BAIT_PLACED",
+				text = "Planted organic " .. tostring(bait.count) .. "x Bait Diamond Vein!",
+				pos = bait.worldPos,
+			})
+			syncAdminTelemetryAndXRay()
+			broadcastGameState()
+		else
+			AdminAlert:FireClient(player, {kind = "INFO", text = err or "Aim at stone wall!"})
+		end
+
+	elseif (action == "HAMMER_ATTACK" or action == "START_TRIAL") and currentPhase == "MINING" and not trialTriggered then
+		local now = os.clock()
+		if (now - lastTrialEndTime) < GameConfig.TRIAL_COOLDOWN then
+			AdminAlert:FireClient(player, {kind = "INFO", text = "Ban Hammer on cooldown (" .. math.ceil((lastTrialEndTime + GameConfig.TRIAL_COOLDOWN) - now) .. "s)!"})
+			return
+		end
+		local targetId = tostring(payload)
+		local target = actors[targetId]
+		if not target or not target.alive then return end
+
+		-- Resolve target world position & validate range for HAMMER_ATTACK
+		local targetPos: Vector3? = nil
+		if target.isBot then
+			local b = BotMinerService.GetBot(targetId)
+			if b and b.Root and b.Root.Parent then targetPos = b.Root.Position end
+		elseif target.player and target.player.Character then
+			local thrp = target.player.Character:FindFirstChild("HumanoidRootPart")
+			if thrp then targetPos = thrp.Position end
+		end
+
+		local adminHrp = player.Character and player.Character:FindFirstChild("HumanoidRootPart")
+		if action == "HAMMER_ATTACK" and adminHrp and targetPos then
+			if (adminHrp.Position - targetPos).Magnitude > (GameConfig.ADMIN_ATTACK_RANGE or 38) then
+				AdminAlert:FireClient(player, {kind = "INFO", text = "Move closer to Ban Smash " .. target.name .. "!"})
+				return
+			end
+		end
+
+		trialTriggered = true
+		task.spawn(function()
+			-- Dramatic Unvanish + Shadow-Step right in front of suspect + Face Target + Ban Hammer Smash!
+			if adminVanished then
+				adminVanished = false
+				setCharacterVanished(player, false)
+			end
+			if adminHrp and targetPos and player.Character then
+				local toAdmin = adminHrp.Position - targetPos
+				local flatDir = Vector3.new(toAdmin.X, 0, toAdmin.Z)
+				if flatDir.Magnitude < 0.2 then flatDir = Vector3.new(0, 0, 1) end
+				local strikePos = (toAdmin.Magnitude > 8) and (targetPos + flatDir.Unit * 5.2 + Vector3.new(0, 0.5, 0)) or adminHrp.Position
+				player.Character:PivotTo(CFrame.lookAt(strikePos, Vector3.new(targetPos.X, strikePos.Y, targetPos.Z)))
+			end
+
+			-- Stun/freeze target immediately on hit!
+			if target.isBot then
+				local b = BotMinerService.GetBot(targetId)
+				if b then b.Frozen = true end
+			elseif target.player then
+				setCharacterFrozen(target.player, true)
+			end
+
+			roundBanner = "🔨 ADMIN SMASHED " .. target.name .. "! DRAGGING TO SUPREME COURT!"
+			broadcastGameState()
+			AdminAttackEffect:FireAllClients(player, targetPos or Vector3.zero, targetId, target.name)
+			PlaySFX:FireAllClients("MetalClang", targetPos)
+			task.wait(0.24)
+			PlaySFX:FireAllClients("HammerSlam", targetPos)
+			task.wait(0.55)
+
+			if currentPhase == "MINING" then
+				runTrialPhase(targetId)
+			end
+			trialTriggered = false
+		end)
+	end
+end)
+
+ReportSuspectRequest.OnServerEvent:Connect(function(player, targetId)
+	if currentPhase ~= "MINING" then return end
+	local now = os.clock()
+	if lastReportTime[player] and (now - lastReportTime[player]) < 8 then return end
+	local target = actors[tostring(targetId)]
+	if not target or not target.alive then return end
+	if playerToActorId[player] == target.id then return end
+
+	lastReportTime[player] = now
+	target.reports += 1
+	PlaySFX:FireClient(player, "AlertBeep")
+
+	if adminPlayer and adminPlayer.Parent then
+		AdminAlert:FireClient(adminPlayer, {
+			kind = "REPORT",
+			text = (player.DisplayName or player.Name) .. " REPORTED " .. target.name .. "!",
+			suspectId = target.id,
+		})
+		PlaySFX:FireClient(adminPlayer, "AlertBeep")
+	elseif not trialTriggered then
+		-- Solo Digger Mode: reporting a suspect automatically convenes Supreme Court!
+		trialTriggered = true
+		task.spawn(function()
+			runTrialPhase(target.id)
+			trialTriggered = false
+		end)
+	end
+end)
+
+VoteRequest.OnServerEvent:Connect(function(player, choice)
+	if currentPhase ~= "TRIAL" or trialResolved then return end
+	if choice ~= "GUILTY" and choice ~= "INNOCENT" then return end
+	local pid = "P_" .. player.UserId
+	if pid == trialSuspectId then return end -- Suspect cannot vote on themselves!
+	trialVotes[pid] = choice
+	PlaySFX:FireClient(player, "UiClick")
+end)
+
+EmoteRequest.OnServerEvent:Connect(function(player, emoteId)
+	if currentPhase ~= "TRIAL" then return end
+	local valid = false
+	for _, em in ipairs(GameConfig.EMOTES) do
+		if em.Id == emoteId then valid = true break end
+	end
+	if not valid then return end
+	EmoteBroadcast:FireAllClients("P_" .. player.UserId, emoteId)
+	PlaySFX:FireAllClients("UiClick")
+end)
+
+ShopActionRequest.OnServerEvent:Connect(function(player, action, itemId)
+	local prof = profiles[player]
+	local item = GameConfig.GetShopItem(tostring(itemId))
+	if not prof or not item then return end
+
+	if action == "BUY" then
+		if prof.Owned[item.Id] then return end
+		if prof.Coins < item.Price then return end
+		prof.Coins -= item.Price
+		prof.Owned[item.Id] = true
+		if item.Category == "Pickaxe" then prof.EquippedPickaxe = item.Id
+		elseif item.Category == "Trail" then prof.EquippedTrail = item.Id
+		elseif item.Category == "Hammer" then prof.EquippedHammer = item.Id end
+		applyCosmeticTrail(player)
+		PlaySFX:FireClient(player, "OreCollect")
+		syncProfile(player)
+	elseif action == "EQUIP" then
+		if not prof.Owned[item.Id] then return end
+		if item.Category == "Pickaxe" then prof.EquippedPickaxe = item.Id
+		elseif item.Category == "Trail" then
+			prof.EquippedTrail = (prof.EquippedTrail == item.Id) and "" or item.Id
+		elseif item.Category == "Hammer" then prof.EquippedHammer = item.Id end
+		applyCosmeticTrail(player)
+		PlaySFX:FireClient(player, "UiClick")
+		syncProfile(player)
+	end
+end)
+
+RolePrefRequest.OnServerEvent:Connect(function(player, pref)
+	if pref == "AUTO" or pref == "ADMIN" or pref == "CHEATER" or pref == "DIGGER" then
+		rolePrefs[player] = pref
+		PlaySFX:FireClient(player, "UiClick")
+		syncProfile(player)
+		broadcastGameState()
+	end
+end)
+
+-- Connect Lobby Role Preference Pads (walk onto a pad to set preference!)
+local lobby = Workspace:FindFirstChild("Lobby")
+local rolePads = lobby and lobby:FindFirstChild("RolePads")
+if rolePads then
+	local padCooldown: {[Player]: number} = {}
+	for _, pad in rolePads:GetChildren() do
+		if pad:IsA("BasePart") then
+			local prefName = pad:GetAttribute("RolePref") or pad.Name
+			pad.Touched:Connect(function(hit)
+				local char = hit.Parent
+				local p = char and Players:GetPlayerFromCharacter(char)
+				if not p then return end
+				local now = os.clock()
+				if padCooldown[p] and (now - padCooldown[p]) < 0.8 then return end
+				padCooldown[p] = now
+				if rolePrefs[p] ~= prefName then
+					rolePrefs[p] = prefName
+					PlaySFX:FireClient(p, "UiClick")
+					syncProfile(p)
+					broadcastGameState()
+				end
+			end)
+		end
+	end
+end
+
+-- ============================================================
+-- PLAYER CONNECTION (Modern Player.Presence check!)
+-- ============================================================
+local function onPlayerConnected(player: Player)
+	readyPlayers[player] = true
+	loadProfile(player)
+	if player.Character then
+		applyCosmeticTrail(player)
+	end
+	broadcastGameState()
+end
+
+local function onPlayerAdded(player: Player)
+	player.CharacterAdded:Connect(function()
+		task.wait(0.2)
+		applyCosmeticTrail(player)
+		if currentPhase == "INTERMISSION" or currentPhase == "ROUND_END" then
+			teleportPlayer(player, GameConfig.LOBBY_SPAWN)
+		end
+	end)
+
+	-- Wait for Player.Presence == Connected before entering active gameplay
+	local ok, presence = pcall(function() return player.Presence end)
+	if not ok or presence == Enum.PlayerPresence.Connected then
+		onPlayerConnected(player)
+	else
+		local conn
+		conn = player:GetPropertyChangedSignal("Presence"):Connect(function()
+			if player.Presence == Enum.PlayerPresence.Connected then
+				conn:Disconnect()
+				onPlayerConnected(player)
+			end
+		end)
+	end
+end
+
+for _, p in ipairs(Players:GetPlayers()) do
+	onPlayerAdded(p)
+end
+Players.PlayerAdded:Connect(onPlayerAdded)
+
+Players.PlayerRemoving:Connect(function(player)
+	saveProfile(player)
+	readyPlayers[player] = nil
+	profiles[player] = nil
+	rolePrefs[player] = nil
+	local aid = playerToActorId[player]
+	if aid and actors[aid] then
+		local act = actors[aid]
+		act.alive = false
+		if act.role == "CHEATER" and currentPhase == "MINING" then
+			roundWinner = "ADMIN_TEAM"
+			roundWinReason = act.name .. " Combat-Logged (Auto-Banned)!"
+		end
+	end
+	playerToActorId[player] = nil
+	if player == adminPlayer and currentPhase == "MINING" then
+		roundWinner = "CHEATER"
+		roundWinReason = "Admin left the server!"
+	end
+end)
+
+game:BindToClose(function()
+	for _, p in ipairs(Players:GetPlayers()) do
+		saveProfile(p)
+	end
+end)
+
+-- ============================================================
+-- MAIN GAME LOOP
+-- ============================================================
+task.spawn(function()
+	while true do
+		-- 1. INTERMISSION
+		currentPhase = "INTERMISSION"
+		phaseTimer = GameConfig.INTERMISSION_TIME
+		roundBanner = "Step on a Role Pad or visit the Shop! Next round soon..."
+		broadcastGameState()
+
+		-- Wait until at least 1 connected player exists
+		while true do
+			local count = 0
+			for _ in pairs(readyPlayers) do count += 1 end
+			if count > 0 then break end
+			task.wait(0.5)
+		end
+
+		while phaseTimer > 0 do
+			task.wait(1)
+			phaseTimer -= 1
+			broadcastGameState()
+		end
+
+		-- 2. MINING PHASE
+		startRound()
+		local syncAccum = 0
+		while currentPhase == "MINING" or currentPhase == "TRIAL" do
+			task.wait(0.25)
+			if currentPhase == "MINING" then
+				phaseTimer -= 0.25
+				syncAccum += 0.25
+				if syncAccum >= 0.55 then
+					syncAccum = 0
+					syncAdminTelemetryAndXRay()
+					broadcastGameState()
+				end
+				if phaseTimer <= 0 or roundWinner ~= nil then
+					break
+				end
+			else
+				-- Waiting while runTrialPhase finishes
+				if roundWinner ~= nil and trialResolved then
+					break
+				end
+			end
+		end
+
+		-- 3. ROUND END
+		endRound()
+		while phaseTimer > 0 do
+			task.wait(1)
+			phaseTimer -= 1
+			broadcastGameState()
+		end
+	end
+end)
+
