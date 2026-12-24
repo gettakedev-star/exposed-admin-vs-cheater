@@ -1,0 +1,13 @@
+# Roblox Studio auto-saves, lock files, and build outputs
+*.rbxl.lock
+*.rbxlx.lock
+*.rbxl
+*.rbxlx
+build/
+
+# OS & editor files
+.DS_Store
+Thumbs.db
+.vscode/*
+!.vscode/settings.json
+!.vscode/extensions.json
