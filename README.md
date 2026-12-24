@@ -40,9 +40,12 @@ src/
    git clone https://github.com/gettakedev-star/exposed-admin-vs-cheater.git
    cd exposed-admin-vs-cheater
    ```
-2. Install **Rojo** (optional, for live syncing scripts into Studio):
-   - Install the free **Rojo** plugin in Roblox Studio (Creator Store).
-   - Install the Rojo CLI via [Rokit](https://github.com/rojo-rbx/rokit) or [Rojo Releases](https://github.com/rojo-rbx/rojo/releases).
+2. Install **Rojo** via [Rokit](https://github.com/rojo-rbx/rokit) (installs the exact version pinned in `rokit.toml`):
+   ```powershell
+   rokit install
+   rojo plugin install
+   ```
+   *(Restart Roblox Studio once after installing the plugin.)*
 3. Run `rojo serve` in this folder and click **Connect** in Studio's Rojo plugin to sync `src/` directly into Studio!
 4. Everyday Git workflow for you & your friend:
    ```bash
