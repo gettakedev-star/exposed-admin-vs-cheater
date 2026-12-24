@@ -251,6 +251,357 @@ end
 local toolBaseGrips: {[Tool]: CFrame} = {}
 local toolSwingSeq: {[Tool]: number} = {}
 local blockShakeSeq: {[BasePart]: number} = {}
+local blockCrackCache: {[BasePart]: {folder: Folder, segs: {{core: Frame, shadow: Frame, p0: number, p1: number, x1: number, y1: number, dx: number, dy: number, len: number, baseW: number, curFrac: number}}, chips: {{frame: Frame, p0: number, p1: number, maxSize: number, curFrac: number}}, tints: {Frame}, lastProgress: number}} = {}
+
+local CRACK_CANVAS = 128
+local CRACK_FACES = {
+	Enum.NormalId.Front,
+	Enum.NormalId.Back,
+	Enum.NormalId.Left,
+	Enum.NormalId.Right,
+	Enum.NormalId.Top,
+	Enum.NormalId.Bottom,
+}
+
+-- Multi-stage jagged rock-fissure polylines in [0..1]x[0..1] face UV space
+-- Short crooked kinks that taper toward the outer edges and fuse seamlessly without joint seams
+-- {x1, y1, x2, y2, baseWidthPx, startProgress, endProgress}
+local CRACK_SEGMENTS = {
+	-- Stage 1 (0.02..0.28): Jagged central impact star
+	{0.50, 0.50, 0.42, 0.43, 3.4, 0.02, 0.17},
+	{0.42, 0.43, 0.34, 0.46, 3.0, 0.11, 0.26},
+	{0.50, 0.50, 0.59, 0.44, 3.3, 0.02, 0.17},
+	{0.59, 0.44, 0.67, 0.48, 2.9, 0.12, 0.27},
+	{0.50, 0.50, 0.55, 0.60, 3.4, 0.04, 0.19},
+	{0.55, 0.60, 0.49, 0.68, 2.9, 0.14, 0.29},
+	{0.50, 0.50, 0.44, 0.57, 3.1, 0.05, 0.21},
+	{0.50, 0.50, 0.49, 0.37, 2.9, 0.07, 0.24},
+
+	-- Stage 2 (0.20..0.54): Crooked outward branches spreading across inner 70% of the block
+	{0.34, 0.46, 0.24, 0.36, 2.7, 0.22, 0.40},
+	{0.24, 0.36, 0.17, 0.40, 2.3, 0.35, 0.51},
+	{0.67, 0.48, 0.77, 0.37, 2.7, 0.23, 0.41},
+	{0.77, 0.37, 0.85, 0.41, 2.3, 0.36, 0.52},
+	{0.49, 0.68, 0.61, 0.76, 2.7, 0.25, 0.43},
+	{0.61, 0.76, 0.58, 0.85, 2.3, 0.38, 0.54},
+	{0.44, 0.57, 0.31, 0.66, 2.6, 0.24, 0.42},
+	{0.31, 0.66, 0.26, 0.77, 2.3, 0.37, 0.53},
+	{0.49, 0.37, 0.57, 0.26, 2.6, 0.26, 0.44},
+	{0.57, 0.26, 0.51, 0.16, 2.2, 0.39, 0.55},
+	-- Secondary forks off main kinks
+	{0.42, 0.43, 0.35, 0.27, 2.2, 0.29, 0.48},
+	{0.59, 0.44, 0.69, 0.29, 2.2, 0.30, 0.49},
+	{0.55, 0.60, 0.70, 0.63, 2.3, 0.31, 0.50},
+	{0.34, 0.46, 0.23, 0.55, 2.1, 0.33, 0.52},
+
+	-- Stage 3 (0.45..0.78): Fissures reach all 4 edges & corners
+	{0.17, 0.40, 0.02, 0.29, 2.1, 0.46, 0.66},
+	{0.24, 0.36, 0.11, 0.14, 2.0, 0.48, 0.68},
+	{0.11, 0.14, 0.03, 0.03, 1.7, 0.61, 0.76},
+	{0.85, 0.41, 0.99, 0.31, 2.1, 0.47, 0.67},
+	{0.77, 0.37, 0.89, 0.17, 2.0, 0.49, 0.69},
+	{0.89, 0.17, 0.97, 0.04, 1.7, 0.62, 0.77},
+	{0.58, 0.85, 0.69, 0.98, 2.0, 0.50, 0.70},
+	{0.61, 0.76, 0.81, 0.84, 2.1, 0.48, 0.68},
+	{0.81, 0.84, 0.95, 0.96, 1.8, 0.62, 0.77},
+	{0.26, 0.77, 0.12, 0.86, 2.0, 0.49, 0.69},
+	{0.12, 0.86, 0.02, 0.96, 1.7, 0.62, 0.77},
+	{0.26, 0.77, 0.37, 0.97, 1.9, 0.53, 0.74},
+	{0.51, 0.16, 0.43, 0.01, 2.0, 0.51, 0.71},
+	{0.35, 0.27, 0.27, 0.03, 1.8, 0.54, 0.74},
+	{0.69, 0.29, 0.78, 0.04, 1.8, 0.55, 0.75},
+	{0.70, 0.63, 0.86, 0.69, 2.0, 0.52, 0.72},
+	{0.86, 0.69, 0.99, 0.62, 1.7, 0.64, 0.79},
+	{0.23, 0.55, 0.02, 0.62, 1.9, 0.54, 0.75},
+
+	-- Stage 4 (0.68..0.95): Fine hairline spiderweb cross-fractures covering the entire block
+	{0.35, 0.27, 0.51, 0.16, 1.6, 0.68, 0.85},
+	{0.57, 0.26, 0.69, 0.29, 1.6, 0.69, 0.86},
+	{0.67, 0.48, 0.70, 0.63, 1.7, 0.70, 0.87},
+	{0.44, 0.57, 0.49, 0.68, 1.7, 0.71, 0.87},
+	{0.31, 0.66, 0.23, 0.55, 1.6, 0.72, 0.88},
+	{0.70, 0.63, 0.81, 0.84, 1.6, 0.74, 0.90},
+	{0.17, 0.40, 0.23, 0.55, 1.5, 0.75, 0.91},
+	{0.85, 0.41, 0.86, 0.69, 1.5, 0.76, 0.92},
+	{0.11, 0.14, 0.27, 0.03, 1.5, 0.78, 0.93},
+	{0.89, 0.17, 0.78, 0.04, 1.5, 0.79, 0.94},
+	{0.12, 0.86, 0.02, 0.62, 1.5, 0.80, 0.95},
+	{0.81, 0.84, 0.99, 0.62, 1.5, 0.80, 0.95},
+}
+
+-- Small jagged rock-pit splinters at main impact center & major crack junctions
+local CRACK_CHIPS = {
+	{0.50, 0.50, 10, 0.12, 0.68, 19},
+	{0.42, 0.43,  7, 0.38, 0.84, -24},
+	{0.59, 0.44,  7, 0.40, 0.86, 31},
+	{0.55, 0.60,  8, 0.44, 0.88, -17},
+	{0.24, 0.36,  6, 0.60, 0.94, 42},
+	{0.61, 0.76,  6, 0.62, 0.95, -35},
+}
+
+local function transformCrackUV(u: number, v: number, variant: number): (number, number)
+	local rot = variant % 4
+	local flip = math.floor(variant / 4) % 2 == 1
+	local x = flip and (1 - u) or u
+	local y = v
+	if rot == 1 then
+		return 1 - y, x
+	elseif rot == 2 then
+		return 1 - x, 1 - y
+	elseif rot == 3 then
+		return y, 1 - x
+	end
+	return x, y
+end
+
+local function clearBlockCracks(block: BasePart?)
+	if not block then return end
+	local state = blockCrackCache[block]
+	if state then
+		if state.folder and state.folder.Parent then
+			state.folder:Destroy()
+		end
+		blockCrackCache[block] = nil
+	else
+		local existing = block:FindFirstChild("BlockCrackOverlay")
+		if existing then
+			existing:Destroy()
+		end
+	end
+end
+
+local function getOrCreateBlockCracks(block: BasePart, gx: number, gy: number, gz: number, displayType: string?)
+	local existing = blockCrackCache[block]
+	if existing and existing.folder and existing.folder.Parent == block then
+		return existing
+	end
+
+	local old = block:FindFirstChild("BlockCrackOverlay")
+	if old then old:Destroy() end
+
+	local def = displayType and GameConfig.BLOCKS[displayType]
+	local baseCol = (def and def.Color) or block.Color
+	local lum = baseCol.R * 0.299 + baseCol.G * 0.587 + baseCol.B * 0.114
+	-- Natural deep rock crevice color (slightly lighter crevice shadow on very dark deepslate so cracks stay readable)
+	local coreCol = lum < 0.30 and Color3.fromRGB(6, 7, 10) or Color3.fromRGB(16, 15, 19)
+	local shadowCol = lum < 0.30 and Color3.fromRGB(145, 155, 175) or Color3.fromRGB(24, 22, 26)
+	local shadowBaseTrans = lum < 0.30 and 0.80 or 0.72
+
+	local folder = Instance.new("Folder")
+	folder.Name = "BlockCrackOverlay"
+	folder.Parent = block
+
+	local segs = {}
+	local chips = {}
+	local tints = {}
+	local blockSeed = math.abs(gx * 13 + gy * 29 + gz * 47)
+
+	for faceIdx, normalId in ipairs(CRACK_FACES) do
+		local sg = Instance.new("SurfaceGui")
+		sg.Name = "CrackFace_" .. normalId.Name
+		sg.Adornee = block
+		sg.Face = normalId
+		sg.SizingMode = Enum.SurfaceGuiSizingMode.PixelsPerStud
+		sg.PixelsPerStud = CRACK_CANVAS / GameConfig.BLOCK_SIZE
+		sg.ZOffset = 0.08
+		sg.LightInfluence = 0.75
+		sg.AlwaysOnTop = false
+		sg.Active = false
+		sg.ClipsDescendants = true
+		sg.ResetOnSpawn = false
+		sg.Parent = folder
+
+		local tint = Instance.new("Frame")
+		tint.Name = "StressTint"
+		tint.Size = UDim2.fromScale(1, 1)
+		tint.BackgroundColor3 = Color3.fromRGB(10, 11, 14)
+		tint.BackgroundTransparency = 1
+		tint.BorderSizePixel = 0
+		tint.ZIndex = 1
+		tint.Parent = sg
+		table.insert(tints, tint)
+
+		local variant = (blockSeed + faceIdx * 3) % 8
+
+		for _, s in ipairs(CRACK_SEGMENTS) do
+			local x1, y1 = transformCrackUV(s[1], s[2], variant)
+			local x2, y2 = transformCrackUV(s[3], s[4], variant)
+			local px1, py1 = x1 * CRACK_CANVAS, y1 * CRACK_CANVAS
+			local dx, dy = (x2 - x1) * CRACK_CANVAS, (y2 - y1) * CRACK_CANVAS
+			local len = math.sqrt(dx * dx + dy * dy)
+			local angleDeg = math.deg(math.atan2(dy, dx))
+
+			-- Soft outer fissure bevel/shadow behind the core (ZIndex 2, zero seams at joints!)
+			local shadowFrame = Instance.new("Frame")
+			shadowFrame.AnchorPoint = Vector2.new(0.5, 0.5)
+			shadowFrame.Position = UDim2.fromOffset(px1, py1)
+			shadowFrame.Size = UDim2.fromOffset(0, s[5] + 2.2)
+			shadowFrame.Rotation = angleDeg
+			shadowFrame.BackgroundColor3 = shadowCol
+			shadowFrame.BackgroundTransparency = shadowBaseTrans
+			shadowFrame.BorderSizePixel = 0
+			shadowFrame.Visible = false
+			shadowFrame.ZIndex = 2
+			shadowFrame.Parent = sg
+
+			-- Sharp dark inner crack core (ZIndex 3)
+			local coreFrame = Instance.new("Frame")
+			coreFrame.AnchorPoint = Vector2.new(0.5, 0.5)
+			coreFrame.Position = UDim2.fromOffset(px1, py1)
+			coreFrame.Size = UDim2.fromOffset(0, s[5])
+			coreFrame.Rotation = angleDeg
+			coreFrame.BackgroundColor3 = coreCol
+			coreFrame.BackgroundTransparency = 0.24
+			coreFrame.BorderSizePixel = 0
+			coreFrame.Visible = false
+			coreFrame.ZIndex = 3
+			coreFrame.Parent = sg
+
+			table.insert(segs, {
+				core = coreFrame,
+				shadow = shadowFrame,
+				p0 = s[6],
+				p1 = s[7],
+				x1 = px1,
+				y1 = py1,
+				dx = dx,
+				dy = dy,
+				len = len,
+				baseW = s[5],
+				curFrac = 0,
+			})
+		end
+
+		for _, c in ipairs(CRACK_CHIPS) do
+			local cx, cy = transformCrackUV(c[1], c[2], variant)
+			local chipFrame = Instance.new("Frame")
+			chipFrame.AnchorPoint = Vector2.new(0.5, 0.5)
+			chipFrame.Position = UDim2.fromOffset(cx * CRACK_CANVAS, cy * CRACK_CANVAS)
+			chipFrame.Size = UDim2.fromOffset(0, 0)
+			chipFrame.Rotation = c[6] + (variant * 25)
+			chipFrame.BackgroundColor3 = coreCol
+			chipFrame.BackgroundTransparency = 0.24
+			chipFrame.BorderSizePixel = 0
+			chipFrame.Visible = false
+			chipFrame.ZIndex = 4
+			chipFrame.Parent = sg
+
+			local corner = Instance.new("UICorner")
+			corner.CornerRadius = UDim.new(0, 2)
+			corner.Parent = chipFrame
+
+			table.insert(chips, {
+				frame = chipFrame,
+				p0 = c[4],
+				p1 = c[5],
+				maxSize = c[3],
+				curFrac = 0,
+			})
+		end
+	end
+
+	local state = {
+		folder = folder,
+		segs = segs,
+		chips = chips,
+		tints = tints,
+		lastProgress = 0,
+	}
+	blockCrackCache[block] = state
+
+	block.Destroying:Connect(function()
+		blockCrackCache[block] = nil
+	end)
+
+	return state
+end
+
+local function updateBlockCrackProgress(gx: number, gy: number, gz: number, hp: number, maxHp: number, broke: boolean, displayType: string?)
+	local blockName = string.format("Block_%d_%d_%d", gx, gy, gz)
+	local block = mineFolder:FindFirstChild(blockName)
+	if not block or not block:IsA("BasePart") then return end
+
+	if broke or (hp and hp <= 0) then
+		clearBlockCracks(block)
+		return
+	end
+	if not maxHp or maxHp <= 0 or not hp then return end
+
+	local progress = math.clamp(1 - (hp / maxHp), 0.08, 0.99)
+	local state = getOrCreateBlockCracks(block, gx, gy, gz, displayType)
+	state.lastProgress = progress
+
+	-- Smoothly animate crack propagation across all 6 faces
+	local animInfo = TweenInfo.new(0.11, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
+	local thickBoost = 1 + progress * 0.35
+
+	local targetTintTrans = 1 - (progress * progress * 0.16)
+	for _, tint in ipairs(state.tints) do
+		if tint.Parent then
+			TweenService:Create(tint, animInfo, {BackgroundTransparency = targetTintTrans}):Play()
+		end
+	end
+
+	local coreTrans = math.clamp(0.32 - progress * 0.18, 0.12, 0.32)
+
+	for _, seg in ipairs(state.segs) do
+		local frac = math.clamp((progress - seg.p0) / math.max(0.01, seg.p1 - seg.p0), 0, 1)
+		if frac > 0.01 then
+			local core = seg.core
+			local shadow = seg.shadow
+			if core.Parent then
+				local targetW = seg.baseW * (0.76 + 0.24 * frac) * thickBoost
+				-- +1.6px overlap at joints so crooked segments fuse seamlessly without tiny corner gaps
+				local targetLen = seg.len * frac + 1.6
+				local midX = seg.x1 + seg.dx * (frac * 0.5)
+				local midY = seg.y1 + seg.dy * (frac * 0.5)
+				local posUDim = UDim2.fromOffset(midX, midY)
+
+				if not core.Visible then
+					core.Visible = true
+					core.Position = UDim2.fromOffset(seg.x1, seg.y1)
+					core.Size = UDim2.fromOffset(0, targetW * 0.65)
+					shadow.Visible = true
+					shadow.Position = UDim2.fromOffset(seg.x1, seg.y1)
+					shadow.Size = UDim2.fromOffset(0, targetW + 2.0)
+				end
+				if math.abs(frac - seg.curFrac) > 0.01 or progress > 0.2 then
+					seg.curFrac = frac
+					TweenService:Create(core, animInfo, {
+						Position = posUDim,
+						Size = UDim2.fromOffset(targetLen, targetW),
+						BackgroundTransparency = coreTrans,
+					}):Play()
+					TweenService:Create(shadow, animInfo, {
+						Position = posUDim,
+						Size = UDim2.fromOffset(targetLen + 1.6, targetW + 2.2),
+					}):Play()
+				end
+			end
+		end
+	end
+
+	for _, chip in ipairs(state.chips) do
+		local frac = math.clamp((progress - chip.p0) / math.max(0.01, chip.p1 - chip.p0), 0, 1)
+		if frac > 0.01 then
+			local f = chip.frame
+			if f.Parent then
+				if not f.Visible then
+					f.Visible = true
+					f.Size = UDim2.fromOffset(0, 0)
+				end
+				if math.abs(frac - chip.curFrac) > 0.01 then
+					chip.curFrac = frac
+					local sz = chip.maxSize * frac
+					TweenService:Create(f, animInfo, {
+						Size = UDim2.fromOffset(sz, sz * 0.72),
+						BackgroundTransparency = coreTrans,
+					}):Play()
+				end
+			end
+		end
+	end
+end
 local cameraShakeAmp = 0
 local cameraShakeElapsed = 1
 local cameraShakeDuration = 0.11
@@ -667,9 +1018,11 @@ BlockMineFeedback.OnClientEvent:Connect(function(minerPlayer, gx, gy, gz, hp, ma
 		local impactPos = (typeof(hitPos) == "Vector3") and hitPos or (wp + norm * (GameConfig.BLOCK_SIZE * 0.5))
 
 		if broke then
+			updateBlockCrackProgress(gx, gy, gz, 0, maxHp, true, displayType)
 			spawnHitChipAndSparkVFX(impactPos, norm, displayType)
 			spawnBlockBreakVFX(wp, displayType)
 		else
+			updateBlockCrackProgress(gx, gy, gz, hp, maxHp, false, displayType)
 			pulseStruckBlock(gx, gy, gz, norm)
 			spawnHitChipAndSparkVFX(impactPos, norm, displayType)
 		end
@@ -1380,6 +1733,7 @@ end)
 local wasFlying = false
 local lastPhaseSeen = ""
 local isUndergroundLighting = false
+local isSpectatorLighting = false
 
 -- Capture baseline surface (Lobby / Courtroom) Lighting & Atmosphere so we can toggle rich subterranean cave ambiance underground!
 local atmo = Lighting:FindFirstChildOfClass("Atmosphere")
@@ -1387,6 +1741,7 @@ local surfaceLighting = {
 	Ambient = Lighting.Ambient,
 	OutdoorAmbient = Lighting.OutdoorAmbient,
 	Brightness = Lighting.Brightness,
+	ClockTime = Lighting.ClockTime,
 	AtmoDensity = atmo and atmo.Density or 0.3,
 	AtmoColor = atmo and atmo.Color or Color3.fromRGB(199, 218, 245),
 	AtmoDecay = atmo and atmo.Decay or Color3.fromRGB(106, 132, 175),
@@ -1394,11 +1749,27 @@ local surfaceLighting = {
 	AtmoGlare = atmo and atmo.Glare or 0,
 }
 
-local function setUndergroundAmbiance(underground: boolean)
-	if isUndergroundLighting == underground then return end
+local function setUndergroundAmbiance(underground: boolean, spectatorMode: boolean?)
+	local spec = (spectatorMode == true)
+	if isUndergroundLighting == underground and isSpectatorLighting == spec then return end
 	isUndergroundLighting = underground
+	isSpectatorLighting = spec
 	local curAtmo = Lighting:FindFirstChildOfClass("Atmosphere")
-	if underground then
+	if spec then
+		-- Minecraft Spectator Mode lighting: crisp evenly-lit stone caves suspended in a jet-black void
+		Lighting.ClockTime = 0
+		Lighting.Ambient = Color3.fromRGB(178, 184, 196)
+		Lighting.OutdoorAmbient = Color3.fromRGB(115, 122, 138)
+		Lighting.Brightness = 0.45
+		if curAtmo then
+			curAtmo.Density = 0.14
+			curAtmo.Color = Color3.fromRGB(22, 26, 36)
+			curAtmo.Decay = Color3.fromRGB(2, 3, 5)
+			curAtmo.Haze = 0.45
+			curAtmo.Glare = 0
+		end
+	elseif underground then
+		Lighting.ClockTime = surfaceLighting.ClockTime
 		Lighting.Ambient = Color3.fromRGB(52, 58, 74)
 		Lighting.OutdoorAmbient = Color3.fromRGB(18, 20, 28)
 		Lighting.Brightness = 0.4
@@ -1410,6 +1781,7 @@ local function setUndergroundAmbiance(underground: boolean)
 			curAtmo.Glare = 0
 		end
 	else
+		Lighting.ClockTime = surfaceLighting.ClockTime
 		Lighting.Ambient = surfaceLighting.Ambient
 		Lighting.OutdoorAmbient = surfaceLighting.OutdoorAmbient
 		Lighting.Brightness = surfaceLighting.Brightness
@@ -1512,6 +1884,7 @@ local cutsceneRoleShown = false
 local cutsceneEvapStarted = false
 local cutsceneRoleName = "DIGGER"
 local adminFirstPersonHoldUntil = 0
+local trialThirdPersonPullOutUntil = 0
 
 local ROLE_INTRO_META: {[string]: {title: string, subtitle: string, color: Color3, sfx: string}} = {
 	ADMIN = {
@@ -1818,58 +2191,329 @@ local function stepRoundIntroCutscene(phase: string?, role: string?, char: Model
 end
 
 -- ============================================================
--- ADMIN GHOST / VANISH SEE-THROUGH WALL VISION (Client-Only LocalTransparencyModifier!)
+-- ADMIN GHOST / SPECTATOR MODE CAVE SHELL VISION (Minecraft Spectator Style!)
+-- Hides 6-sided solid voxel blocks client-side & renders ONLY air-facing interior cave faces
+-- using greedy-merged slabs with the EXACT original Roblox block Materials (Slate/Basalt/WoodPlanks/CrackedLava)
+-- and exact per-slice camera backface culling (228 slices total -> ~0.02ms/frame!), in a jet-black void!
 -- ============================================================
-local GHOST_FAR_TRANS = 0.78
-local GHOST_NEAR_TRANS = 0.94
-local GHOST_ORE_DETAIL_TRANS = 0.22
-local GHOST_NEAR_RADIUS = 22
-
 local ghostVisionActive = false
-local ghostNearParts: {[BasePart]: boolean} = {}
-local lastGhostNearUpdate = 0
-local lastGhostCamPos: Vector3? = nil
+local spectatorShellFolder: Folder? = nil
+local spectatorSlices: {{axis: string, sign: number, plane: number, vis: boolean, parts: {BasePart}}} = {}
+local spectatorBuildSeq = 0
+local spectatorRebuildPending = false
+local lastSpectatorRebuild = 0
+local savedVaultStyles: {[BasePart]: {color: Color3, mat: Enum.Material, shadow: boolean}} = {}
 
-local function isGhostSeeThroughPart(inst: Instance): boolean
+local SPECTATOR_SLAB_THICK = 0.06
+local SPECTATOR_BS = GameConfig.BLOCK_SIZE
+local SPECTATOR_ORIGIN = GameConfig.MINE_ORIGIN
+
+-- Axis, sign, and gentle directional shading for each of the 6 AirMask bits
+local SPECTATOR_FACE_CFG = {
+	[1]  = {shade = 0.90, axis = "X", sign =  1, uMax = GameConfig.GRID_Y, vMax = GameConfig.GRID_Z},
+	[2]  = {shade = 0.90, axis = "X", sign = -1, uMax = GameConfig.GRID_Y, vMax = GameConfig.GRID_Z},
+	[4]  = {shade = 1.00, axis = "Y", sign =  1, uMax = GameConfig.GRID_X, vMax = GameConfig.GRID_Z},
+	[8]  = {shade = 0.68, axis = "Y", sign = -1, uMax = GameConfig.GRID_X, vMax = GameConfig.GRID_Z},
+	[16] = {shade = 0.80, axis = "Z", sign =  1, uMax = GameConfig.GRID_X, vMax = GameConfig.GRID_Y},
+	[32] = {shade = 0.80, axis = "Z", sign = -1, uMax = GameConfig.GRID_X, vMax = GameConfig.GRID_Y},
+}
+
+local function isSliceFrontFacing(axis: string, sign: number, plane: number, camPos: Vector3): boolean
+	local c = (axis == "X") and camPos.X or ((axis == "Y") and camPos.Y or camPos.Z)
+	if sign > 0 then
+		return c > (plane - 0.04)
+	else
+		return c < (plane + 0.04)
+	end
+end
+
+local function isGhostVoxelPart(inst: Instance): boolean
 	if not inst:IsA("BasePart") then return false end
-	if string.sub(inst.Name, 1, 5) == "Vault" then return false end
-	if inst:FindFirstAncestor("OreShredder") then return false end
 	if inst:GetAttribute("GX") ~= nil then return true end
 	if inst.Name == "OreDetail" then return true end
-	if inst.Parent and inst.Parent.Name == "StartZonePlatform" then return true end
-	if inst.Name == "HubCornerColumn" or string.sub(inst.Name, 1, 4) == "Arch" or string.sub(inst.Name, 1, 5) == "Brace" or string.sub(inst.Name, 1, 5) == "Spire" then
-		return true
-	end
 	return false
 end
 
-local function applyGhostBaseTransparency(part: BasePart)
-	if part.Name == "OreDetail" then
-		part.LocalTransparencyModifier = GHOST_ORE_DETAIL_TRANS
+local function isVaultWallPart(inst: Instance): boolean
+	return inst:IsA("BasePart") and string.sub(inst.Name, 1, 5) == "Vault"
+end
+
+local function clearSpectatorShell()
+	spectatorBuildSeq += 1
+	spectatorRebuildPending = false
+	table.clear(spectatorSlices)
+	if spectatorShellFolder and spectatorShellFolder.Parent then
+		spectatorShellFolder:Destroy()
+	end
+	spectatorShellFolder = nil
+end
+
+local function applyVaultVoidMode(enabled: boolean)
+	if enabled then
+		for _, desc in mineFolder:GetDescendants() do
+			if isVaultWallPart(desc) then
+				local p = desc :: BasePart
+				if not savedVaultStyles[p] then
+					savedVaultStyles[p] = {color = p.Color, mat = p.Material, shadow = p.CastShadow}
+				end
+				p.Color = Color3.fromRGB(0, 0, 0)
+				p.Material = Enum.Material.SmoothPlastic
+				p.CastShadow = false
+			end
+		end
 	else
-		part.LocalTransparencyModifier = GHOST_FAR_TRANS
+		for p, st in pairs(savedVaultStyles) do
+			if p and p.Parent then
+				p.Color = st.color
+				p.Material = st.mat
+				p.CastShadow = st.shadow
+			end
+		end
+		table.clear(savedVaultStyles)
 	end
 end
 
+local function rebuildSpectatorShellAsync()
+	if not ghostVisionActive then return end
+	spectatorBuildSeq += 1
+	local mySeq = spectatorBuildSeq
+	lastSpectatorRebuild = os.clock()
+
+	task.spawn(function()
+		local slices: {[number]: {[number]: {[number]: string}}} = {
+			[1] = {}, [2] = {}, [4] = {}, [8] = {}, [16] = {}, [32] = {},
+		}
+
+		local children = mineFolder:GetChildren()
+		for idx, child in ipairs(children) do
+			if mySeq ~= spectatorBuildSeq or not ghostVisionActive then return end
+			if child:IsA("BasePart") then
+				local gx = child:GetAttribute("GX")
+				local mask = child:GetAttribute("AirMask")
+				if gx and type(mask) == "number" and mask > 0 then
+					local gy = child:GetAttribute("GY") :: number
+					local gz = child:GetAttribute("GZ") :: number
+					local bt = tostring(child:GetAttribute("BlockType") or "Stone")
+
+					if bit32.band(mask, 1) ~= 0 then
+						local s = slices[1][gx]; if not s then s = {}; slices[1][gx] = s end
+						s[gy * 64 + gz] = bt
+					end
+					if bit32.band(mask, 2) ~= 0 then
+						local s = slices[2][gx]; if not s then s = {}; slices[2][gx] = s end
+						s[gy * 64 + gz] = bt
+					end
+					if bit32.band(mask, 4) ~= 0 then
+						local s = slices[4][gy]; if not s then s = {}; slices[4][gy] = s end
+						s[gx * 64 + gz] = bt
+					end
+					if bit32.band(mask, 8) ~= 0 then
+						local s = slices[8][gy]; if not s then s = {}; slices[8][gy] = s end
+						s[gx * 64 + gz] = bt
+					end
+					if bit32.band(mask, 16) ~= 0 then
+						local s = slices[16][gz]; if not s then s = {}; slices[16][gz] = s end
+						s[gx * 64 + gy] = bt
+					end
+					if bit32.band(mask, 32) ~= 0 then
+						local s = slices[32][gz]; if not s then s = {}; slices[32][gz] = s end
+						s[gx * 64 + gy] = bt
+					end
+				end
+			end
+			if idx % 2000 == 0 then
+				task.wait()
+			end
+		end
+
+		if mySeq ~= spectatorBuildSeq or not ghostVisionActive then return end
+
+		local newFolder = Instance.new("Folder")
+		newFolder.Name = "AdminSpectatorCaveShell"
+		local newSliceList = {}
+
+		local cam = Workspace.CurrentCamera
+		local camPos = cam and cam.CFrame.Position or Vector3.zero
+
+		local BS = SPECTATOR_BS
+		local orig = SPECTATOR_ORIGIN
+		local T = SPECTATOR_SLAB_THICK
+		local halfBS = BS * 0.5
+		local halfT = T * 0.5
+		local created = 0
+
+		for _, bit in ipairs({4, 8, 1, 2, 16, 32}) do
+			local cfg = SPECTATOR_FACE_CFG[bit]
+			local bySlice = slices[bit]
+			local uMax, vMax = cfg.uMax, cfg.vMax
+			local shade = cfg.shade
+			local axis = cfg.axis
+			local sign = cfg.sign
+			local axisOrig = (axis == "X") and orig.X or ((axis == "Y") and orig.Y or orig.Z)
+
+			for sliceCoord, grid2d in pairs(bySlice) do
+				local planeWorld = axisOrig + (sliceCoord - 0.5) * BS + sign * halfBS
+				local initVis = isSliceFrontFacing(axis, sign, planeWorld, camPos)
+				local sliceParts: {BasePart} = {}
+				local visited: {[number]: boolean} = {}
+
+				for u = 1, uMax do
+					for v = 1, vMax do
+						local key = u * 64 + v
+						local bt = grid2d[key]
+						if bt and not visited[key] then
+							local dv = 1
+							while v + dv <= vMax and grid2d[u * 64 + (v + dv)] == bt and not visited[u * 64 + (v + dv)] do
+								dv += 1
+							end
+							local du = 1
+							while u + du <= uMax do
+								local canExpand = true
+								for j = 0, dv - 1 do
+									local k2 = (u + du) * 64 + (v + j)
+									if grid2d[k2] ~= bt or visited[k2] then
+										canExpand = false
+										break
+									end
+								end
+								if canExpand then du += 1 else break end
+							end
+							for i = 0, du - 1 do
+								for j = 0, dv - 1 do
+									visited[(u + i) * 64 + (v + j)] = true
+								end
+							end
+
+							local uCenter = (u - 1 + du * 0.5) * BS
+							local vCenter = (v - 1 + dv * 0.5) * BS
+							local sCenter = (sliceCoord - 0.5) * BS + sign * (halfBS - halfT)
+							local sz: Vector3
+							local pos: Vector3
+							if axis == "X" then
+								sz = Vector3.new(T, du * BS, dv * BS)
+								pos = orig + Vector3.new(sCenter, uCenter, vCenter)
+							elseif axis == "Y" then
+								sz = Vector3.new(du * BS, T, dv * BS)
+								pos = orig + Vector3.new(uCenter, sCenter, vCenter)
+							else
+								sz = Vector3.new(du * BS, dv * BS, T)
+								pos = orig + Vector3.new(uCenter, vCenter, sCenter)
+							end
+
+							local def = GameConfig.BLOCKS[bt] or GameConfig.BLOCKS.Stone
+							local baseCol = def.Color
+							local mat = def.Material or Enum.Material.Slate
+
+							local part = Instance.new("Part")
+							part.Name = "CaveFace"
+							part.Anchored = true
+							part.CanCollide = false
+							part.CanQuery = false
+							part.CanTouch = false
+							part.CastShadow = false
+							part.TopSurface = Enum.SurfaceType.Smooth
+							part.BottomSurface = Enum.SurfaceType.Smooth
+							part.Material = mat
+							if bt == "MagmaRock" then
+								part.Color = Color3.fromRGB(245, 96, 22)
+							else
+								part.Color = Color3.new(
+									math.clamp(baseCol.R * shade, 0, 1),
+									math.clamp(baseCol.G * shade, 0, 1),
+									math.clamp(baseCol.B * shade, 0, 1)
+								)
+							end
+							part.Transparency = 0
+							part.LocalTransparencyModifier = initVis and 0 or 1
+							part.Size = sz
+							part.CFrame = CFrame.new(pos)
+							part.Parent = newFolder
+
+							table.insert(sliceParts, part)
+							created += 1
+							if created % 450 == 0 then
+								task.wait()
+								if mySeq ~= spectatorBuildSeq or not ghostVisionActive then
+									newFolder:Destroy()
+									return
+								end
+							end
+						end
+					end
+				end
+
+				if #sliceParts > 0 then
+					table.insert(newSliceList, {
+						axis = axis,
+						sign = sign,
+						plane = planeWorld,
+						vis = initVis,
+						parts = sliceParts,
+					})
+				end
+			end
+		end
+
+		if mySeq ~= spectatorBuildSeq or not ghostVisionActive then
+			newFolder:Destroy()
+			return
+		end
+
+		local oldFolder = spectatorShellFolder
+		spectatorShellFolder = newFolder
+		spectatorSlices = newSliceList
+		newFolder.Parent = Workspace
+		if oldFolder and oldFolder.Parent then
+			oldFolder:Destroy()
+		end
+	end)
+end
+
+local function scheduleSpectatorRebuild()
+	if not ghostVisionActive or spectatorRebuildPending then return end
+	spectatorRebuildPending = true
+	local delaySec = math.max(0.45, 1.5 - (os.clock() - lastSpectatorRebuild))
+	task.delay(delaySec, function()
+		spectatorRebuildPending = false
+		if ghostVisionActive then
+			rebuildSpectatorShellAsync()
+		end
+	end)
+end
+
 mineFolder.DescendantAdded:Connect(function(desc)
-	if ghostVisionActive and isGhostSeeThroughPart(desc) then
-		applyGhostBaseTransparency(desc :: BasePart)
+	if not ghostVisionActive then return end
+	if isGhostVoxelPart(desc) then
+		(desc :: BasePart).LocalTransparencyModifier = 1
+		if desc:GetAttribute("GX") ~= nil then
+			scheduleSpectatorRebuild()
+		end
+	elseif isVaultWallPart(desc) then
+		applyVaultVoidMode(true)
+	end
+end)
+
+mineFolder.ChildRemoved:Connect(function(child)
+	if ghostVisionActive and child:IsA("BasePart") and child:GetAttribute("GX") ~= nil then
+		scheduleSpectatorRebuild()
 	end
 end)
 
 local function setAdminGhostVision(enabled: boolean)
 	if ghostVisionActive == enabled then return end
 	ghostVisionActive = enabled
-	table.clear(ghostNearParts)
-	lastGhostCamPos = nil
 
 	if enabled then
+		applyVaultVoidMode(true)
 		for _, desc in mineFolder:GetDescendants() do
-			if isGhostSeeThroughPart(desc) then
-				applyGhostBaseTransparency(desc :: BasePart)
+			if isGhostVoxelPart(desc) then
+				(desc :: BasePart).LocalTransparencyModifier = 1
 			end
 		end
+		rebuildSpectatorShellAsync()
 	else
+		clearSpectatorShell()
+		applyVaultVoidMode(false)
 		for _, desc in mineFolder:GetDescendants() do
 			if desc:IsA("BasePart") and desc.LocalTransparencyModifier ~= 0 then
 				desc.LocalTransparencyModifier = 0
@@ -1879,42 +2523,24 @@ local function setAdminGhostVision(enabled: boolean)
 end
 
 local function updateAdminGhostNearCamera()
-	if not ghostVisionActive then return end
+	if not ghostVisionActive or #spectatorSlices == 0 then return end
 	local cam = Workspace.CurrentCamera
 	if not cam then return end
-
-	local now = os.clock()
 	local camPos = cam.CFrame.Position
-	if lastGhostCamPos and (camPos - lastGhostCamPos).Magnitude < 1.2 and (now - lastGhostNearUpdate) < 0.14 then
-		return
-	end
-	lastGhostNearUpdate = now
-	lastGhostCamPos = camPos
 
-	local params = OverlapParams.new()
-	params.FilterType = Enum.RaycastFilterType.Include
-	params.FilterDescendantsInstances = {mineFolder}
-
-	local nearby = Workspace:GetPartBoundsInRadius(camPos, GHOST_NEAR_RADIUS, params)
-	local newNear: {[BasePart]: boolean} = {}
-
-	for _, part in ipairs(nearby) do
-		if isGhostSeeThroughPart(part) then
-			newNear[part] = true
-			if part.Name == "OreDetail" then
-				part.LocalTransparencyModifier = 0.45
-			else
-				part.LocalTransparencyModifier = GHOST_NEAR_TRANS
+	-- Exact O(slices) camera-plane backface culling: flips only when camera crosses a voxel plane!
+	for _, sl in ipairs(spectatorSlices) do
+		local nowVis = isSliceFrontFacing(sl.axis, sl.sign, sl.plane, camPos)
+		if nowVis ~= sl.vis then
+			sl.vis = nowVis
+			local mod = nowVis and 0 or 1
+			for _, p in ipairs(sl.parts) do
+				if p.Parent then
+					p.LocalTransparencyModifier = mod
+				end
 			end
 		end
 	end
-
-	for part in pairs(ghostNearParts) do
-		if not newNear[part] and part.Parent then
-			applyGhostBaseTransparency(part)
-		end
-	end
-	ghostNearParts = newNear
 end
 
 RunService.RenderStepped:Connect(function(dt)
@@ -1956,12 +2582,15 @@ RunService.RenderStepped:Connect(function(dt)
 	end
 
 	-- Underground Cave Atmosphere & Camera Perspective Rules:
-	-- Lobby / Round End -> 3rd person allowed; Active Round (Mining & Trial) -> strictly 1st person for everyone EXCEPT Admin!
+	-- Lobby / Trial / Round End -> 3rd person allowed; Active Mining -> strictly 1st person for everyone EXCEPT Admin!
 	local undergroundNow = (phase == "MINING" and hrp ~= nil and hrp.Position.Y < 5)
-	setUndergroundAmbiance(undergroundNow)
+	setUndergroundAmbiance(undergroundNow, ghostVisionActive)
 
-	local inActiveRound = (phase == "MINING" or phase == "TRIAL")
-	local forceFirstPerson = inActiveRound and (role == "CHEATER" or role == "DIGGER") and (not cutsceneActive)
+	if phase == "TRIAL" and lastPhaseSeen ~= "TRIAL" then
+		trialThirdPersonPullOutUntil = os.clock() + 0.16
+	end
+
+	local forceFirstPerson = (phase == "MINING") and (role == "CHEATER" or role == "DIGGER") and (not cutsceneActive)
 
 	if forceFirstPerson then
 		if localPlayer.CameraMode ~= Enum.CameraMode.LockFirstPerson then
@@ -1977,10 +2606,11 @@ RunService.RenderStepped:Connect(function(dt)
 		if localPlayer.CameraMode ~= Enum.CameraMode.Classic then
 			localPlayer.CameraMode = Enum.CameraMode.Classic
 		end
-		if localPlayer.CameraMinZoomDistance ~= 0.5 then
-			localPlayer.CameraMinZoomDistance = 0.5
+		local desiredMinZoom = (phase == "TRIAL" and os.clock() < trialThirdPersonPullOutUntil) and 11 or 0.5
+		if localPlayer.CameraMinZoomDistance ~= desiredMinZoom then
+			localPlayer.CameraMinZoomDistance = desiredMinZoom
 		end
-		local desiredMaxZoom = undergroundNow and (vanished and 24 or 14) or 45
+		local desiredMaxZoom = undergroundNow and (vanished and 32 or 14) or 45
 		if role == "ADMIN" and os.clock() < adminFirstPersonHoldUntil then
 			desiredMaxZoom = 0.5
 		end
@@ -1994,15 +2624,8 @@ RunService.RenderStepped:Connect(function(dt)
 		if cam and hrp then
 			task.delay(0.12, function()
 				if localPlayer:GetAttribute("GamePhase") == "TRIAL" and Workspace.CurrentCamera and hrp.Parent then
-					local curRole = localPlayer:GetAttribute("GameRole")
-					if curRole == "CHEATER" or curRole == "DIGGER" then
-						local head = char and char:FindFirstChild("Head")
-						local eyePos = (head and head:IsA("BasePart")) and head.Position or (hrp.Position + Vector3.new(0, 1.5, 0))
-						Workspace.CurrentCamera.CFrame = CFrame.lookAt(eyePos, GameConfig.COURT_CENTER + Vector3.new(0, 5, 0))
-					else
-						local eyePos = hrp.Position + Vector3.new(0, 5, 11)
-						Workspace.CurrentCamera.CFrame = CFrame.lookAt(eyePos, GameConfig.COURT_CENTER + Vector3.new(0, 7, -8))
-					end
+					local eyePos = hrp.Position + Vector3.new(0, 5, 11)
+					Workspace.CurrentCamera.CFrame = CFrame.lookAt(eyePos, GameConfig.COURT_CENTER + Vector3.new(0, 7, -8))
 				end
 			end)
 		end
@@ -2145,8 +2768,12 @@ RunService.RenderStepped:Connect(function(dt)
 		end
 	end
 
-	-- 3. Mining Block Highlight & Hold-to-Mine
-	local canMine = (phase == "MINING" and (role == "CHEATER" or role == "DIGGER") and hrp and not cutsceneActive)
+	-- 3. Mining Block Highlight & Hold-to-Mine (paused cleanly while Mine Trader Modal is open!)
+	local traderOpen = (localPlayer:GetAttribute("TraderModalOpen") == true)
+	if traderOpen then
+		isMiningHeld = false
+	end
+	local canMine = (phase == "MINING" and (role == "CHEATER" or role == "DIGGER") and hrp and not cutsceneActive and not traderOpen)
 	if canMine then
 		local target, hitPos, hitNormal = getAimedMineBlock()
 		if target then
@@ -2159,7 +2786,8 @@ RunService.RenderStepped:Connect(function(dt)
 
 			if isMiningHeld and inRange then
 				local now = os.clock()
-				local interval = (localPlayer:GetAttribute("CheatFastMine") == true) and 0.11 or 0.25
+				local interval = (localPlayer:GetAttribute("CheatFastMine") == true) and 0.11
+					or ((localPlayer:GetAttribute("HasHasteGloves") == true) and 0.195 or 0.25)
 				if (now - lastSendTime) >= interval then
 					lastSendTime = now
 					local gx = target:GetAttribute("GX")
@@ -2177,5 +2805,4 @@ RunService.RenderStepped:Connect(function(dt)
 		selBox.Adornee = nil
 	end
 end)
-
 

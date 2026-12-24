@@ -27,6 +27,8 @@ local startZoneSpawns: {Vector3} = {}
 local shredderPos: Vector3 = Vector3.new(0, -64, 0)
 local shredderPrompt: ProximityPrompt? = nil
 local shredderLight: PointLight? = nil
+local traderPos: Vector3 = Vector3.new(-10, -64, -10)
+local traderPrompt: ProximityPrompt? = nil
 local adminSpawnPos: Vector3 = Vector3.new(0, -64, 0)
 
 local mineFolder: Folder = Workspace:WaitForChild("VoxelMine")
@@ -68,6 +70,17 @@ local function isExposedToAir(x: number, y: number, z: number): boolean
 		end
 	end
 	return false
+end
+
+local function computeAirMask(x: number, y: number, z: number): number
+	local mask = 0
+	if inBounds(x + 1, y, z) and grid[x + 1][y][z] == "Air" then mask += 1 end
+	if inBounds(x - 1, y, z) and grid[x - 1][y][z] == "Air" then mask += 2 end
+	if inBounds(x, y + 1, z) and grid[x][y + 1][z] == "Air" then mask += 4 end
+	if inBounds(x, y - 1, z) and grid[x][y - 1][z] == "Air" then mask += 8 end
+	if inBounds(x, y, z + 1) and grid[x][y][z + 1] == "Air" then mask += 16 end
+	if inBounds(x, y, z - 1) and grid[x][y][z - 1] == "Air" then mask += 32 end
+	return mask
 end
 
 local function spawnBlockPart(x: number, y: number, z: number)
@@ -130,6 +143,7 @@ local function spawnBlockPart(x: number, y: number, z: number)
 	p:SetAttribute("BlockType", displayType)
 	p:SetAttribute("MaxHP", def.Hardness)
 	p:SetAttribute("HP", hpGrid[k] or def.Hardness)
+	p:SetAttribute("AirMask", computeAirMask(x, y, z))
 
 	p.Parent = mineFolder
 	partMap[k] = p
@@ -331,6 +345,7 @@ function VoxelMineService.GenerateMine()
 	table.clear(startZoneSpawns)
 	shredderPrompt = nil
 	shredderLight = nil
+	traderPrompt = nil
 	nextVeinId = 0
 	grid = {}
 
@@ -540,7 +555,7 @@ function VoxelMineService.GenerateMine()
 
 	local spawnY = hubFloorTopY + 3.8
 	local ringCells = {
-		{hubMinX + 1, hubMinZ + 1},
+		{hubMinX + 2, hubMinZ + 1},
 		{hubMaxX - 1, hubMinZ + 1},
 		{hubMinX + 1, hubMaxZ - 1},
 		{hubX,        hubMinZ + 1},
@@ -941,6 +956,143 @@ function VoxelMineService.GenerateMine()
 	signSub.TextScaled = true
 	signSub.Parent = signBg
 
+	-- ============================================================
+	-- CENTRAL ROOM MINE TRADER NPC & STALL (Match-Only Pickaxe & Boost Upgrades!)
+	-- Tucked cleanly in the North-West corner facing the central Ore Shredder!
+	-- ============================================================
+	local traderModel = Instance.new("Model")
+	traderModel.Name = "MineTrader"
+	traderModel.ModelStreamingMode = Enum.ModelStreamingMode.Persistent
+	traderModel.Parent = decorFolder
+
+	local traderOrigin = Vector3.new(sx - 11.4, hubFloorTopY, sz - 11.4)
+	local traderCF = CFrame.lookAt(traderOrigin, Vector3.new(sx, hubFloorTopY, sz))
+	traderPos = traderOrigin + Vector3.new(0, 2.8, 0)
+
+	local oakDark   = Color3.fromRGB(88, 56, 30)
+	local oakLight  = Color3.fromRGB(142, 98, 54)
+	local emCloth   = Color3.fromRGB(26, 128, 76)
+	local emBright  = Color3.fromRGB(48, 235, 132)
+	local goldTrim  = Color3.fromRGB(244, 198, 46)
+	local skinTone  = Color3.fromRGB(222, 178, 138)
+	local slateBase = Color3.fromRGB(52, 58, 70)
+
+	-- Base plinth & front trading counter
+	local tBase = makeShredderPart(traderModel, "TraderBase", Vector3.new(6.2, 0.38, 3.6), traderCF * CFrame.new(0, 0.19, 0.1), slateBase, Enum.Material.Slate, true)
+	traderModel.PrimaryPart = tBase
+	makeShredderPart(traderModel, "CounterBody", Vector3.new(5.8, 2.65, 1.35), traderCF * CFrame.new(0, 1.7, -0.95), oakDark, Enum.Material.WoodPlanks, true)
+	makeShredderPart(traderModel, "CounterTop",  Vector3.new(6.2, 0.32, 1.75), traderCF * CFrame.new(0, 3.12, -0.95), oakLight, Enum.Material.WoodPlanks, true)
+	makeShredderPart(traderModel, "CounterTrim", Vector3.new(6.0, 0.22, 0.18), traderCF * CFrame.new(0, 2.85, -1.68), goldTrim, Enum.Material.Metal, false)
+	makeShredderPart(traderModel, "CounterEmerald", Vector3.new(0.75, 0.75, 0.18), traderCF * CFrame.new(0, 1.85, -1.68) * CFrame.Angles(0, 0, math.rad(45)), emBright, Enum.Material.Neon, false)
+
+	-- Corner booth posts + striped emerald/gold voxel awning
+	for _, px in ipairs({-2.75, 2.75}) do
+		for _, pz in ipairs({-1.55, 1.55}) do
+			makeShredderPart(traderModel, "BoothPost", Vector3.new(0.42, 7.6, 0.42), traderCF * CFrame.new(px, 4.18, pz), oakDark, Enum.Material.Wood, true)
+		end
+	end
+	makeShredderPart(traderModel, "AwningCrossF", Vector3.new(6.1, 0.38, 0.42), traderCF * CFrame.new(0, 7.8, -1.55), oakDark, Enum.Material.Wood, false)
+	makeShredderPart(traderModel, "AwningCrossB", Vector3.new(6.1, 0.38, 0.42), traderCF * CFrame.new(0, 8.2,  1.55), oakDark, Enum.Material.Wood, false)
+	for sIdx = -3, 3 do
+		local slatCol = (sIdx % 2 == 0) and emCloth or goldTrim
+		makeShredderPart(traderModel, "AwningSlat", Vector3.new(0.84, 0.24, 4.35),
+			traderCF * CFrame.new(sIdx * 0.88, 8.05, -0.1) * CFrame.Angles(math.rad(11), 0, 0),
+			slatCol, Enum.Material.Fabric, false)
+	end
+
+	-- Display props on counter: Mini Diamond Pickaxe, Coin Stack, Glowing Emerald & Swift Boots!
+	makeShredderPart(traderModel, "DispPickShaft", Vector3.new(0.18, 1.65, 0.18), traderCF * CFrame.new(-1.95, 3.85, -0.95) * CFrame.Angles(math.rad(18), 0, math.rad(-25)), oakLight, Enum.Material.Wood, false)
+	makeShredderPart(traderModel, "DispPickHead",  Vector3.new(1.35, 0.28, 0.24), traderCF * CFrame.new(-2.22, 4.52, -0.75) * CFrame.Angles(math.rad(18), 0, math.rad(-25)), Color3.fromRGB(58, 238, 255), Enum.Material.Neon, false)
+	makeShredderPart(traderModel, "DispBootL",     Vector3.new(0.48, 0.56, 0.72), traderCF * CFrame.new(1.72, 3.55, -0.92) * CFrame.Angles(0, math.rad(18), 0), Color3.fromRGB(48, 235, 165), Enum.Material.SmoothPlastic, false)
+	makeShredderPart(traderModel, "DispBootR",     Vector3.new(0.48, 0.56, 0.72), traderCF * CFrame.new(2.26, 3.55, -1.02) * CFrame.Angles(0, math.rad(-14), 0), Color3.fromRGB(48, 235, 165), Enum.Material.SmoothPlastic, false)
+	makeShredderPart(traderModel, "DispGem",       Vector3.new(0.50, 0.68, 0.50), traderCF * CFrame.new(0.92, 3.60, -0.95) * CFrame.Angles(0, math.rad(45), 0), emBright, Enum.Material.Neon, false)
+	makeShredderPart(traderModel, "DispCoins",     Vector3.new(0.55, 0.36, 0.55), traderCF * CFrame.new(-0.98, 3.45, -1.05), goldTrim, Enum.Material.Metal, false, Enum.PartType.Cylinder)
+
+	-- Blocky Minecraft-Style Villager Merchant NPC standing behind the counter!
+	local npcBaseCF = traderCF * CFrame.new(0, 0.38, 0.55)
+	makeShredderPart(traderModel, "NpcRobeLow",   Vector3.new(1.95, 2.25, 1.15), npcBaseCF * CFrame.new(0, 1.12, 0), Color3.fromRGB(22, 92, 56), Enum.Material.SmoothPlastic, true)
+	makeShredderPart(traderModel, "NpcRobeTorso", Vector3.new(2.15, 2.15, 1.25), npcBaseCF * CFrame.new(0, 3.25, 0), emCloth, Enum.Material.SmoothPlastic, true)
+	makeShredderPart(traderModel, "NpcSash",      Vector3.new(0.55, 2.16, 1.30), npcBaseCF * CFrame.new(0, 3.25, 0), goldTrim, Enum.Material.SmoothPlastic, false)
+	makeShredderPart(traderModel, "NpcBelt",      Vector3.new(2.22, 0.36, 1.32), npcBaseCF * CFrame.new(0, 2.38, 0), Color3.fromRGB(72, 46, 26), Enum.Material.Leather, false)
+	makeShredderPart(traderModel, "NpcBuckle",    Vector3.new(0.48, 0.40, 0.14), npcBaseCF * CFrame.new(0, 2.38, -0.68), goldTrim, Enum.Material.Metal, false)
+	-- Iconic folded merchant arms
+	makeShredderPart(traderModel, "NpcArmL",      Vector3.new(0.72, 1.45, 0.72), npcBaseCF * CFrame.new(-1.38, 3.35, -0.25) * CFrame.Angles(math.rad(42), 0, 0), emCloth, Enum.Material.SmoothPlastic, false)
+	makeShredderPart(traderModel, "NpcArmR",      Vector3.new(0.72, 1.45, 0.72), npcBaseCF * CFrame.new( 1.38, 3.35, -0.25) * CFrame.Angles(math.rad(42), 0, 0), emCloth, Enum.Material.SmoothPlastic, false)
+	makeShredderPart(traderModel, "NpcArmsFold",  Vector3.new(2.55, 0.72, 0.72), npcBaseCF * CFrame.new(0, 2.88, -0.82), Color3.fromRGB(32, 146, 86), Enum.Material.SmoothPlastic, false)
+	-- Blocky head, unibrow, emerald eyes, iconic nose & gold-trimmed merchant hat!
+	makeShredderPart(traderModel, "NpcHead",      Vector3.new(1.75, 2.02, 1.75), npcBaseCF * CFrame.new(0, 5.25, 0), skinTone, Enum.Material.SmoothPlastic, false)
+	makeShredderPart(traderModel, "NpcBrow",      Vector3.new(1.42, 0.24, 0.14), npcBaseCF * CFrame.new(0, 5.66, -0.90), Color3.fromRGB(58, 38, 22), Enum.Material.SmoothPlastic, false)
+	makeShredderPart(traderModel, "NpcEyeL",      Vector3.new(0.32, 0.28, 0.10), npcBaseCF * CFrame.new(-0.38, 5.38, -0.89), emBright, Enum.Material.Neon, false)
+	makeShredderPart(traderModel, "NpcEyeR",      Vector3.new(0.32, 0.28, 0.10), npcBaseCF * CFrame.new( 0.38, 5.38, -0.89), emBright, Enum.Material.Neon, false)
+	makeShredderPart(traderModel, "NpcNose",      Vector3.new(0.42, 0.72, 0.46), npcBaseCF * CFrame.new(0, 4.98, -1.04), Color3.fromRGB(204, 158, 118), Enum.Material.SmoothPlastic, false)
+	makeShredderPart(traderModel, "NpcHatBrim",   Vector3.new(2.25, 0.26, 2.25), npcBaseCF * CFrame.new(0, 6.24, 0), goldTrim, Enum.Material.Metal, false)
+	makeShredderPart(traderModel, "NpcHatTop",    Vector3.new(1.92, 0.72, 1.92), npcBaseCF * CFrame.new(0, 6.68, 0), Color3.fromRGB(20, 102, 62), Enum.Material.Fabric, false)
+	makeShredderPart(traderModel, "NpcHatGem",    Vector3.new(0.42, 0.42, 0.20), npcBaseCF * CFrame.new(0, 6.66, -0.98) * CFrame.Angles(0, 0, math.rad(45)), emBright, Enum.Material.Neon, false)
+
+	-- Warm merchant side lanterns hanging from both front awning corners (keeps Trader's hat unobstructed!)
+	local tLanternL = (traderCF * CFrame.new(-2.15, 7.15, -1.55)).Position
+	local tLanternR = (traderCF * CFrame.new( 2.15, 7.15, -1.55)).Position
+	spawnLantern(traderModel, tLanternL, Color3.fromRGB(255, 224, 130), 0.78, true)
+	spawnLantern(traderModel, tLanternR, Color3.fromRGB(255, 224, 130), 0.78, true)
+
+	-- Trader ProximityPrompt (Press [E] to open Match Upgrades Modal!)
+	local traderAnchor = makeShredderPart(traderModel, "TraderPromptAnchor", Vector3.new(1, 1, 1), traderCF * CFrame.new(0, 4.1, -1.55), slateBase, Enum.Material.SmoothPlastic, false)
+	traderAnchor.Transparency = 1
+	traderAnchor.CastShadow = false
+
+	local tPrompt = Instance.new("ProximityPrompt")
+	tPrompt.Name = "TraderOpenPrompt"
+	tPrompt.ActionText = "Open Upgrades"
+	tPrompt.ObjectText = "MINE TRADER"
+	tPrompt.KeyboardKeyCode = Enum.KeyCode.E
+	tPrompt.HoldDuration = 0
+	tPrompt.MaxActivationDistance = 12
+	tPrompt.RequiresLineOfSight = false
+	tPrompt.Parent = traderAnchor
+	traderPrompt = tPrompt
+
+	-- Overhead Trader Sign BillboardGui
+	local tSignAnchor = makeShredderPart(traderModel, "TraderSignAnchor", Vector3.new(0.5, 0.5, 0.5), traderCF * CFrame.new(0, 9.6, -0.4), slateBase, Enum.Material.SmoothPlastic, false)
+	tSignAnchor.Transparency = 1
+	tSignAnchor.CastShadow = false
+
+	local tBb = Instance.new("BillboardGui")
+	tBb.Name = "TraderSign"
+	tBb.Adornee = tSignAnchor
+	tBb.Size = UDim2.fromOffset(235, 58)
+	tBb.MaxDistance = 90
+	tBb.AlwaysOnTop = false
+	tBb.Parent = tSignAnchor
+
+	local tSignBg = Instance.new("Frame")
+	tSignBg.Size = UDim2.fromScale(1, 1)
+	tSignBg.BackgroundColor3 = Color3.fromRGB(16, 26, 24)
+	tSignBg.BackgroundTransparency = 0.14
+	tSignBg.BorderSizePixel = 0
+	tSignBg.Parent = tBb
+	local tuc = Instance.new("UICorner") tuc.CornerRadius = UDim.new(0, 10) tuc.Parent = tSignBg
+	local tst = Instance.new("UIStroke") tst.Color = emBright tst.Thickness = 2.5 tst.Parent = tSignBg
+
+	local tSignTitle = Instance.new("TextLabel")
+	tSignTitle.Size = UDim2.new(1, -10, 0.56, 0)
+	tSignTitle.Position = UDim2.new(0, 5, 0.04, 0)
+	tSignTitle.BackgroundTransparency = 1
+	tSignTitle.Text = "🏪 MINE TRADER"
+	tSignTitle.TextColor3 = emBright
+	tSignTitle.Font = Enum.Font.FredokaOne
+	tSignTitle.TextScaled = true
+	tSignTitle.Parent = tSignBg
+
+	local tSignSub = Instance.new("TextLabel")
+	tSignSub.Size = UDim2.new(1, -10, 0.36, 0)
+	tSignSub.Position = UDim2.new(0, 5, 0.60, 0)
+	tSignSub.BackgroundTransparency = 1
+	tSignSub.Text = "Press [E] • Match Pickaxes & Boosts"
+	tSignSub.TextColor3 = Color3.fromRGB(235, 244, 238)
+	tSignSub.Font = Enum.Font.GothamBold
+	tSignSub.TextScaled = true
+	tSignSub.Parent = tSignBg
+
 	-- B) Grounded Timber Support Arches, Continuous Rails & Voxel Minecarts along generated corridors!
 	local cartsPlaced = 0
 	local CART_COLORS = {
@@ -1160,7 +1312,12 @@ function VoxelMineService.DamageBlock(gx: number, gy: number, gz: number, damage
 	for _, n in ipairs(NEIGHBORS) do
 		local nx, ny, nz = gx + n[1], gy + n[2], gz + n[3]
 		if inBounds(nx, ny, nz) and grid[nx][ny][nz] ~= "Air" then
-			spawnBlockPart(nx, ny, nz)
+			local nk = cellKey(nx, ny, nz)
+			if partMap[nk] and partMap[nk].Parent then
+				partMap[nk]:SetAttribute("AirMask", computeAirMask(nx, ny, nz))
+			else
+				spawnBlockPart(nx, ny, nz)
+			end
 		end
 	end
 
@@ -1453,6 +1610,14 @@ function VoxelMineService.GetShredderPrompt(): ProximityPrompt?
 	return shredderPrompt
 end
 
+function VoxelMineService.GetTraderPosition(): Vector3
+	return traderPos
+end
+
+function VoxelMineService.GetTraderPrompt(): ProximityPrompt?
+	return traderPrompt
+end
+
 function VoxelMineService.PlayShredderEffect(oreColors: {Color3}?)
 	local colors = (oreColors and #oreColors > 0) and oreColors or {Color3.fromRGB(255, 204, 48)}
 	local origin = shredderPos + Vector3.new(0, 1.8, 0)
@@ -1509,4 +1674,3 @@ function VoxelMineService.GetAdminSpawn(): Vector3
 end
 
 return VoxelMineService
-

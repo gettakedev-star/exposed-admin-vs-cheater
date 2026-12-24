@@ -57,8 +57,7 @@ local currentState: any = {
 local currentProfile: any = {
 	Coins = 0,
 	Wins = 0,
-	Owned = {WoodPickaxe = true, BanHammer = true},
-	EquippedPickaxe = "WoodPickaxe",
+	Owned = {BanHammer = true},
 	EquippedTrail = "",
 	EquippedHammer = "BanHammer",
 	RolePref = "AUTO",
@@ -253,10 +252,33 @@ quotaText.TextScaled = true
 quotaText.TextXAlignment = Enum.TextXAlignment.Left
 quotaText.Parent = quotaFrame
 
+-- Compact Match Gold & Current Pickaxe Status Pill (above Bottom-Left Quota Bar)
+local matchGearBar = Instance.new("Frame")
+matchGearBar.Name = "MatchGearBar"
+matchGearBar.Size = UDim2.new(0, 260, 0, 32)
+matchGearBar.Position = UDim2.new(0, 16, 1, -102)
+matchGearBar.BackgroundColor3 = Color3.fromRGB(16, 26, 24)
+matchGearBar.BackgroundTransparency = 0.12
+matchGearBar.Visible = false
+matchGearBar.Parent = gui
+corner(matchGearBar, 9)
+stroke(matchGearBar, Color3.fromRGB(48, 235, 132), 1.8)
+
+local matchGearLbl = Instance.new("TextLabel")
+matchGearLbl.Size = UDim2.new(1, -14, 1, -4)
+matchGearLbl.Position = UDim2.new(0, 7, 0, 2)
+matchGearLbl.BackgroundTransparency = 1
+matchGearLbl.Text = "💰 Match Gold: 0  •  ⛏️ Wood"
+matchGearLbl.TextColor3 = Color3.fromRGB(255, 226, 95)
+matchGearLbl.Font = Enum.Font.FredokaOne
+matchGearLbl.TextScaled = true
+matchGearLbl.TextXAlignment = Enum.TextXAlignment.Left
+matchGearLbl.Parent = matchGearBar
+
 -- ============================================================
--- 2B. 5-SLOT ORE INVENTORY BAR (Bottom-Right, Miners Only — Hidden for Admin!)
+-- 2B. DYNAMIC 5->8 SLOT ORE INVENTORY BAR (Bottom-Right, Miners Only — Hidden for Admin!)
 -- ============================================================
-local MAX_INV_SLOTS = GameConfig.INVENTORY_MAX_SLOTS or 5
+local MAX_INV_SLOTS = GameConfig.INVENTORY_UPGRADED_SLOTS or 8
 local ORE_SHORT_NAMES: {[string]: string} = {
 	Coal = "COAL",
 	Iron = "IRON",
@@ -385,14 +407,21 @@ end
 
 local function updateInventoryUI(inv: {string}?, maxSlots: number?)
 	local items = inv or {}
-	local cap = maxSlots or MAX_INV_SLOTS
+	local cap = math.clamp(maxSlots or (GameConfig.INVENTORY_MAX_SLOTS or 5), 1, MAX_INV_SLOTS)
 	local count = #items
 	local totalVal = 0
 
+	-- Scale bar cleanly when player buys Bigger Ore Bag (5 -> 8 slots)!
+	local expanded = (cap > 5)
+	inventoryFrame.Size = expanded and UDim2.new(0, 408, 0, 92) or UDim2.new(0, 316, 0, 96)
+	invRowLayout.Padding = expanded and UDim.new(0, 5) or UDim.new(0, 7)
+
 	for i = 1, MAX_INV_SLOTS do
 		local ref = invSlotRefs[i]
+		ref.Frame.Visible = (i <= cap)
+		ref.Frame.Size = expanded and UDim2.new(0, 44, 0, 50) or UDim2.new(0, 54, 0, 54)
 		local oreType = items[i]
-		if oreType then
+		if oreType and i <= cap then
 			local def = GameConfig.BLOCKS[oreType]
 			local col = (def and (def.XRayColor or def.FleckColor or def.Color)) or Color3.fromRGB(48, 238, 255)
 			local val = (def and def.Coins) or 0
@@ -793,14 +822,15 @@ for i, em in ipairs(GameConfig.EMOTES) do
 end
 
 -- ============================================================
--- 7. PICKAXE & COSMETICS SHOP MODAL
+-- 7. LOBBY COSMETICS & BAN HAMMERS SHOP MODAL (Pickaxes moved to In-Match Mine Trader!)
 -- ============================================================
 local shopModal = Instance.new("Frame")
 shopModal.Name = "ShopModal"
-shopModal.Size = UDim2.new(0, 540, 0, 410)
-shopModal.Position = UDim2.new(0.5, -270, 0.5, -205)
+shopModal.Size = UDim2.new(0, 540, 0, 360)
+shopModal.Position = UDim2.new(0.5, -270, 0.5, -180)
 shopModal.BackgroundColor3 = Color3.fromRGB(16, 20, 32)
 shopModal.Visible = false
+shopModal.ZIndex = 16
 shopModal.Parent = gui
 corner(shopModal, 16)
 stroke(shopModal, Color3.fromRGB(255, 210, 65), 3)
@@ -809,7 +839,7 @@ local shopHdr = Instance.new("TextLabel")
 shopHdr.Size = UDim2.new(1, -80, 0, 42)
 shopHdr.Position = UDim2.new(0, 16, 0, 8)
 shopHdr.BackgroundTransparency = 1
-shopHdr.Text = "🛒 PICKAXES, TRAILS & BAN HAMMERS"
+shopHdr.Text = "🛒 TRAILS & BAN HAMMERS (LOBBY)"
 shopHdr.TextColor3 = Color3.fromRGB(255, 215, 70)
 shopHdr.Font = Enum.Font.FredokaOne
 shopHdr.TextScaled = true
@@ -859,15 +889,14 @@ local function rebuildShop()
 		cat.Size = UDim2.new(1, -10, 0, 22)
 		cat.Position = UDim2.new(0, 5, 0, 42)
 		cat.BackgroundTransparency = 1
-		cat.Text = item.Power and (item.Category .. " • " .. tostring(math.floor(item.Power * 100)) .. "% Pwr") or item.Category
+		cat.Text = item.Category .. " • Permanent"
 		cat.TextColor3 = Color3.fromRGB(190, 205, 225)
 		cat.Font = Enum.Font.GothamBold
 		cat.TextScaled = true
 		cat.Parent = card
 
 		local owned = currentProfile.Owned and currentProfile.Owned[item.Id] == true
-		local equipped = (currentProfile.EquippedPickaxe == item.Id)
-			or (currentProfile.EquippedTrail == item.Id)
+		local equipped = (currentProfile.EquippedTrail == item.Id)
 			or (currentProfile.EquippedHammer == item.Id)
 
 		local btnText = equipped and "EQUIPPED" or (owned and "EQUIP" or ("🪙 " .. item.Price))
@@ -884,6 +913,7 @@ local function rebuildShop()
 end
 
 shopToggleBtn.Activated:Connect(function()
+	if currentState.phase == "MINING" or currentState.phase == "TRIAL" then return end
 	shopModal.Visible = not shopModal.Visible
 	if shopModal.Visible then rebuildShop() end
 	AudioHelper.Play2D("UiClick", 0.5)
@@ -900,11 +930,263 @@ task.spawn(function()
 	local prompt = disp and disp:WaitForChild("OpenShopPrompt", 10)
 	if prompt and prompt:IsA("ProximityPrompt") then
 		prompt.Triggered:Connect(function()
+			if currentState.phase == "MINING" or currentState.phase == "TRIAL" then return end
 			shopModal.Visible = true
 			rebuildShop()
 			AudioHelper.Play2D("UiClick", 0.5)
 		end)
 	end
+end)
+
+-- ============================================================
+-- 7B. CENTRAL ROOM MINE TRADER MODAL (Match-Only Pickaxes & Boosts + First-Person Cursor Unlock!)
+-- ============================================================
+local modalCursorUnlock = Instance.new("TextButton")
+modalCursorUnlock.Name = "TraderCursorBackdrop"
+modalCursorUnlock.Size = UDim2.fromScale(1, 1)
+modalCursorUnlock.BackgroundColor3 = Color3.fromRGB(4, 8, 14)
+modalCursorUnlock.BackgroundTransparency = 0.55
+modalCursorUnlock.BorderSizePixel = 0
+modalCursorUnlock.Text = ""
+modalCursorUnlock.AutoButtonColor = false
+modalCursorUnlock.Modal = true -- Unlocks cursor cleanly EVEN during LockFirstPerson!
+modalCursorUnlock.Visible = false
+modalCursorUnlock.ZIndex = 14
+modalCursorUnlock.Parent = gui
+
+local traderModal = Instance.new("Frame")
+traderModal.Name = "MineTraderModal"
+traderModal.AnchorPoint = Vector2.new(0.5, 0.5)
+traderModal.Size = UDim2.new(0, 624, 0, 492)
+traderModal.Position = UDim2.new(0.5, 0, 0.5, 0)
+traderModal.BackgroundColor3 = Color3.fromRGB(14, 22, 24)
+traderModal.Visible = false
+traderModal.ZIndex = 16
+traderModal.Parent = gui
+corner(traderModal, 16)
+stroke(traderModal, Color3.fromRGB(48, 235, 132), 3)
+
+local traderHdr = Instance.new("TextLabel")
+traderHdr.Size = UDim2.new(0, 320, 0, 36)
+traderHdr.Position = UDim2.new(0, 16, 0, 10)
+traderHdr.BackgroundTransparency = 1
+traderHdr.Text = "🏪 MINE TRADER  (THIS MATCH)"
+traderHdr.TextColor3 = Color3.fromRGB(68, 245, 148)
+traderHdr.Font = Enum.Font.FredokaOne
+traderHdr.TextScaled = true
+traderHdr.TextXAlignment = Enum.TextXAlignment.Left
+traderHdr.ZIndex = 17
+traderHdr.Parent = traderModal
+
+local traderGoldPill = Instance.new("TextLabel")
+traderGoldPill.Name = "MatchGoldPill"
+traderGoldPill.Size = UDim2.new(0, 190, 0, 34)
+traderGoldPill.Position = UDim2.new(1, -256, 0, 11)
+traderGoldPill.BackgroundColor3 = Color3.fromRGB(28, 40, 36)
+traderGoldPill.Text = "💰 Match Gold: 0"
+traderGoldPill.TextColor3 = Color3.fromRGB(255, 222, 75)
+traderGoldPill.Font = Enum.Font.FredokaOne
+traderGoldPill.TextScaled = true
+traderGoldPill.ZIndex = 17
+traderGoldPill.Parent = traderModal
+corner(traderGoldPill, 9)
+stroke(traderGoldPill, Color3.fromRGB(244, 198, 46), 1.8)
+
+local traderCloseBtn = makeBtn(traderModal, "CloseTrader", UDim2.new(0, 44, 0, 34), UDim2.new(1, -56, 0, 11),
+	"X", Color3.fromRGB(205, 45, 55))
+traderCloseBtn.ZIndex = 17
+
+local traderSub = Instance.new("TextLabel")
+traderSub.Size = UDim2.new(1, -32, 0, 20)
+traderSub.Position = UDim2.new(0, 16, 0, 50)
+traderSub.BackgroundTransparency = 1
+traderSub.Text = "Spend Match Gold earned at the Ore Shredder! All Trader upgrades last for THIS match only."
+traderSub.TextColor3 = Color3.fromRGB(185, 218, 205)
+traderSub.Font = Enum.Font.GothamBold
+traderSub.TextScaled = true
+traderSub.TextXAlignment = Enum.TextXAlignment.Left
+traderSub.ZIndex = 17
+traderSub.Parent = traderModal
+
+local traderScroll = Instance.new("ScrollingFrame")
+traderScroll.Size = UDim2.new(1, -24, 1, -84)
+traderScroll.Position = UDim2.new(0, 12, 0, 74)
+traderScroll.BackgroundTransparency = 1
+traderScroll.CanvasSize = UDim2.new(0, 0, 0, 0)
+traderScroll.AutomaticCanvasSize = Enum.AutomaticSize.Y
+traderScroll.ScrollBarThickness = 6
+traderScroll.ZIndex = 17
+traderScroll.Parent = traderModal
+
+local traderListLayout = Instance.new("UIListLayout")
+traderListLayout.FillDirection = Enum.FillDirection.Vertical
+traderListLayout.SortOrder = Enum.SortOrder.LayoutOrder
+traderListLayout.Padding = UDim.new(0, 10)
+traderListLayout.Parent = traderScroll
+
+local activeTraderPrompt: ProximityPrompt? = nil
+
+local function rebuildTraderShop()
+	for _, c in traderScroll:GetChildren() do
+		if c:IsA("GuiObject") then c:Destroy() end
+	end
+
+	local matchGold = currentState.roundGold or 0
+	local curPickaxe = currentState.roundPickaxe or "WoodPickaxe"
+	local curPickUpg = GameConfig.GetRoundUpgrade(curPickaxe)
+	local curPickTier = (curPickUpg and curPickUpg.Tier) or 0
+	local ownedMap = currentState.roundUpgrades or {}
+
+	traderGoldPill.Text = "💰 Match Gold: " .. tostring(matchGold)
+
+	local function buildSection(orderBase: number, headerText: string, headerCol: Color3, category: string, cols: number)
+		local secLbl = Instance.new("TextLabel")
+		secLbl.LayoutOrder = orderBase
+		secLbl.Size = UDim2.new(1, -8, 0, 24)
+		secLbl.BackgroundTransparency = 1
+		secLbl.Text = headerText
+		secLbl.TextColor3 = headerCol
+		secLbl.Font = Enum.Font.FredokaOne
+		secLbl.TextScaled = true
+		secLbl.TextXAlignment = Enum.TextXAlignment.Left
+		secLbl.ZIndex = 18
+		secLbl.Parent = traderScroll
+
+		local gridHolder = Instance.new("Frame")
+		gridHolder.LayoutOrder = orderBase + 1
+		gridHolder.Size = UDim2.new(1, -8, 0, 0)
+		gridHolder.AutomaticSize = Enum.AutomaticSize.Y
+		gridHolder.BackgroundTransparency = 1
+		gridHolder.ZIndex = 18
+		gridHolder.Parent = traderScroll
+
+		local gl = Instance.new("UIGridLayout")
+		gl.CellSize = (cols == 4) and UDim2.new(0, 140, 0, 108) or UDim2.new(0, 188, 0, 102)
+		gl.CellPadding = UDim2.new(0, 10, 0, 8)
+		gl.SortOrder = Enum.SortOrder.LayoutOrder
+		gl.Parent = gridHolder
+
+		local itemOrder = 0
+		for _, upg in ipairs(GameConfig.ROUND_UPGRADES) do
+			if upg.Category == category then
+				itemOrder += 1
+				local card = Instance.new("Frame")
+				card.LayoutOrder = itemOrder
+				card.BackgroundColor3 = Color3.fromRGB(22, 32, 38)
+				card.BorderSizePixel = 0
+				card.ZIndex = 18
+				card.Parent = gridHolder
+				corner(card, 12)
+				stroke(card, upg.Color, 2)
+
+				local title = Instance.new("TextLabel")
+				title.Size = UDim2.new(1, -10, 0, 30)
+				title.Position = UDim2.new(0, 5, 0, 6)
+				title.BackgroundTransparency = 1
+				title.Text = upg.Name
+				title.TextColor3 = upg.Color
+				title.Font = Enum.Font.FredokaOne
+				title.TextScaled = true
+				title.ZIndex = 19
+				title.Parent = card
+
+				local desc = Instance.new("TextLabel")
+				desc.Size = UDim2.new(1, -10, 0, 26)
+				desc.Position = UDim2.new(0, 5, 0, 38)
+				desc.BackgroundTransparency = 1
+				desc.Text = upg.Desc or ""
+				desc.TextColor3 = Color3.fromRGB(205, 222, 232)
+				desc.Font = Enum.Font.GothamBold
+				desc.TextScaled = true
+				desc.ZIndex = 19
+				desc.Parent = card
+
+				local isEquipped = (category == "Pickaxe" and curPickaxe == upg.Id)
+				local isOwned = (category == "Pickaxe" and curPickTier >= (upg.Tier or 1)) or (ownedMap[upg.Id] == true)
+				local missingReq = (upg.Requires ~= nil and ownedMap[upg.Requires] ~= true)
+				local canAfford = (matchGold >= upg.Price)
+
+				local btnText, btnCol
+				if isEquipped then
+					btnText = "✓ EQUIPPED"
+					btnCol = Color3.fromRGB(36, 165, 92)
+				elseif isOwned then
+					btnText = "✓ OWNED"
+					btnCol = Color3.fromRGB(48, 118, 92)
+				elseif missingReq then
+					btnText = "🔒 NEED TIER I"
+					btnCol = Color3.fromRGB(68, 74, 88)
+				elseif canAfford then
+					btnText = "💰 " .. tostring(upg.Price)
+					btnCol = Color3.fromRGB(224, 160, 32)
+				else
+					btnText = "💰 " .. tostring(upg.Price)
+					btnCol = Color3.fromRGB(76, 68, 56)
+				end
+
+				local buyBtn = makeBtn(card, "BuyUpgrade_" .. upg.Id, UDim2.new(1, -14, 0, 34), UDim2.new(0, 7, 1, -40), btnText, btnCol)
+				buyBtn.ZIndex = 19
+				buyBtn.Activated:Connect(function()
+					if isOwned or isEquipped then return end
+					ShopActionRequest:FireServer("BUY_ROUND_UPGRADE", upg.Id)
+				end)
+			end
+		end
+	end
+
+	buildSection(1, "⛏️ PICKAXE UPGRADES  (Starts as Wood Pickaxe each match)", Color3.fromRGB(58, 238, 255), "Pickaxe", 4)
+	buildSection(3, "⚡ SPEED & MINER BOOSTS  (Active until round ends)", Color3.fromRGB(72, 240, 155), "Boost", 3)
+end
+
+local function setTraderModalOpen(open: boolean)
+	traderModal.Visible = open
+	modalCursorUnlock.Visible = open
+	localPlayer:SetAttribute("TraderModalOpen", open)
+	if open then
+		rebuildTraderShop()
+	end
+end
+
+traderCloseBtn.Activated:Connect(function()
+	setTraderModalOpen(false)
+	AudioHelper.Play2D("UiClick", 0.5)
+end)
+modalCursorUnlock.Activated:Connect(function()
+	setTraderModalOpen(false)
+	AudioHelper.Play2D("UiClick", 0.4)
+end)
+
+UserInputService.InputBegan:Connect(function(input)
+	if traderModal.Visible and (input.KeyCode == Enum.KeyCode.Escape or input.KeyCode == Enum.KeyCode.Tab) then
+		setTraderModalOpen(false)
+	end
+end)
+
+local function hookTraderPrompt(inst: Instance)
+	if inst:IsA("ProximityPrompt") and inst.Name == "TraderOpenPrompt" then
+		activeTraderPrompt = inst
+		inst.Triggered:Connect(function()
+			if currentState.phase ~= "MINING" then return end
+			if currentState.role == "ADMIN" then
+				showAlert("🏪 Mine Trader sells match upgrades to Miners — watch who visits!", Color3.fromRGB(48, 86, 165))
+				AudioHelper.Play2D("UiClick", 0.5)
+				return
+			end
+			if currentState.role == "DIGGER" or currentState.role == "CHEATER" then
+				setTraderModalOpen(true)
+				AudioHelper.Play2D("UiClick", 0.5)
+			end
+		end)
+	end
+end
+
+task.spawn(function()
+	local mine = Workspace:WaitForChild("VoxelMine", 15)
+	if not mine then return end
+	for _, desc in mine:GetDescendants() do
+		hookTraderPrompt(desc)
+	end
+	mine.DescendantAdded:Connect(hookTraderPrompt)
 end)
 
 -- ============================================================
@@ -969,6 +1251,18 @@ RunService.Heartbeat:Connect(function()
 	local role = currentState.role
 	local inMining = (phase == "MINING")
 	local elapsed = os.clock() - lastStateSyncClock
+
+	-- Auto-close Mine Trader modal if player walks away from the Trader or leaves MINING!
+	if traderModal.Visible then
+		if not inMining then
+			setTraderModalOpen(false)
+		elseif activeTraderPrompt and activeTraderPrompt.Parent and activeTraderPrompt.Parent:IsA("BasePart") then
+			local hrp = localPlayer.Character and localPlayer.Character:FindFirstChild("HumanoidRootPart")
+			if hrp and (hrp.Position - activeTraderPrompt.Parent.Position).Magnitude > 19 then
+				setTraderModalOpen(false)
+			end
+		end
+	end
 
 	-- Target Lock Pill when hovering a miner (Admin or Digger!)
 	local hovId = localPlayer:GetAttribute("HoveredTargetId")
@@ -1119,6 +1413,7 @@ GameStateSync.OnClientEvent:Connect(function(st)
 	localPlayer:SetAttribute("AdminVanished", st.adminVanished == true)
 	localPlayer:SetAttribute("CheatFastMine", st.cheats and st.cheats.FastMine == true or false)
 	localPlayer:SetAttribute("CheatSpeedReach", st.cheats and st.cheats.SpeedReach == true or false)
+	localPlayer:SetAttribute("HasHasteGloves", st.roundUpgrades and st.roundUpgrades.HasteGloves == true or false)
 
 	cheaterCtx.Enabled = (st.phase == "MINING" and st.role == "CHEATER")
 	adminCtx.Enabled   = (st.phase == "MINING" and st.role == "ADMIN")
@@ -1151,7 +1446,15 @@ GameStateSync.OnClientEvent:Connect(function(st)
 		topStroke.Color = Color3.fromRGB(255, 215, 70)
 	end
 
-	lobbyBar.Visible = (st.phase == "INTERMISSION" or st.phase == "ROUND_END")
+	local inLobby = (st.phase == "INTERMISSION" or st.phase == "ROUND_END")
+	lobbyBar.Visible = inLobby
+	shopToggleBtn.Visible = inLobby
+	if not inLobby and shopModal.Visible then
+		shopModal.Visible = false
+	end
+	if st.phase ~= "MINING" and traderModal.Visible then
+		setTraderModalOpen(false)
+	end
 	for id, btn in pairs(rolePrefBtns) do
 		local existingStroke = btn:FindFirstChildOfClass("UIStroke")
 		if id == st.rolePref then
@@ -1178,6 +1481,7 @@ GameStateSync.OnClientEvent:Connect(function(st)
 
 	adminMini.Visible = (inMining and st.role == "ADMIN")
 	quotaFrame.Visible = (inMining and (st.role == "CHEATER" or st.role == "DIGGER"))
+	matchGearBar.Visible = quotaFrame.Visible
 	inventoryFrame.Visible = (inMining and (st.role == "CHEATER" or st.role == "DIGGER"))
 
 	if quotaFrame.Visible then
@@ -1188,6 +1492,13 @@ GameStateSync.OnClientEvent:Connect(function(st)
 		quotaStroke.Color = col
 		quotaText.Text = ((st.role == "CHEATER") and "CHEATER QUOTA: " or "DIGGER QUOTA: ")
 			.. (st.roundCoins or 0) .. " / " .. (st.quotaTarget or 600) .. " Coins"
+
+		local pickShort = string.gsub(st.roundPickaxe or "WoodPickaxe", "Pickaxe", "")
+		matchGearLbl.Text = string.format("💰 Match Gold: %d  •  ⛏️ %s", st.roundGold or 0, pickShort)
+	end
+
+	if traderModal.Visible then
+		rebuildTraderShop()
 	end
 
 	if inventoryFrame.Visible then
@@ -1226,6 +1537,9 @@ AdminAlert.OnClientEvent:Connect(function(alert)
 		col = Color3.fromRGB(135, 52, 210)
 	elseif alert.kind == "SHRED" then
 		col = Color3.fromRGB(36, 152, 78)
+		prefix = ""
+	elseif alert.kind == "UPGRADE" then
+		col = Color3.fromRGB(24, 165, 96)
 		prefix = ""
 	elseif alert.kind == "INFO" then
 		col = Color3.fromRGB(48, 86, 165)

@@ -25,7 +25,8 @@ GameConfig.BAIT_VEIN_MAX = 6
 GameConfig.CHEATER_QUOTA = 1800
 GameConfig.DIGGER_QUOTA = 600
 GameConfig.DIGGER_QUOTA_BONUS = 150
-GameConfig.INVENTORY_MAX_SLOTS = 5 -- Max ores a miner can carry before depositing at the Shredder
+GameConfig.INVENTORY_MAX_SLOTS = 5 -- Base ores a miner can carry before depositing at the Shredder
+GameConfig.INVENTORY_UPGRADED_SLOTS = 8 -- Expanded slots after buying Bigger Ore Bag for the current round
 GameConfig.MIN_TOTAL_MINERS = 4 -- Bots backfill up to 4 miners so solo & small servers feel alive!
 
 GameConfig.BASE_MINING_RANGE = 14
@@ -169,18 +170,37 @@ GameConfig.BLOCKS = {
 	},
 }
 
--- Shop Catalog (Cosmetics & Pickaxe Tiers)
+-- Persistent Lobby Shop Catalog (Cosmetics & Admin Ban Hammers ONLY — Pickaxe upgrades are match-local at the Mine Trader!)
 GameConfig.SHOP_ITEMS = {
-	{Id = "WoodPickaxe",    Name = "Wood Pickaxe",     Category = "Pickaxe", Price = 0,   Power = 1.0, Color = Color3.fromRGB(168, 122, 72)},
-	{Id = "StonePickaxe",   Name = "Stone Pickaxe",    Category = "Pickaxe", Price = 100, Power = 1.15, Color = Color3.fromRGB(148, 154, 165)},
-	{Id = "IronPickaxe",    Name = "Iron Pickaxe",     Category = "Pickaxe", Price = 250, Power = 1.3, Color = Color3.fromRGB(220, 228, 236)},
-	{Id = "GoldPickaxe",    Name = "Gold Pickaxe",     Category = "Pickaxe", Price = 500, Power = 1.45, Color = Color3.fromRGB(255, 206, 56)},
-	{Id = "DiamondPickaxe", Name = "Diamond Pickaxe",  Category = "Pickaxe", Price = 900, Power = 1.65, Color = Color3.fromRGB(58, 238, 255)},
-	{Id = "CyanTrail",      Name = "Diamond Aura",     Category = "Trail",   Price = 200, Color = Color3.fromRGB(48, 238, 255)},
-	{Id = "GoldTrail",      Name = "Royal Gold Trail", Category = "Trail",   Price = 400, Color = Color3.fromRGB(255, 206, 56)},
-	{Id = "HackerTrail",    Name = "Matrix Neon",      Category = "Trail",   Price = 650, Color = Color3.fromRGB(70, 255, 110)},
-	{Id = "BanHammer",      Name = "Classic Hammer",   Category = "Hammer",  Price = 0,   Color = Color3.fromRGB(225, 55, 65)},
-	{Id = "CyberBanHammer", Name = "Cyber Hammer",     Category = "Hammer",  Price = 750, Color = Color3.fromRGB(220, 50, 255)},
+	{Id = "CyanTrail",      Name = "Diamond Aura",     Category = "Trail",  Price = 200, Color = Color3.fromRGB(48, 238, 255)},
+	{Id = "GoldTrail",      Name = "Royal Gold Trail", Category = "Trail",  Price = 400, Color = Color3.fromRGB(255, 206, 56)},
+	{Id = "HackerTrail",    Name = "Matrix Neon",      Category = "Trail",  Price = 650, Color = Color3.fromRGB(70, 255, 110)},
+	{Id = "BanHammer",      Name = "Classic Hammer",   Category = "Hammer", Price = 0,   Color = Color3.fromRGB(225, 55, 65)},
+	{Id = "CyberBanHammer", Name = "Cyber Hammer",     Category = "Hammer", Price = 750, Color = Color3.fromRGB(220, 50, 255)},
+}
+
+-- Match-Local Mine Trader Upgrades (Bought with Match Gold inside the Central Room; RESET every round!)
+GameConfig.PICKAXE_POWER = {
+	WoodPickaxe    = 1.0,
+	StonePickaxe   = 1.35,
+	IronPickaxe    = 1.75,
+	GoldPickaxe    = 2.25,
+	DiamondPickaxe = 3.00,
+}
+
+GameConfig.ROUND_UPGRADES = {
+	-- Local Pickaxe Tiers (reset back to WoodPickaxe next match!)
+	{Id = "StonePickaxe",   Name = "Stone Pickaxe",   Category = "Pickaxe", Tier = 1, Price = 55,  Power = 1.35, Desc = "135% Mining Power",       Color = Color3.fromRGB(165, 172, 184)},
+	{Id = "IronPickaxe",    Name = "Iron Pickaxe",    Category = "Pickaxe", Tier = 2, Price = 140, Power = 1.75, Desc = "175% Mining Power",       Color = Color3.fromRGB(220, 230, 242)},
+	{Id = "GoldPickaxe",    Name = "Gold Pickaxe",    Category = "Pickaxe", Tier = 3, Price = 280, Power = 2.25, Desc = "225% Mining Power",       Color = Color3.fromRGB(255, 208, 56)},
+	{Id = "DiamondPickaxe", Name = "Diamond Pickaxe", Category = "Pickaxe", Tier = 4, Price = 460, Power = 3.00, Desc = "300% Mining Power",       Color = Color3.fromRGB(58, 238, 255)},
+	-- Local Character Boosts (reset next match!)
+	{Id = "SwiftBoots1",    Name = "Swift Boots I",   Category = "Boost",   Price = 80,  SpeedBonus = 3, Desc = "+3 Move Speed (19)",          Color = Color3.fromRGB(72, 235, 145)},
+	{Id = "SwiftBoots2",    Name = "Swift Boots II",  Category = "Boost",   Price = 200, SpeedBonus = 6, Requires = "SwiftBoots1", Desc = "+6 Move Speed (22)", Color = Color3.fromRGB(48, 245, 215)},
+	{Id = "HasteGloves",    Name = "Mining Gloves",   Category = "Boost",   Price = 160, SwingCooldown = 0.19, Desc = "25% Faster Swings",     Color = Color3.fromRGB(255, 165, 52)},
+	{Id = "BagUpgrade",     Name = "Bigger Ore Bag",  Category = "Boost",   Price = 130, ExtraSlots = 3, Desc = "Carry 8 Ores (5 -> 8)",       Color = Color3.fromRGB(255, 212, 72)},
+	{Id = "OreFortune",     Name = "Lucky Charm",     Category = "Boost",   Price = 220, CoinMult = 1.25, Desc = "+25% Shredder Points",       Color = Color3.fromRGB(210, 110, 255)},
+	{Id = "MinerHeadlamp",  Name = "Miner Headlamp",  Category = "Boost",   Price = 70,  Headlamp = true, Desc = "Bright Cave Light",          Color = Color3.fromRGB(255, 238, 130)},
 }
 
 -- Non-Text Courtroom Emotes
@@ -222,6 +242,22 @@ function GameConfig.GetShopItem(itemId: string)
 		end
 	end
 	return nil
+end
+
+function GameConfig.GetRoundUpgrade(upgradeId: string)
+	for _, upg in ipairs(GameConfig.ROUND_UPGRADES) do
+		if upg.Id == upgradeId then
+			return upg
+		end
+	end
+	return nil
+end
+
+function GameConfig.GetPickaxePower(pickaxeId: string?): number
+	if pickaxeId and GameConfig.PICKAXE_POWER[pickaxeId] then
+		return GameConfig.PICKAXE_POWER[pickaxeId]
+	end
+	return 1.0
 end
 
 return GameConfig

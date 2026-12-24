@@ -41,7 +41,6 @@ type PlayerProfile = {
 	Coins: number,
 	Wins: number,
 	Owned: {[string]: boolean},
-	EquippedPickaxe: string,
 	EquippedTrail: string,
 	EquippedHammer: string,
 }
@@ -54,6 +53,10 @@ type Actor = {
 	role: string, -- "CHEATER" | "DIGGER"
 	alive: boolean,
 	coins: number,
+	roundGold: number,
+	roundPickaxe: string,
+	roundUpgrades: {[string]: boolean},
+	maxInventory: number,
 	inventory: {string},
 	quotaClaimed: boolean?,
 	oresMined: number,
@@ -108,10 +111,8 @@ local function defaultProfile(): PlayerProfile
 		Coins = 120,
 		Wins = 0,
 		Owned = {
-			WoodPickaxe = true,
 			BanHammer = true,
 		},
-		EquippedPickaxe = "WoodPickaxe",
 		EquippedTrail = "",
 		EquippedHammer = "BanHammer",
 	}
@@ -142,7 +143,6 @@ local function syncProfile(player: Player)
 		Coins = math.floor(prof.Coins),
 		Wins = math.floor(prof.Wins),
 		Owned = prof.Owned,
-		EquippedPickaxe = prof.EquippedPickaxe,
 		EquippedTrail = prof.EquippedTrail,
 		EquippedHammer = prof.EquippedHammer,
 		RolePref = rolePrefs[player] or "AUTO",
@@ -196,10 +196,11 @@ local function loadProfile(player: Player)
 			prof.Coins = tonumber(saved.Coins) or prof.Coins
 			prof.Wins = tonumber(saved.Wins) or prof.Wins
 			if type(saved.Owned) == "table" then
-				for k, v in pairs(saved.Owned) do prof.Owned[k] = v == true end
-			end
-			if type(saved.EquippedPickaxe) == "string" and prof.Owned[saved.EquippedPickaxe] then
-				prof.EquippedPickaxe = saved.EquippedPickaxe
+				for k, v in pairs(saved.Owned) do
+					if GameConfig.GetShopItem(k) then
+						prof.Owned[k] = v == true
+					end
+				end
 			end
 			if type(saved.EquippedTrail) == "string" and (saved.EquippedTrail == "" or prof.Owned[saved.EquippedTrail]) then
 				prof.EquippedTrail = saved.EquippedTrail
@@ -224,7 +225,6 @@ local function saveProfile(player: Player)
 			Coins = prof.Coins,
 			Wins = prof.Wins,
 			Owned = prof.Owned,
-			EquippedPickaxe = prof.EquippedPickaxe,
 			EquippedTrail = prof.EquippedTrail,
 			EquippedHammer = prof.EquippedHammer,
 		})
@@ -282,6 +282,62 @@ local function setCharacterVanished(player: Player, vanished: boolean)
 	end
 end
 
+local function getActorWalkSpeed(act: Actor?): number
+	if not act then
+		return GameConfig.BASE_WALKSPEED
+	end
+	if act.cheats and act.cheats.SpeedReach then
+		return GameConfig.CHEAT_WALKSPEED
+	end
+	if act.roundUpgrades then
+		if act.roundUpgrades.SwiftBoots2 then
+			return GameConfig.BASE_WALKSPEED + 6
+		elseif act.roundUpgrades.SwiftBoots1 then
+			return GameConfig.BASE_WALKSPEED + 3
+		end
+	end
+	return GameConfig.BASE_WALKSPEED
+end
+
+local function applyMinerHeadlamp(player: Player, enabled: boolean)
+	local char = player.Character
+	if not char then return end
+	local head = char:FindFirstChild("Head") or char:FindFirstChild("HumanoidRootPart")
+	if not head or not head:IsA("BasePart") then return end
+
+	for _, c in head:GetChildren() do
+		if c.Name == "MinerHeadlampLight" or c.Name == "MinerHeadlampVisor" then
+			c:Destroy()
+		end
+	end
+	if not enabled then return end
+
+	local light = Instance.new("PointLight")
+	light.Name = "MinerHeadlampLight"
+	light.Color = Color3.fromRGB(255, 240, 185)
+	light.Brightness = 1.65
+	light.Range = 36
+	light.Shadows = false
+	light.Parent = head
+
+	local visor = Instance.new("Part")
+	visor.Name = "MinerHeadlampVisor"
+	visor.Size = Vector3.new(0.65, 0.34, 0.24)
+	visor.Color = Color3.fromRGB(255, 246, 175)
+	visor.Material = Enum.Material.Neon
+	visor.CanCollide = false
+	visor.CanQuery = false
+	visor.CanTouch = false
+	visor.Massless = true
+	visor.CFrame = head.CFrame * CFrame.new(0, 0.42, -0.62)
+	visor.Parent = head
+
+	local w = Instance.new("WeldConstraint")
+	w.Part0 = head
+	w.Part1 = visor
+	w.Parent = visor
+end
+
 local function setCharacterFrozen(player: Player, frozen: boolean)
 	local char = player.Character
 	if not char then return end
@@ -291,7 +347,13 @@ local function setCharacterFrozen(player: Player, frozen: boolean)
 		hrp.Anchored = frozen
 	end
 	if hum then
-		hum.WalkSpeed = frozen and 0 or GameConfig.BASE_WALKSPEED
+		if frozen then
+			hum.WalkSpeed = 0
+		else
+			local aid = playerToActorId[player]
+			local act = aid and actors[aid]
+			hum.WalkSpeed = (currentPhase == "MINING") and getActorWalkSpeed(act) or GameConfig.BASE_WALKSPEED
+		end
 	end
 end
 
@@ -412,6 +474,9 @@ local function broadcastGameState()
 			maxStrikes = GameConfig.ADMIN_MAX_STRIKES,
 			adminVanished = (p == adminPlayer) and adminVanished or false,
 			roundCoins = myRoundCoins,
+			roundGold = act and act.roundGold or 0,
+			roundPickaxe = act and act.roundPickaxe or "WoodPickaxe",
+			roundUpgrades = act and act.roundUpgrades or nil,
 			quotaTarget = quotaTarget,
 			cheaterCoins = cheaterCoins,
 			cheaterQuota = GameConfig.CHEATER_QUOTA,
@@ -419,7 +484,7 @@ local function broadcastGameState()
 			cheats = act and act.cheats or nil,
 			abilities = abilityState,
 			inventory = act and act.inventory or nil,
-			maxInventory = GameConfig.INVENTORY_MAX_SLOTS,
+			maxInventory = (act and act.maxInventory) or GameConfig.INVENTORY_MAX_SLOTS,
 			trialCooldown = math.max(0, math.ceil((lastTrialEndTime + GameConfig.TRIAL_COOLDOWN) - os.clock())),
 			baitCooldown = math.max(0, math.ceil((lastBaitTime + GameConfig.BAIT_COOLDOWN) - os.clock())),
 			reportCooldown = lastReportTime[p] and math.max(0, math.ceil((lastReportTime[p] + (GameConfig.REPORT_COOLDOWN or 60)) - os.clock())) or 0,
@@ -472,6 +537,7 @@ end
 local function awardShredderCoins(act: Actor, amount: number)
 	if amount <= 0 then return end
 	act.coins += amount
+	act.roundGold = (act.roundGold or 0) + amount
 
 	if act.player and profiles[act.player] then
 		profiles[act.player].Coins += amount
@@ -511,6 +577,11 @@ local function depositActorInventory(act: Actor): (number, number)
 	end
 	table.clear(act.inventory)
 
+	local hasFortune = (act.roundUpgrades and act.roundUpgrades.OreFortune == true)
+	if hasFortune and totalCoins > 0 then
+		totalCoins = math.floor(totalCoins * 1.25 + 0.5)
+	end
+
 	local shredPos = VoxelMineService.GetShredderPosition()
 	VoxelMineService.PlayShredderEffect(oreColors)
 	PlaySFX:FireAllClients("MetalClang", shredPos)
@@ -521,9 +592,10 @@ local function depositActorInventory(act: Actor): (number, number)
 
 	if act.player and act.player.Parent then
 		PlaySFX:FireClient(act.player, (totalCoins >= 140) and "RareBell" or "OreCollect")
+		local bonusTag = hasFortune and " (🍀+25%)" or ""
 		AdminAlert:FireClient(act.player, {
 			kind = "SHRED",
-			text = string.format("⚙️ SHREDDED %d ORE%s -> +%d POINTS!", count, count == 1 and "" or "S", totalCoins),
+			text = string.format("⚙️ SHREDDED %d ORE%s -> +%d PTS & GOLD%s!", count, count == 1 and "" or "S", totalCoins, bonusTag),
 		})
 	end
 
@@ -545,10 +617,11 @@ local function recordBreakAndTelemetry(act: Actor, res: any, forcedFast: boolean
 		act.peakBpm = bpm
 	end
 
-	-- Stone & non-ores award 0 points. Ores go into the 5-slot inventory and award points at the Shredder!
+	-- Stone & non-ores award 0 points. Ores go into the miner's ore bag and award points & Match Gold at the Shredder!
 	if res.isOre then
 		act.oresMined += 1
-		if act.inventory and #act.inventory < GameConfig.INVENTORY_MAX_SLOTS then
+		local cap = act.maxInventory or GameConfig.INVENTORY_MAX_SLOTS
+		if act.inventory and #act.inventory < cap then
 			table.insert(act.inventory, res.displayType or "Coal")
 		end
 	end
@@ -648,7 +721,7 @@ local function syncAdminTelemetryAndXRay()
 
 			if wasSpeed and not act.cheats.SpeedReach then
 				local hum = act.player.Character and act.player.Character:FindFirstChildOfClass("Humanoid")
-				if hum then hum.WalkSpeed = GameConfig.BASE_WALKSPEED end
+				if hum then hum.WalkSpeed = getActorWalkSpeed(act) end
 			end
 
 			if act.cheats.XRay and act.player.Character then
@@ -711,7 +784,7 @@ local function updateCourtroomEvidenceBoard(ev: any, guiltyCount: number, innoce
 	end
 	if body then
 		local baitFlag = (ev.baitOres > 0) and ("CAUGHT ON " .. ev.baitOres .. " BAIT ORE(S)!") or "0 (Clean)"
-		local speedFlag = (ev.peakBpm >= 2.0) and (ev.peakBpm .. " blk/s [FAST-MINE SPIKE!]") or (ev.peakBpm .. " blk/s (Normal)")
+		local speedFlag = (ev.peakBpm >= 2.7) and (ev.peakBpm .. " blk/s [FAST-MINE SPIKE!]") or (ev.peakBpm .. " blk/s (Normal)")
 		body.Text = string.format(
 			"RARE ORES: %d  (Lobby Avg: %.1f)\nPEAK SPEED: %s\nADMIN BAIT ORES: %s\nREPORTS: %d   |   ROUND COINS: %d",
 			ev.rareOres, ev.avgRare, speedFlag, baitFlag, ev.reports, ev.coins
@@ -1089,6 +1162,7 @@ local function startRound()
 	-- Set up human players (ALL spawn safely on the Persistent Central Starting Platform!)
 	for _, p in ipairs(pool) do
 		clearTools(p)
+		applyMinerHeadlamp(p, false)
 		setCharacterFrozen(p, false)
 		setCharacterVanished(p, false)
 		applyCosmeticTrail(p)
@@ -1112,6 +1186,10 @@ local function startRound()
 				role = isCheat and "CHEATER" or "DIGGER",
 				alive = true,
 				coins = 0,
+				roundGold = 0,
+				roundPickaxe = "WoodPickaxe",
+				roundUpgrades = {},
+				maxInventory = GameConfig.INVENTORY_MAX_SLOTS,
 				inventory = {},
 				oresMined = 0,
 				rareOres = 0,
@@ -1131,7 +1209,10 @@ local function startRound()
 			}
 			playerToActorId[p] = aid
 			if isCheat then cheaterActorId = aid end
-			giveTool(p, prof.EquippedPickaxe or "WoodPickaxe", true)
+			-- Every miner starts every round with a fresh WoodPickaxe (upgrades are match-local at the Central Room Trader!)
+			giveTool(p, "WoodPickaxe", true)
+			local hum = p.Character and p.Character:FindFirstChildOfClass("Humanoid")
+			if hum then hum.WalkSpeed = GameConfig.BASE_WALKSPEED end
 			teleportPlayer(p, sp, shredCenter, 0.45)
 		end
 	end
@@ -1188,6 +1269,10 @@ local function startRound()
 				role = bot.IsCheater and "CHEATER" or "DIGGER",
 				alive = true,
 				coins = 0,
+				roundGold = 0,
+				roundPickaxe = "WoodPickaxe",
+				roundUpgrades = {},
+				maxInventory = GameConfig.INVENTORY_MAX_SLOTS,
 				inventory = {},
 				oresMined = 0,
 				rareOres = 0,
@@ -1239,6 +1324,7 @@ local function endRound()
 	-- Award end-of-round payouts & return everyone to Lobby
 	for _, p in ipairs(Players:GetPlayers()) do
 		clearTools(p)
+		applyMinerHeadlamp(p, false)
 		setCharacterFrozen(p, false)
 		setCharacterVanished(p, false)
 		XRaySync:FireClient(p, {})
@@ -1284,7 +1370,8 @@ MineBlockRequest.OnServerEvent:Connect(function(player, gx, gy, gz, hitPos, hitN
 	if not act or not act.alive then return end
 
 	local now = os.clock()
-	local cooldown = act.cheats.FastMine and 0.10 or 0.24
+	local hasHaste = (act.roundUpgrades and act.roundUpgrades.HasteGloves == true)
+	local cooldown = act.cheats.FastMine and 0.10 or (hasHaste and 0.19 or 0.24)
 	if lastMineTime[player] and (now - lastMineTime[player]) < cooldown then return end
 	lastMineTime[player] = now
 
@@ -1296,15 +1383,16 @@ MineBlockRequest.OnServerEvent:Connect(function(player, gx, gy, gz, hitPos, hitN
 	local maxRange = act.cheats.SpeedReach and GameConfig.REACH_MINING_RANGE or GameConfig.BASE_MINING_RANGE
 	if (hrp.Position - blockPos).Magnitude > maxRange then return end
 
-	-- Prevent breaking ore blocks when the 5-slot Ore Inventory is full (stone can still be mined to tunnel back!)
+	-- Prevent breaking ore blocks when the miner's Ore Inventory is full (stone can still be mined to tunnel back!)
+	local maxSlots = act.maxInventory or GameConfig.INVENTORY_MAX_SLOTS
 	local targetType = VoxelMineService.GetBlockType(gx, gy, gz)
 	local targetDef = targetType and GameConfig.BLOCKS[targetType]
-	if targetDef and targetDef.IsOre and #act.inventory >= GameConfig.INVENTORY_MAX_SLOTS then
+	if targetDef and targetDef.IsOre and #act.inventory >= maxSlots then
 		if (not lastFullAlertTime[player]) or (now - lastFullAlertTime[player]) >= 1.6 then
 			lastFullAlertTime[player] = now
 			AdminAlert:FireClient(player, {
 				kind = "INFO",
-				text = string.format("ORE BAG FULL (%d/%d)! Deposit ores at the Shredder!", #act.inventory, GameConfig.INVENTORY_MAX_SLOTS),
+				text = string.format("ORE BAG FULL (%d/%d)! Deposit ores at the Shredder!", #act.inventory, maxSlots),
 			})
 			PlaySFX:FireClient(player, "MetalClang")
 		end
@@ -1323,9 +1411,7 @@ MineBlockRequest.OnServerEvent:Connect(function(player, gx, gy, gz, hitPos, hitN
 		safeHitPos = hitPos
 	end
 
-	local prof = profiles[player]
-	local pickItem = prof and GameConfig.GetShopItem(prof.EquippedPickaxe)
-	local pickPower = (pickItem and pickItem.Power) or 1.0
+	local pickPower = GameConfig.GetPickaxePower(act.roundPickaxe)
 	local damage = pickPower * (act.cheats.FastMine and 3.2 or 1.0)
 
 	local res = VoxelMineService.DamageBlock(gx, gy, gz, damage)
@@ -1587,6 +1673,86 @@ EmoteRequest.OnServerEvent:Connect(function(player, emoteId)
 end)
 
 ShopActionRequest.OnServerEvent:Connect(function(player, action, itemId)
+	-- 1. Match-Local Central Room Mine Trader Upgrades (ONLY valid during MINING & reset every round!)
+	if action == "BUY_ROUND_UPGRADE" then
+		if currentPhase ~= "MINING" then return end
+		if player == adminPlayer then return end
+		local aid = playerToActorId[player]
+		local act = aid and actors[aid]
+		if not act or not act.alive then return end
+
+		local char = player.Character
+		local hrp = char and char:FindFirstChild("HumanoidRootPart")
+		if not hrp or (hrp.Position - VoxelMineService.GetTraderPosition()).Magnitude > 24 then
+			AdminAlert:FireClient(player, {kind = "INFO", text = "Move closer to the Mine Trader in the Central Room!"})
+			return
+		end
+
+		local upg = GameConfig.GetRoundUpgrade(tostring(itemId))
+		if not upg then return end
+
+		act.roundUpgrades = act.roundUpgrades or {}
+		if upg.Requires and not act.roundUpgrades[upg.Requires] then
+			local reqDef = GameConfig.GetRoundUpgrade(upg.Requires)
+			AdminAlert:FireClient(player, {kind = "INFO", text = "Buy " .. (reqDef and reqDef.Name or upg.Requires) .. " first!"})
+			PlaySFX:FireClient(player, "MetalClang")
+			return
+		end
+
+		if upg.Category == "Pickaxe" then
+			local curUpg = GameConfig.GetRoundUpgrade(act.roundPickaxe)
+			local curTier = (curUpg and curUpg.Tier) or 0
+			if curTier >= (upg.Tier or 1) then
+				return
+			end
+		elseif act.roundUpgrades[upg.Id] then
+			return
+		end
+
+		local balance = act.roundGold or 0
+		if balance < upg.Price then
+			AdminAlert:FireClient(player, {
+				kind = "INFO",
+				text = string.format("Need %d Match Gold! Shred ores to earn more (Have: %d)", upg.Price, balance),
+			})
+			PlaySFX:FireClient(player, "MetalClang")
+			return
+		end
+
+		act.roundGold = balance - upg.Price
+		act.roundUpgrades[upg.Id] = true
+
+		if upg.Category == "Pickaxe" then
+			act.roundPickaxe = upg.Id
+			-- Mark lower pickaxe tiers owned so player can't accidentally downgrade
+			for _, other in ipairs(GameConfig.ROUND_UPGRADES) do
+				if other.Category == "Pickaxe" and (other.Tier or 0) <= (upg.Tier or 0) then
+					act.roundUpgrades[other.Id] = true
+				end
+			end
+			clearTools(player)
+			giveTool(player, upg.Id, true)
+		elseif upg.SpeedBonus then
+			local hum = char and char:FindFirstChildOfClass("Humanoid")
+			if hum and not act.cheats.SpeedReach then
+				hum.WalkSpeed = getActorWalkSpeed(act)
+			end
+		elseif upg.ExtraSlots then
+			act.maxInventory = GameConfig.INVENTORY_MAX_SLOTS + upg.ExtraSlots
+		elseif upg.Headlamp then
+			applyMinerHeadlamp(player, true)
+		end
+
+		PlaySFX:FireClient(player, (upg.Category == "Pickaxe" or upg.Price >= 200) and "RareBell" or "OreCollect")
+		AdminAlert:FireClient(player, {
+			kind = "UPGRADE",
+			text = "🏪 UPGRADED: " .. upg.Name .. " (" .. upg.Desc .. ") — Active This Match!",
+		})
+		broadcastGameState()
+		return
+	end
+
+	-- 2. Persistent Lobby Cosmetics & Ban Hammers Shop (NO Pickaxe upgrades!)
 	local prof = profiles[player]
 	local item = GameConfig.GetShopItem(tostring(itemId))
 	if not prof or not item then return end
@@ -1596,16 +1762,14 @@ ShopActionRequest.OnServerEvent:Connect(function(player, action, itemId)
 		if prof.Coins < item.Price then return end
 		prof.Coins -= item.Price
 		prof.Owned[item.Id] = true
-		if item.Category == "Pickaxe" then prof.EquippedPickaxe = item.Id
-		elseif item.Category == "Trail" then prof.EquippedTrail = item.Id
+		if item.Category == "Trail" then prof.EquippedTrail = item.Id
 		elseif item.Category == "Hammer" then prof.EquippedHammer = item.Id end
 		applyCosmeticTrail(player)
 		PlaySFX:FireClient(player, "OreCollect")
 		syncProfile(player)
 	elseif action == "EQUIP" then
 		if not prof.Owned[item.Id] then return end
-		if item.Category == "Pickaxe" then prof.EquippedPickaxe = item.Id
-		elseif item.Category == "Trail" then
+		if item.Category == "Trail" then
 			prof.EquippedTrail = (prof.EquippedTrail == item.Id) and "" or item.Id
 		elseif item.Category == "Hammer" then prof.EquippedHammer = item.Id end
 		applyCosmeticTrail(player)
