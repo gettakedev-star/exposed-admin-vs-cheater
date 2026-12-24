@@ -1,12 +1,12 @@
 -- Shared configuration for EXPOSED! Admin vs. Cheater
 local GameConfig = {}
 
--- Voxel Mine Grid
+-- Voxel Mine Grid (Expanded 36x20x36 multi-level underground mine complex!)
 GameConfig.BLOCK_SIZE = 4
-GameConfig.GRID_X = 24
-GameConfig.GRID_Y = 16
-GameConfig.GRID_Z = 24
-GameConfig.MINE_ORIGIN = Vector3.new(-48, -68, -48)
+GameConfig.GRID_X = 36
+GameConfig.GRID_Y = 20
+GameConfig.GRID_Z = 36
+GameConfig.MINE_ORIGIN = Vector3.new(-72, -88, -72)
 
 -- Round Timings & Win Conditions
 GameConfig.INTERMISSION_TIME = 12
@@ -30,12 +30,13 @@ GameConfig.REACH_MINING_RANGE = 28
 GameConfig.BASE_WALKSPEED = 16
 GameConfig.CHEAT_WALKSPEED = 26
 
--- Cheater Timed Ability Durations, Cooldowns & X-Ray Limited Range
+-- Cheater Timed Ability Durations, Cooldowns & Resource Vision Ranges
 GameConfig.CHEAT_ABILITIES = {
-	XRay       = {Duration = 8, Cooldown = 14, Range = 38},
+	XRay       = {Duration = 8, Cooldown = 14, Range = 42},
 	FastMine   = {Duration = 7, Cooldown = 15},
 	SpeedReach = {Duration = 7, Cooldown = 15},
 }
+GameConfig.ADMIN_RESOURCE_RANGE = 44
 GameConfig.ADMIN_ATTACK_RANGE = 38
 
 -- World Positions

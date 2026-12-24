@@ -197,7 +197,7 @@ function BotMinerService.SpawnBots(count: number, needBotCheater: boolean, spawn
 						stepX, stepZ = 0, 0
 					end
 
-					local tx, ty, tz = gx + stepX, math.clamp(gy + stepY, 2, 13), gz + stepZ
+					local tx, ty, tz = gx + stepX, math.clamp(gy + stepY, 2, GameConfig.GRID_Y - 3), gz + stepZ
 					local nextType = VoxelMineService.GetBlockType(tx, ty, tz)
 
 					if nextType == "Air" then
@@ -225,7 +225,7 @@ function BotMinerService.SpawnBots(count: number, needBotCheater: boolean, spawn
 							onBotMineCallback(bot, res, usedFastMine)
 						end
 						-- Also clear head-height block above if mining horizontally so bot tunnel is 2-high
-						if stepY == 0 and ty + 1 <= 14 then
+						if stepY == 0 and ty + 1 <= GameConfig.GRID_Y - 2 then
 							local aboveType = VoxelMineService.GetBlockType(tx, ty + 1, tz)
 							if aboveType and aboveType ~= "Air" and aboveType ~= "Bedrock" and res and res.broke then
 								VoxelMineService.DamageBlock(tx, ty + 1, tz, 99)

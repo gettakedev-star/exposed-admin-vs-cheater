@@ -467,7 +467,8 @@ local function syncAdminTelemetryAndXRay()
 		end
 	end
 
-	-- 2. Send Telemetry + Trails + Active Baits to Admin ONLY
+	-- 2. Send Telemetry + Trails + Active Baits + Nearby Valuable Resources to Admin ONLY
+	local now = os.clock()
 	if adminPlayer and adminPlayer.Parent then
 		local payload = {}
 		for id, act in pairs(actors) do
@@ -498,10 +499,22 @@ local function syncAdminTelemetryAndXRay()
 			actors = payload,
 			baits = VoxelMineService.GetActiveBaitOres(),
 		})
+
+		-- Send nearby valuable resources (Gold, Diamond, Emerald) around Admin so they can watch veins & place smart traps!
+		local aHrp = adminPlayer.Character and adminPlayer.Character:FindFirstChild("HumanoidRootPart")
+		if aHrp then
+			local prevPos = lastXRayScanPos[adminPlayer]
+			local prevT = lastXRayScanTime[adminPlayer] or 0
+			if (not prevPos) or ((aHrp.Position - prevPos).Magnitude >= 8) or ((now - prevT) >= 2.0) then
+				lastXRayScanPos[adminPlayer] = aHrp.Position
+				lastXRayScanTime[adminPlayer] = now
+				local ores = VoxelMineService.GetHiddenOresNear(aHrp.Position, GameConfig.ADMIN_RESOURCE_RANGE or 44, true)
+				XRaySync:FireClient(adminPlayer, ores)
+			end
+		end
 	end
 
 	-- 3. Tick Cheater timed abilities & send Limited-Range All-Resources X-Ray ONLY while active!
-	local now = os.clock()
 	for _, act in pairs(actors) do
 		if act.alive and not act.isBot and act.role == "CHEATER" and act.player and act.player.Parent and act.abilityTimers then
 			local wasXRay = act.cheats.XRay
@@ -524,8 +537,8 @@ local function syncAdminTelemetryAndXRay()
 					if (not prevPos) or ((hrp.Position - prevPos).Magnitude >= 8) or ((now - prevT) >= 2.0) then
 						lastXRayScanPos[act.player] = hrp.Position
 						lastXRayScanTime[act.player] = now
-						local range = (GameConfig.CHEAT_ABILITIES.XRay and GameConfig.CHEAT_ABILITIES.XRay.Range) or 38
-						local ores = VoxelMineService.GetHiddenOresNear(hrp.Position, range)
+						local range = (GameConfig.CHEAT_ABILITIES.XRay and GameConfig.CHEAT_ABILITIES.XRay.Range) or 42
+						local ores = VoxelMineService.GetHiddenOresNear(hrp.Position, range, false)
 						XRaySync:FireClient(act.player, ores)
 					end
 				end
@@ -1462,6 +1475,51 @@ game:BindToClose(function()
 end)
 
 -- ============================================================
+-- GLOBAL OUT-OF-BOUNDS / VOID GUARD (Impossible to fall off the map!)
+-- ============================================================
+local function enforceMapBounds()
+	local minMine = GameConfig.MINE_ORIGIN + Vector3.new(2, 2, 2)
+	local maxMine = GameConfig.MINE_ORIGIN + Vector3.new(
+		GameConfig.GRID_X * GameConfig.BLOCK_SIZE - 2,
+		GameConfig.GRID_Y * GameConfig.BLOCK_SIZE - 2,
+		GameConfig.GRID_Z * GameConfig.BLOCK_SIZE - 2
+	)
+	local courtC = GameConfig.COURT_CENTER
+
+	for _, p in ipairs(Players:GetPlayers()) do
+		local char = p.Character
+		local hrp = char and char:FindFirstChild("HumanoidRootPart")
+		if hrp and hrp:IsA("BasePart") then
+			local pos = hrp.Position
+			if currentPhase == "INTERMISSION" or currentPhase == "ROUND_END" then
+				if pos.Y < 32 or math.abs(pos.X) > 45 or math.abs(pos.Z) > 45 then
+					teleportPlayer(p, GameConfig.LOBBY_SPAWN)
+				end
+			elseif currentPhase == "MINING" then
+				local role = getPlayerRole(p)
+				if role == "SPECTATOR" or role == "LOBBY" then
+					if pos.Y < 32 or math.abs(pos.X) > 45 or math.abs(pos.Z) > 45 then
+						teleportPlayer(p, GameConfig.LOBBY_SPAWN)
+					end
+				else
+					if pos.X < minMine.X or pos.X > maxMine.X
+						or pos.Y < minMine.Y or pos.Y > maxMine.Y
+						or pos.Z < minMine.Z or pos.Z > maxMine.Z then
+						local safeSpot = (role == "ADMIN") and VoxelMineService.GetAdminSpawn() or VoxelMineService.GetRandomSafeSpawn()
+						teleportPlayer(p, safeSpot)
+					end
+				end
+			elseif currentPhase == "TRIAL" then
+				if math.abs(pos.X - courtC.X) > 38 or math.abs(pos.Z - courtC.Z) > 38 or pos.Y < (courtC.Y - 24) then
+					local dest = (p == adminPlayer) and GameConfig.COURT_JUDGE_POS or GameConfig.COURT_JURY_POS
+					teleportPlayer(p, dest, GameConfig.COURT_SUSPECT_POS)
+				end
+			end
+		end
+	end
+end
+
+-- ============================================================
 -- MAIN GAME LOOP
 -- ============================================================
 task.spawn(function()
@@ -1477,16 +1535,20 @@ task.spawn(function()
 			local count = 0
 			for _ in pairs(readyPlayers) do count += 1 end
 			if count > 0 then break end
+			enforceMapBounds()
 			task.wait(0.5)
 		end
 
 		while phaseTimer > 0 do
 			task.wait(1)
 			phaseTimer -= 1
+			enforceMapBounds()
 			broadcastGameState()
 		end
 
 		-- 2. MINING PHASE
+		table.clear(lastXRayScanPos)
+		table.clear(lastXRayScanTime)
 		startRound()
 		local syncAccum = 0
 		while currentPhase == "MINING" or currentPhase == "TRIAL" do
@@ -1496,6 +1558,7 @@ task.spawn(function()
 				syncAccum += 0.25
 				if syncAccum >= 0.55 then
 					syncAccum = 0
+					enforceMapBounds()
 					syncAdminTelemetryAndXRay()
 					broadcastGameState()
 				end
@@ -1503,6 +1566,7 @@ task.spawn(function()
 					break
 				end
 			else
+				enforceMapBounds()
 				-- Waiting while runTrialPhase finishes
 				if roundWinner ~= nil and trialResolved then
 					break
@@ -1515,6 +1579,7 @@ task.spawn(function()
 		while phaseTimer > 0 do
 			task.wait(1)
 			phaseTimer -= 1
+			enforceMapBounds()
 			broadcastGameState()
 		end
 	end

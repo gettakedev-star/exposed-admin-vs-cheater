@@ -245,15 +245,15 @@ BlockMineFeedback.OnClientEvent:Connect(function(gx, gy, gz, hp, maxHp, broke, d
 end)
 
 -- ============================================================
--- FIXED CHEATER X-RAY PULSE (All Resources Within Limited Range!)
--- Uses OPAQUE (Transparency=0) parts added BEFORE Highlight + Parent for 100% reliability!
+-- COMFORTABLE, NON-INTRUSIVE RESOURCE HIGHLIGHTING (Cheater X-Ray Pulse & Admin Nearby Vision)
+-- Sleek small inner crystal cores + subtle transparent outlines so mining & navigation stay 100% clear!
 -- ============================================================
 local XRAY_STYLES = {
-	Diamond = {Fill = Color3.fromRGB(0, 238, 255),   Outline = Color3.fromRGB(215, 255, 255), FillTrans = 0.42},
-	Emerald = {Fill = Color3.fromRGB(40, 255, 115),  Outline = Color3.fromRGB(215, 255, 225), FillTrans = 0.42},
-	Gold    = {Fill = Color3.fromRGB(255, 202, 42),  Outline = Color3.fromRGB(255, 248, 175), FillTrans = 0.48},
-	Iron    = {Fill = Color3.fromRGB(235, 178, 132), Outline = Color3.fromRGB(255, 228, 200), FillTrans = 0.58},
-	Coal    = {Fill = Color3.fromRGB(95, 102, 118),  Outline = Color3.fromRGB(210, 218, 232), FillTrans = 0.68},
+	Diamond = {Fill = Color3.fromRGB(45, 240, 255),  Outline = Color3.fromRGB(130, 250, 255), FillTrans = 0.86, OutlineTrans = 0.14},
+	Emerald = {Fill = Color3.fromRGB(45, 255, 125),  Outline = Color3.fromRGB(145, 255, 185), FillTrans = 0.86, OutlineTrans = 0.14},
+	Gold    = {Fill = Color3.fromRGB(255, 204, 48),  Outline = Color3.fromRGB(255, 232, 120), FillTrans = 0.89, OutlineTrans = 0.24},
+	Iron    = {Fill = Color3.fromRGB(228, 178, 138), Outline = Color3.fromRGB(245, 212, 185), FillTrans = 0.93, OutlineTrans = 0.48},
+	Coal    = {Fill = Color3.fromRGB(115, 122, 138), Outline = Color3.fromRGB(185, 194, 210), FillTrans = 0.96, OutlineTrans = 0.62},
 }
 
 local wasXRayActive = false
@@ -272,7 +272,7 @@ local function spawnXRayRadarPulse()
 	ring.Shape = Enum.PartType.Ball
 	ring.Material = Enum.Material.Neon
 	ring.Color = Color3.fromRGB(40, 240, 255)
-	ring.Transparency = 0.55
+	ring.Transparency = 0.72
 	ring.Size = Vector3.new(2, 2, 2)
 	ring.Position = hrp.Position
 	ring.Parent = Workspace
@@ -281,9 +281,9 @@ local function spawnXRayRadarPulse()
 		for i = 1, 16 do
 			if not ring.Parent then break end
 			local t = i / 16
-			local d = 2 + t * 72
+			local d = 2 + t * 76
 			ring.Size = Vector3.new(d, d, d)
-			ring.Transparency = 0.55 + t * 0.45
+			ring.Transparency = 0.72 + t * 0.28
 			task.wait(0.025)
 		end
 		if ring.Parent then ring:Destroy() end
@@ -298,9 +298,12 @@ XRaySync.OnClientEvent:Connect(function(ores)
 		return
 	end
 
+	-- Only fire the expanding radar pulse when Cheater activates X-Ray (not continuously for Admin!)
 	if not wasXRayActive then
 		wasXRayActive = true
-		spawnXRayRadarPulse()
+		if localPlayer:GetAttribute("GameRole") == "CHEATER" then
+			spawnXRayRadarPulse()
+		end
 	end
 
 	-- Group ores by type FIRST
@@ -311,7 +314,7 @@ XRaySync.OnClientEvent:Connect(function(ores)
 		table.insert(buckets[t], o)
 	end
 
-	-- Build each Model with ALL opaque (Transparency=0) parts BEFORE attaching Highlight & parenting to Workspace!
+	-- Build each Model with sleek, compact opaque inner cores BEFORE attaching Highlight & parenting to Workspace!
 	for oreType, list in pairs(buckets) do
 		local style = XRAY_STYLES[oreType]
 		local m = Instance.new("Model")
@@ -326,8 +329,9 @@ XRaySync.OnClientEvent:Connect(function(ores)
 			proxy.CastShadow = false
 			proxy.Transparency = 0 -- MUST be 0 (opaque) so Roblox AlwaysOnTop Highlight always draws it!
 			proxy.Color = style.Fill
-			proxy.Material = Enum.Material.Neon
-			proxy.Size = Vector3.new(3.35, 3.35, 3.35)
+			proxy.Material = Enum.Material.SmoothPlastic
+			-- Sleek 1.85 inner core gives crisp spacing between blocks so walls & tunnels stay completely readable!
+			proxy.Size = Vector3.new(1.85, 1.85, 1.85)
 			proxy.Position = o.pos
 			proxy.Parent = m
 		end
@@ -337,7 +341,7 @@ XRaySync.OnClientEvent:Connect(function(ores)
 		hl.FillColor = style.Fill
 		hl.OutlineColor = style.Outline
 		hl.FillTransparency = style.FillTrans
-		hl.OutlineTransparency = 0
+		hl.OutlineTransparency = style.OutlineTrans
 		hl.DepthMode = Enum.HighlightDepthMode.AlwaysOnTop
 		hl.Parent = m
 
@@ -461,9 +465,87 @@ local TRAIL_COLORS = {
 	Color3.fromRGB(255, 95, 95),
 }
 
+-- Track bait-flagged suspect IDs so Admin's through-wall player silhouettes turn red!
+local baitFlaggedActors: {[string]: boolean} = {}
+local adminEspHighlights: {[Model]: Highlight} = {}
+
+local function clearAdminPlayerESP()
+	for model, hl in pairs(adminEspHighlights) do
+		if hl and hl.Parent then hl:Destroy() end
+		adminEspHighlights[model] = nil
+	end
+end
+
+local function updateAdminPlayerESP(activeHoverModel: Model?)
+	local phase = localPlayer:GetAttribute("GamePhase")
+	local role = localPlayer:GetAttribute("GameRole")
+	if phase ~= "MINING" or role ~= "ADMIN" then
+		clearAdminPlayerESP()
+		return
+	end
+
+	local validModels: {[Model]: {id: string, isBaitFlagged: boolean}} = {}
+
+	-- All alive Bot Miners
+	for _, botModel in botsFolder:GetChildren() do
+		if botModel:IsA("Model") and botModel:FindFirstChild("HumanoidRootPart") then
+			local aid = tostring(botModel:GetAttribute("ActorId") or "")
+			validModels[botModel] = {id = aid, isBaitFlagged = (baitFlaggedActors[aid] == true)}
+		end
+	end
+
+	-- All other real human players
+	for _, p in ipairs(Players:GetPlayers()) do
+		if p ~= localPlayer and p.Character and p.Character:FindFirstChild("HumanoidRootPart") then
+			local aid = "P_" .. p.UserId
+			validModels[p.Character] = {id = aid, isBaitFlagged = (baitFlaggedActors[aid] == true)}
+		end
+	end
+
+	-- Remove stale highlights
+	for model, hl in pairs(adminEspHighlights) do
+		if not validModels[model] or not model.Parent then
+			if hl and hl.Parent then hl:Destroy() end
+			adminEspHighlights[model] = nil
+		end
+	end
+
+	-- Create or update subtle crisp AlwaysOnTop player silhouette Highlights!
+	for model, info in pairs(validModels) do
+		local hl = adminEspHighlights[model]
+		if not hl or not hl.Parent then
+			hl = Instance.new("Highlight")
+			hl.Name = "AdminPlayerWallhack"
+			hl.Adornee = model
+			hl.DepthMode = Enum.HighlightDepthMode.AlwaysOnTop
+			hl.Parent = Workspace
+			adminEspHighlights[model] = hl
+		end
+
+		-- Step aside when hoverHighlight is actively targeting this character (prevents double-highlight!)
+		if model == activeHoverModel then
+			hl.Enabled = false
+		else
+			hl.Enabled = true
+			if info.isBaitFlagged then
+				hl.FillColor = Color3.fromRGB(255, 48, 58)
+				hl.OutlineColor = Color3.fromRGB(255, 215, 70)
+				hl.FillTransparency = 0.58
+				hl.OutlineTransparency = 0
+			else
+				hl.FillColor = Color3.fromRGB(95, 225, 255)
+				hl.OutlineColor = Color3.fromRGB(220, 248, 255)
+				hl.FillTransparency = 0.76
+				hl.OutlineTransparency = 0.08
+			end
+		end
+	end
+end
+
 AdminTelemetrySync.OnClientEvent:Connect(function(data)
 	adminVisualsFolder:ClearAllChildren()
 	clearAdminBillboards()
+	table.clear(baitFlaggedActors)
 	if localPlayer:GetAttribute("GameRole") ~= "ADMIN" or localPlayer:GetAttribute("GamePhase") ~= "MINING" then
 		return
 	end
@@ -475,6 +557,7 @@ AdminTelemetrySync.OnClientEvent:Connect(function(data)
 		local tCol = TRAIL_COLORS[((idx - 1) % #TRAIL_COLORS) + 1]
 		if a.baitOres > 0 then
 			tCol = Color3.fromRGB(255, 45, 55)
+			baitFlaggedActors[a.id] = true
 		end
 
 		if a.pos then
@@ -568,8 +651,8 @@ AdminTelemetrySync.OnClientEvent:Connect(function(data)
 				bp.CastShadow = false
 				bp.Transparency = 0 -- Opaque so AlwaysOnTop Highlight always draws!
 				bp.Color = Color3.fromRGB(255, 50, 225)
-				bp.Material = Enum.Material.Neon
-				bp.Size = Vector3.new(3.45, 3.45, 3.45)
+				bp.Material = Enum.Material.SmoothPlastic
+				bp.Size = Vector3.new(2.3, 2.3, 2.3)
 				bp.Position = pos
 				bp.Parent = baitModel
 				totalParts += 1
@@ -613,8 +696,8 @@ AdminTelemetrySync.OnClientEvent:Connect(function(data)
 			hl.Adornee = baitModel
 			hl.FillColor = Color3.fromRGB(255, 50, 225)
 			hl.OutlineColor = Color3.fromRGB(255, 225, 70)
-			hl.FillTransparency = 0.42
-			hl.OutlineTransparency = 0
+			hl.FillTransparency = 0.74
+			hl.OutlineTransparency = 0.06
 			hl.DepthMode = Enum.HighlightDepthMode.AlwaysOnTop
 			hl.Parent = baitModel
 			baitModel.Parent = adminVisualsFolder
@@ -735,6 +818,9 @@ RunService.RenderStepped:Connect(function(dt)
 		localPlayer:SetAttribute("HoveredTargetName", hoveredTargetName)
 	end
 
+	-- 1b. Admin Through-Wall Player Silhouettes (AlwaysOnTop ESP on all miners!)
+	updateAdminPlayerESP(hoveredModel)
+
 	-- 2. Admin Vanish Smooth 3D Noclip Flight
 	local shouldFly = (phase == "MINING" and role == "ADMIN" and vanished and hrp and hum)
 	if shouldFly then
@@ -769,10 +855,11 @@ RunService.RenderStepped:Connect(function(dt)
 			end
 
 			if moveVec.Magnitude > 0.01 then
-				local speed = 38
+				local speed = 42
 				local nextPos = hrp.Position + moveVec.Unit * speed * dt
-				local minB = GameConfig.MINE_ORIGIN - Vector3.new(6, 6, 6)
-				local maxB = GameConfig.MINE_ORIGIN + Vector3.new(GameConfig.GRID_X * 4 + 6, GameConfig.GRID_Y * 4 + 14, GameConfig.GRID_Z * 4 + 6)
+				-- Strictly clamp inside Bedrock mine boundaries so Admin can never fly out of the map!
+				local minB = GameConfig.MINE_ORIGIN + Vector3.new(5, 5, 5)
+				local maxB = GameConfig.MINE_ORIGIN + Vector3.new(GameConfig.GRID_X * 4 - 5, GameConfig.GRID_Y * 4 - 5, GameConfig.GRID_Z * 4 - 5)
 				nextPos = Vector3.new(
 					math.clamp(nextPos.X, minB.X, maxB.X),
 					math.clamp(nextPos.Y, minB.Y, maxB.Y),
