@@ -271,7 +271,7 @@ function BotMinerService.SpawnBots(count: number, needBotCheater: boolean, spawn
 						if (flatTarget - pos).Magnitude > 0.1 then
 							bot.Model:PivotTo(CFrame.lookAt(pos, flatTarget))
 						end
-						local dmg = usedFastMine and 4.5 or 1.4
+						local dmg = usedFastMine and 5.5 or 2.0
 						local res = VoxelMineService.DamageBlock(tx, ty, tz, dmg)
 						if res and res.broke and onBotMineCallback then
 							onBotMineCallback(bot, res, usedFastMine)
@@ -287,7 +287,7 @@ function BotMinerService.SpawnBots(count: number, needBotCheater: boolean, spawn
 						-- Hit bedrock or wall: find another adjacent solid block to mine
 						local alt = VoxelMineService.FindAdjacentSolid(gx, gy, gz, preferDir)
 						if alt then
-							local res = VoxelMineService.DamageBlock(alt.gx, alt.gy, alt.gz, usedFastMine and 4.5 or 1.4)
+							local res = VoxelMineService.DamageBlock(alt.gx, alt.gy, alt.gz, usedFastMine and 5.5 or 2.0)
 							if res and res.broke and onBotMineCallback then
 								onBotMineCallback(bot, res, usedFastMine)
 							end

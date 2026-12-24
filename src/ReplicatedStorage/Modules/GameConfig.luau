@@ -22,9 +22,9 @@ GameConfig.BAIT_MAX_ACTIVE = 4 -- Max active organic Bait Ore Veins (each vein i
 GameConfig.BAIT_VEIN_MIN = 4
 GameConfig.BAIT_VEIN_MAX = 6
 
-GameConfig.CHEATER_QUOTA = 1800
-GameConfig.DIGGER_QUOTA = 600
-GameConfig.DIGGER_QUOTA_BONUS = 150
+GameConfig.CHEATER_QUOTA = 2200
+GameConfig.DIGGER_QUOTA = 850
+GameConfig.DIGGER_QUOTA_BONUS = 200
 GameConfig.INVENTORY_MAX_SLOTS = 5 -- Base ores a miner can carry before depositing at the Shredder
 GameConfig.INVENTORY_UPGRADED_SLOTS = 8 -- Expanded slots after buying Bigger Ore Bag for the current round
 GameConfig.MIN_TOTAL_MINERS = 4 -- Bots backfill up to 4 miners so solo & small servers feel alive!
@@ -65,14 +65,14 @@ GameConfig.BLOCKS = {
 	Stone = {
 		Color = Color3.fromRGB(128, 132, 140),
 		Material = Enum.Material.Slate,
-		Hardness = 2.0,
+		Hardness = 2.2,
 		Coins = 0,
 		XRay = false,
 	},
 	Deepslate = {
 		Color = Color3.fromRGB(68, 73, 86),
 		Material = Enum.Material.Basalt,
-		Hardness = 2.8,
+		Hardness = 4.2,
 		Coins = 0,
 		XRay = false,
 	},
@@ -86,14 +86,14 @@ GameConfig.BLOCKS = {
 	MossStone = {
 		Color = Color3.fromRGB(84, 118, 76),
 		Material = Enum.Material.Slate,
-		Hardness = 2.2,
+		Hardness = 2.4,
 		Coins = 0,
 		XRay = false,
 	},
 	MagmaRock = {
 		Color = Color3.fromRGB(185, 72, 24),
 		Material = Enum.Material.CrackedLava,
-		Hardness = 3.2,
+		Hardness = 4.4,
 		Coins = 0,
 		XRay = false,
 	},
@@ -101,8 +101,8 @@ GameConfig.BLOCKS = {
 		Color = Color3.fromRGB(116, 120, 128),
 		FleckColor = Color3.fromRGB(28, 28, 32),
 		Material = Enum.Material.Slate,
-		Hardness = 2.6,
-		Coins = 18,
+		Hardness = 2.8,
+		Coins = 15,
 		XRay = true,
 		XRayColor = Color3.fromRGB(130, 136, 148),
 		IsOre = true,
@@ -111,8 +111,8 @@ GameConfig.BLOCKS = {
 		Color = Color3.fromRGB(118, 122, 130),
 		FleckColor = Color3.fromRGB(228, 188, 152),
 		Material = Enum.Material.Slate,
-		Hardness = 3.2,
-		Coins = 34,
+		Hardness = 4.2,
+		Coins = 30,
 		XRay = true,
 		XRayColor = Color3.fromRGB(235, 185, 142),
 		IsOre = true,
@@ -121,8 +121,8 @@ GameConfig.BLOCKS = {
 		Color = Color3.fromRGB(98, 102, 114),
 		FleckColor = Color3.fromRGB(255, 206, 48),
 		Material = Enum.Material.Slate,
-		Hardness = 3.6,
-		Coins = 75,
+		Hardness = 6.4,
+		Coins = 65,
 		XRay = true,
 		XRayColor = Color3.fromRGB(255, 206, 48),
 		IsOre = true,
@@ -133,8 +133,8 @@ GameConfig.BLOCKS = {
 		Color = Color3.fromRGB(68, 74, 88),
 		FleckColor = Color3.fromRGB(48, 238, 255),
 		Material = Enum.Material.Basalt,
-		Hardness = 4.2,
-		Coins = 145,
+		Hardness = 9.6,
+		Coins = 130,
 		XRay = true,
 		XRayColor = Color3.fromRGB(48, 238, 255),
 		IsOre = true,
@@ -145,8 +145,8 @@ GameConfig.BLOCKS = {
 		Color = Color3.fromRGB(62, 72, 74),
 		FleckColor = Color3.fromRGB(45, 255, 115),
 		Material = Enum.Material.Basalt,
-		Hardness = 4.6,
-		Coins = 195,
+		Hardness = 12.5,
+		Coins = 210,
 		XRay = true,
 		XRayColor = Color3.fromRGB(45, 255, 115),
 		IsOre = true,
@@ -159,8 +159,8 @@ GameConfig.BLOCKS = {
 		Color = Color3.fromRGB(68, 74, 88),
 		FleckColor = Color3.fromRGB(48, 238, 255),
 		Material = Enum.Material.Basalt,
-		Hardness = 3.8,
-		Coins = 145,
+		Hardness = 8.4,
+		Coins = 130,
 		XRay = true,
 		XRayColor = Color3.fromRGB(48, 238, 255),
 		IsOre = true,
@@ -182,25 +182,25 @@ GameConfig.SHOP_ITEMS = {
 -- Match-Local Mine Trader Upgrades (Bought with Match Gold inside the Central Room; RESET every round!)
 GameConfig.PICKAXE_POWER = {
 	WoodPickaxe    = 1.0,
-	StonePickaxe   = 1.35,
-	IronPickaxe    = 1.75,
-	GoldPickaxe    = 2.25,
-	DiamondPickaxe = 3.00,
+	StonePickaxe   = 1.6,
+	IronPickaxe    = 2.4,
+	GoldPickaxe    = 3.5,
+	DiamondPickaxe = 5.0,
 }
 
 GameConfig.ROUND_UPGRADES = {
 	-- Local Pickaxe Tiers (sequential progression: Wood -> Stone -> Iron -> Gold -> Diamond; resets next match!)
-	{Id = "StonePickaxe",   Name = "Stone Pickaxe",   Category = "Pickaxe", Tier = 1, Price = 55,  Power = 1.35, Desc = "135% Mining Power", Color = Color3.fromRGB(165, 172, 184)},
-	{Id = "IronPickaxe",    Name = "Iron Pickaxe",    Category = "Pickaxe", Tier = 2, Price = 140, Power = 1.75, Requires = "StonePickaxe", Desc = "175% Mining Power", Color = Color3.fromRGB(220, 230, 242)},
-	{Id = "GoldPickaxe",    Name = "Gold Pickaxe",    Category = "Pickaxe", Tier = 3, Price = 280, Power = 2.25, Requires = "IronPickaxe",  Desc = "225% Mining Power", Color = Color3.fromRGB(255, 208, 56)},
-	{Id = "DiamondPickaxe", Name = "Diamond Pickaxe", Category = "Pickaxe", Tier = 4, Price = 460, Power = 3.00, Requires = "GoldPickaxe",  Desc = "300% Mining Power", Color = Color3.fromRGB(58, 238, 255)},
+	{Id = "StonePickaxe",   Name = "Stone Pickaxe",   Category = "Pickaxe", Tier = 1, Price = 65,  Power = 1.6, Desc = "160% Mining Power", Color = Color3.fromRGB(165, 172, 184)},
+	{Id = "IronPickaxe",    Name = "Iron Pickaxe",    Category = "Pickaxe", Tier = 2, Price = 150, Power = 2.4, Requires = "StonePickaxe", Desc = "240% Mining Power", Color = Color3.fromRGB(220, 230, 242)},
+	{Id = "GoldPickaxe",    Name = "Gold Pickaxe",    Category = "Pickaxe", Tier = 3, Price = 280, Power = 3.5, Requires = "IronPickaxe",  Desc = "350% Mining Power", Color = Color3.fromRGB(255, 208, 56)},
+	{Id = "DiamondPickaxe", Name = "Diamond Pickaxe", Category = "Pickaxe", Tier = 4, Price = 460, Power = 5.0, Requires = "GoldPickaxe",  Desc = "500% Mining Power", Color = Color3.fromRGB(58, 238, 255)},
 	-- Local Character Boosts (reset next match!)
-	{Id = "SwiftBoots1",    Name = "Swift Boots I",   Category = "Boost",   Price = 80,  SpeedBonus = 3, Desc = "+3 Move Speed (19)",          Color = Color3.fromRGB(72, 235, 145)},
-	{Id = "SwiftBoots2",    Name = "Swift Boots II",  Category = "Boost",   Price = 200, SpeedBonus = 6, Requires = "SwiftBoots1", Desc = "+6 Move Speed (22)", Color = Color3.fromRGB(48, 245, 215)},
-	{Id = "HasteGloves",    Name = "Mining Gloves",   Category = "Boost",   Price = 160, SwingCooldown = 0.19, Desc = "25% Faster Swings",     Color = Color3.fromRGB(255, 165, 52)},
-	{Id = "BagUpgrade",     Name = "Bigger Ore Bag",  Category = "Boost",   Price = 130, ExtraSlots = 3, Desc = "Carry 8 Ores (5 -> 8)",       Color = Color3.fromRGB(255, 212, 72)},
-	{Id = "OreFortune",     Name = "Lucky Charm",     Category = "Boost",   Price = 220, CoinMult = 1.25, Desc = "+25% Shredder Points",       Color = Color3.fromRGB(210, 110, 255)},
-	{Id = "MinerHeadlamp",  Name = "Miner Headlamp",  Category = "Boost",   Price = 70,  Headlamp = true, Desc = "Bright Cave Light",          Color = Color3.fromRGB(255, 238, 130)},
+	{Id = "SwiftBoots1",    Name = "Swift Boots I",   Category = "Boost",   Price = 90,  SpeedBonus = 3, Desc = "+3 Move Speed (19)",          Color = Color3.fromRGB(72, 235, 145)},
+	{Id = "SwiftBoots2",    Name = "Swift Boots II",  Category = "Boost",   Price = 210, SpeedBonus = 6, Requires = "SwiftBoots1", Desc = "+6 Move Speed (22)", Color = Color3.fromRGB(48, 245, 215)},
+	{Id = "HasteGloves",    Name = "Mining Gloves",   Category = "Boost",   Price = 175, SwingCooldown = 0.19, Desc = "25% Faster Swings",     Color = Color3.fromRGB(255, 165, 52)},
+	{Id = "BagUpgrade",     Name = "Bigger Ore Bag",  Category = "Boost",   Price = 140, ExtraSlots = 3, Desc = "Carry 8 Ores (5 -> 8)",       Color = Color3.fromRGB(255, 212, 72)},
+	{Id = "OreFortune",     Name = "Lucky Charm",     Category = "Boost",   Price = 240, CoinMult = 1.25, Desc = "+25% Shredder Points",       Color = Color3.fromRGB(210, 110, 255)},
+	{Id = "MinerHeadlamp",  Name = "Miner Headlamp",  Category = "Boost",   Price = 60,  Headlamp = true, Desc = "Bright Cave Light",          Color = Color3.fromRGB(255, 238, 130)},
 }
 
 -- Non-Text Courtroom Emotes

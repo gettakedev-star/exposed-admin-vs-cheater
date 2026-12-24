@@ -316,13 +316,16 @@ local function spawnDebrisBurst(worldPos: Vector3, color: Color3, isRare: boolea
 	end
 end
 
-local function placeOreVein(rng: Random, oreType: string, cx: number, cy: number, cz: number, veinSize: number)
+local function placeOreVein(rng: Random, oreType: string, cx: number, cy: number, cz: number, veinSize: number, allowFn: ((number, number, number) -> boolean)?)
 	local x, y, z = cx, cy, cz
-	for _ = 1, veinSize do
-		if isInner(x, y, z) then
+	local placed = 0
+	for _ = 1, veinSize * 2 do
+		if placed >= veinSize then break end
+		if isInner(x, y, z) and (not allowFn or allowFn(x, y, z)) then
 			local cur = grid[x][y][z]
 			if cur == "Stone" or cur == "Deepslate" or cur == "MossStone" then
 				grid[x][y][z] = oreType
+				placed += 1
 			end
 		end
 		local dir = NEIGHBORS[rng:NextInteger(1, #NEIGHBORS)]
@@ -377,22 +380,61 @@ function VoxelMineService.GenerateMine()
 		end
 	end
 
-	-- 2. Scatter Depth-Stratified Ore Veins across the 44x26x44 volume
-	for _ = 1, 185 do
-		placeOreVein(rng, "Coal", rng:NextInteger(2, GX - 1), rng:NextInteger(8, GY - 2), rng:NextInteger(2, GZ - 1), rng:NextInteger(3, 6))
+	-- 2. Scatter Balanced Radial & Depth-Stratified Ore Veins!
+	-- Central Hub is at (22.5, startY=12, 22.5), spanning x/z in [19..26].
+	-- Progression Zones:
+	--   * Central Room Halo (dist <= 6.2, y >= 9): ZERO ores (no free loot next to Trader/Shredder!)
+	--   * Near & Mid Tunnels (y=10..24, dist >= 6.5): Coal & Iron
+	--   * Outer Mid Tunnels / Deep Transition (y=2..17, dist >= 11.5 or y <= 9): Gold
+	--   * Deep Deepslate Strata ONLY (y=2..9, dist >= 9.5): Diamond
+	--   * Deep Outer Rim ONLY (y=2..10, dist >= 14.5): Emerald (jackpot ore!)
+	local hubCenterX = math.floor(GX / 2) + 0.5 -- 22.5
+	local hubCenterZ = math.floor(GZ / 2) + 0.5 -- 22.5
+	local function hubDist(x: number, z: number): number
+		local dx = x - hubCenterX
+		local dz = z - hubCenterZ
+		return math.sqrt(dx * dx + dz * dz)
 	end
-	for _ = 1, 160 do
-		placeOreVein(rng, "Iron", rng:NextInteger(2, GX - 1), rng:NextInteger(3, GY - 2), rng:NextInteger(2, GZ - 1), rng:NextInteger(3, 5))
+
+	local function allowCoal(x: number, y: number, z: number): boolean
+		return y >= 10 and y <= GY - 2 and hubDist(x, z) >= 6.5
 	end
-	for _ = 1, 115 do
-		placeOreVein(rng, "Gold", rng:NextInteger(2, GX - 1), rng:NextInteger(2, 19), rng:NextInteger(2, GZ - 1), rng:NextInteger(2, 4))
+	local function allowIron(x: number, y: number, z: number): boolean
+		local d = hubDist(x, z)
+		return y >= 4 and y <= GY - 3 and d >= 7.5
 	end
-	for _ = 1, 95 do
-		placeOreVein(rng, "Diamond", rng:NextInteger(2, GX - 1), rng:NextInteger(2, 17), rng:NextInteger(2, GZ - 1), rng:NextInteger(2, 5))
+	local function allowGold(x: number, y: number, z: number): boolean
+		local d = hubDist(x, z)
+		return y >= 2 and y <= 17 and d >= 7.5 and (d >= 11.5 or y <= 9)
 	end
-	for _ = 1, 55 do
-		placeOreVein(rng, "Emerald", rng:NextInteger(3, GX - 2), rng:NextInteger(2, 20), rng:NextInteger(3, GZ - 2), rng:NextInteger(2, 3))
+	local function allowDiamond(x: number, y: number, z: number): boolean
+		return y >= 2 and y <= 9 and hubDist(x, z) >= 9.5
 	end
+	local function allowEmerald(x: number, y: number, z: number): boolean
+		return y >= 2 and y <= 10 and hubDist(x, z) >= 14.5
+	end
+
+	local function scatterZonedVeins(oreType: string, targetVeins: number, yMin: number, yMax: number, sizeMin: number, sizeMax: number, allowFn: (number, number, number) -> boolean)
+		local placed = 0
+		local attempts = 0
+		local maxAttempts = targetVeins * 14
+		while placed < targetVeins and attempts < maxAttempts do
+			attempts += 1
+			local rx = rng:NextInteger(2, GX - 1)
+			local ry = rng:NextInteger(yMin, yMax)
+			local rz = rng:NextInteger(2, GZ - 1)
+			if allowFn(rx, ry, rz) then
+				placeOreVein(rng, oreType, rx, ry, rz, rng:NextInteger(sizeMin, sizeMax), allowFn)
+				placed += 1
+			end
+		end
+	end
+
+	scatterZonedVeins("Coal",    145, 10, GY - 2, 3, 5, allowCoal)
+	scatterZonedVeins("Iron",    135, 4,  GY - 3, 2, 4, allowIron)
+	scatterZonedVeins("Gold",    75,  2,  17,     2, 3, allowGold)
+	scatterZonedVeins("Diamond", 46,  2,  9,      2, 3, allowDiamond)
+	scatterZonedVeins("Emerald", 20,  2,  10,     1, 2, allowEmerald)
 
 	-- 3. STAGE A: Carve 3D Perlin Worm Caves & Noise-Sculpted Subterranean Grottoes FIRST!
 	local grottoCenters: {{x: number, y: number, z: number, kind: string}} = {}
@@ -454,6 +496,24 @@ function VoxelMineService.GenerateMine()
 		local gy = rng:NextInteger(gd.yMin, gd.yMax)
 		carveEllipsoid(gx, gy, gz, gd.rx, gd.ry, gd.rx, true)
 		table.insert(grottoCenters, {x = gx, y = gy, z = gz, kind = gd.kind})
+
+		-- Reward explorers who reach the deep distant Crystal/Magma grottoes with rich pockets in their walls!
+		if gd.kind == "CRYSTAL" or gd.kind == "MAGMA" then
+			for _ = 1, 3 do
+				local ox = math.clamp(gx + rng:NextInteger(-5, 5), 3, GX - 2)
+				local oy = math.clamp(gy + rng:NextInteger(-2, 2), 2, 9)
+				local oz = math.clamp(gz + rng:NextInteger(-5, 5), 3, GZ - 2)
+				placeOreVein(rng, "Diamond", ox, oy, oz, rng:NextInteger(2, 3), allowDiamond)
+			end
+			if gd.kind == "CRYSTAL" then
+				for _ = 1, 2 do
+					local ox = math.clamp(gx + rng:NextInteger(-5, 5), 3, GX - 2)
+					local oy = math.clamp(gy + rng:NextInteger(-2, 2), 2, 9)
+					local oz = math.clamp(gz + rng:NextInteger(-5, 5), 3, GZ - 2)
+					placeOreVein(rng, "Emerald", ox, oy, oz, rng:NextInteger(1, 2), allowEmerald)
+				end
+			end
+		end
 	end
 
 	-- 4. STAGE B: Central Starting Zone Hub + Persistent Monolithic Floor + Vertical Shaft + Mineshaft Tree!
@@ -704,7 +764,17 @@ function VoxelMineService.GenerateMine()
 		growCorridor(g.x, math.clamp(g.y, 4, GY - 5), g.z, 0, dz, 3, 0)
 	end
 
-	-- Re-enforce Central Starting Zone interior & unbreakable floor after all caves/corridors finish carving!
+	-- Re-enforce Central Starting Zone interior, clean ore-free room walls & unbreakable floor!
+	for x = hubMinX - 1, hubMaxX + 1 do
+		for z = hubMinZ - 1, hubMaxZ + 1 do
+			for y = startY - 1, startY + 4 do
+				local cur = grid[x][y][z]
+				if cur == "Coal" or cur == "Iron" or cur == "Gold" or cur == "Diamond" or cur == "Emerald" then
+					grid[x][y][z] = (y <= 10) and "Deepslate" or "Stone"
+				end
+			end
+		end
+	end
 	for x = hubMinX, hubMaxX do
 		for z = hubMinZ, hubMaxZ do
 			for y = startY, startY + 3 do
@@ -773,6 +843,47 @@ function VoxelMineService.GenerateMine()
 	truss.Color = Color3.fromRGB(142, 98, 52)
 	truss.Material = Enum.Material.Wood
 	truss.Parent = decorFolder
+
+	-- Helpful Ore Depth Guide Sign right beside the Deep Ladder Shaft so miners know where Gold/Diamonds/Emeralds live!
+	local depthAnchor = makeDecor(decorFolder, "DeepShaftSignAnchor", Vector3.new(0.4, 0.4, 0.4),
+		CFrame.new(sx + 2 * BS - 0.3, hubFloorTopY + 5.6, sz + 2.4 * BS), Color3.fromRGB(44, 48, 56), Enum.Material.Metal, false)
+	depthAnchor.Transparency = 1
+	local dBb = Instance.new("BillboardGui")
+	dBb.Name = "OreDepthGuide"
+	dBb.Adornee = depthAnchor
+	dBb.Size = UDim2.fromOffset(230, 62)
+	dBb.MaxDistance = 75
+	dBb.AlwaysOnTop = false
+	dBb.Parent = depthAnchor
+
+	local dBg = Instance.new("Frame")
+	dBg.Size = UDim2.fromScale(1, 1)
+	dBg.BackgroundColor3 = Color3.fromRGB(16, 22, 34)
+	dBg.BackgroundTransparency = 0.14
+	dBg.BorderSizePixel = 0
+	dBg.Parent = dBb
+	local duc = Instance.new("UICorner") duc.CornerRadius = UDim.new(0, 10) duc.Parent = dBg
+	local dst = Instance.new("UIStroke") dst.Color = Color3.fromRGB(58, 238, 255) dst.Thickness = 2.2 dst.Parent = dBg
+
+	local dTitle = Instance.new("TextLabel")
+	dTitle.Size = UDim2.new(1, -10, 0.48, 0)
+	dTitle.Position = UDim2.new(0, 5, 0.04, 0)
+	dTitle.BackgroundTransparency = 1
+	dTitle.Text = "⬇ DEEP DEEPSLATE SHAFT"
+	dTitle.TextColor3 = Color3.fromRGB(58, 238, 255)
+	dTitle.Font = Enum.Font.FredokaOne
+	dTitle.TextScaled = true
+	dTitle.Parent = dBg
+
+	local dSub = Instance.new("TextLabel")
+	dSub.Size = UDim2.new(1, -10, 0.44, 0)
+	dSub.Position = UDim2.new(0, 5, 0.52, 0)
+	dSub.BackgroundTransparency = 1
+	dSub.Text = "💎 Diamonds Deep  •  💚 Emeralds Far Edges\n🪨 Coal & Iron Near  •  🪙 Gold Outer Tunnels"
+	dSub.TextColor3 = Color3.fromRGB(224, 236, 250)
+	dSub.Font = Enum.Font.GothamBold
+	dSub.TextScaled = true
+	dSub.Parent = dBg
 
 	-- Industrial Starting Zone Safety Lines, Corner Steel Columns & Warm Work Lanterns
 	local roomH = 4 * BS
