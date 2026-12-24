@@ -1,4 +1,8 @@
--- Server-authoritative Surface-Reveal Voxel Mine Engine (Expanded 36x20x36 Multi-Level Architectural Mine!)
+-- True Procedural Multi-Tier Mineshaft & 3D Perlin Cavern Voxel Engine
+-- Every round generates a unique seed: Vertical Timber Pit Shaft, Recursive Branching Mineshafts,
+-- Sloped Ramps, Wooden Trestle Bridges over 3D Perlin Worm Caves, Rails, Voxel Minecarts,
+-- Diagonal-Braced Timber Arches, Stalactites, Bioluminescent Vines, Crystal Geodes & Magma Rifts!
+
 local Workspace = game:GetService("Workspace")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local Debris = game:GetService("Debris")
@@ -19,6 +23,7 @@ local baitOres: {[string]: {gx: number, gy: number, gz: number, worldPos: Vector
 local baitVeins: {[number]: {id: number, cells: {[string]: {gx: number, gy: number, gz: number, worldPos: Vector3}}}} = {}
 local nextVeinId = 0
 local spawnPoints: {Vector3} = {}
+local adminSpawnPos: Vector3 = Vector3.new(0, -40, 0)
 
 local mineFolder: Folder = Workspace:WaitForChild("VoxelMine")
 local oreTemplates: Folder? = ReplicatedStorage:WaitForChild("Assets"):FindFirstChild("OreTemplates")
@@ -29,12 +34,20 @@ local NEIGHBORS = {
 	{0, 0, 1}, {0, 0, -1},
 }
 
+local CARDINALS = {
+	{1, 0}, {-1, 0}, {0, 1}, {0, -1},
+}
+
 local function cellKey(x: number, y: number, z: number): string
 	return string.format("%d_%d_%d", x, y, z)
 end
 
 local function inBounds(x: number, y: number, z: number): boolean
 	return x >= 1 and x <= GX and y >= 1 and y <= GY and z >= 1 and z <= GZ
+end
+
+local function isInner(x: number, y: number, z: number): boolean
+	return x >= 2 and x <= GX - 1 and y >= 2 and y <= GY - 1 and z >= 2 and z <= GZ - 1
 end
 
 local function isSolid(x: number, y: number, z: number): boolean
@@ -86,20 +99,21 @@ local function spawnBlockPart(x: number, y: number, z: number)
 		p.TopSurface = Enum.SurfaceType.Smooth
 		p.BottomSurface = Enum.SurfaceType.Smooth
 
-		-- Organic stone depth & mineral tint variation so caves look handcrafted!
-		local h = ((x * 37 + y * 17 + z * 53) % 15) - 7
+		local h = ((x * 37 + y * 17 + z * 53) % 17) - 8
 		local baseCol = def.Color
-		if bType == "Stone" or bType == "Deepslate" then
-			-- Subtle mossy tint inside NW Lush Cavern area
-			if x <= 12 and z <= 12 and y >= 9 and y <= 15 and ((x + y + z) % 4 == 0) then
-				p.Color = Color3.fromRGB(92 + h, 118 + h, 88 + h)
-			else
-				p.Color = Color3.fromRGB(
-					math.clamp(math.floor(baseCol.R * 255) + h, 25, 220),
-					math.clamp(math.floor(baseCol.G * 255) + h, 25, 220),
-					math.clamp(math.floor(baseCol.B * 255) + h, 25, 220)
-				)
-			end
+		if bType == "Stone" or bType == "Deepslate" or bType == "MossStone" then
+			p.Color = Color3.fromRGB(
+				math.clamp(math.floor(baseCol.R * 255) + h, 22, 225),
+				math.clamp(math.floor(baseCol.G * 255) + h, 22, 225),
+				math.clamp(math.floor(baseCol.B * 255) + h, 22, 225)
+			)
+		elseif bType == "MagmaRock" then
+			p.Color = baseCol
+			local pl = Instance.new("PointLight")
+			pl.Color = Color3.fromRGB(255, 95, 25)
+			pl.Brightness = 0.65
+			pl.Range = 12
+			pl.Parent = p
 		else
 			p.Color = baseCol
 		end
@@ -118,7 +132,7 @@ local function spawnBlockPart(x: number, y: number, z: number)
 end
 
 -- ============================================================
--- ARCHITECTURAL MINE PROPS (Timber Arches, Rails, Lanterns, Crystals, Lava Pools)
+-- PROCEDURAL ARCHITECTURAL & BIOME PROP BUILDERS
 -- ============================================================
 local function makeDecor(parent: Instance, name: string, size: Vector3, cf: CFrame, color: Color3, mat: Enum.Material, canCollide: boolean?)
 	local p = Instance.new("Part")
@@ -138,86 +152,135 @@ local function makeDecor(parent: Instance, name: string, size: Vector3, cf: CFra
 	return p
 end
 
-local function spawnCavernTorch(parent: Instance, worldPos: Vector3, color: Color3?, brightness: number?)
-	local stick = makeDecor(parent, "CavernTorch", Vector3.new(0.45, 2.0, 0.45), CFrame.new(worldPos), Color3.fromRGB(115, 76, 42), Enum.Material.Wood, false)
-	local flameCol = color or Color3.fromRGB(255, 195, 70)
-	local flame = makeDecor(parent, "Flame", Vector3.new(0.65, 0.65, 0.65), CFrame.new(worldPos + Vector3.new(0, 1.15, 0)), flameCol, Enum.Material.Neon, false)
+local function spawnLantern(parent: Instance, pos: Vector3, color: Color3?, brightness: number?, hanging: boolean?)
+	local glowCol = color or Color3.fromRGB(255, 198, 95)
+	local ironCol = Color3.fromRGB(48, 52, 62)
+	if hanging then
+		makeDecor(parent, "Chain", Vector3.new(0.2, 1.1, 0.2), CFrame.new(pos + Vector3.new(0, 0.95, 0)), ironCol, Enum.Material.Metal, false)
+	else
+		makeDecor(parent, "Bracket", Vector3.new(0.35, 1.3, 0.35), CFrame.new(pos + Vector3.new(0, -0.85, 0)), Color3.fromRGB(108, 72, 40), Enum.Material.Wood, false)
+	end
+	makeDecor(parent, "LanternCap", Vector3.new(0.95, 0.25, 0.95), CFrame.new(pos + Vector3.new(0, 0.45, 0)), ironCol, Enum.Material.Metal, false)
+	makeDecor(parent, "LanternBase", Vector3.new(0.95, 0.22, 0.95), CFrame.new(pos + Vector3.new(0, -0.45, 0)), ironCol, Enum.Material.Metal, false)
+	local core = makeDecor(parent, "LanternCore", Vector3.new(0.72, 0.72, 0.72), CFrame.new(pos), glowCol, Enum.Material.Neon, false)
 	local pl = Instance.new("PointLight")
-	pl.Color = flameCol
+	pl.Color = glowCol
 	pl.Brightness = brightness or 0.85
-	pl.Range = 24
-	pl.Parent = flame
-	return stick
+	pl.Range = 26
+	pl.Parent = core
+	return core
 end
 
--- Authentic Minecraft-style wooden mineshaft arch (2 posts + overhead beam + hanging lantern!)
-local function spawnTimberArch(parent: Instance, gx: number, floorY: number, gz: number, alongZ: boolean, addLantern: boolean)
-	local center = GameConfig.GridToWorld(gx, floorY + 1, gz)
-	local woodCol = Color3.fromRGB(112, 74, 42)
-	local darkWood = Color3.fromRGB(82, 54, 30)
-	local span = BS * 2 - 0.8 -- spans 2-wide corridor cleanly
+-- Grounded timber mineshaft arch with diagonal 45-degree corner braces!
+local function trySpawnGroundedTimberArch(parent: Instance, gx: number, floorY: number, gz: number, alongZ: boolean, withLantern: boolean)
+	-- Verify 2-wide corridor has solid floor and ceiling so arches NEVER float inside huge open caves!
+	if alongZ then
+		if not (isSolid(gx, floorY - 1, gz) and isSolid(gx + 1, floorY - 1, gz)) then return end
+		if not (isSolid(gx, floorY + 3, gz) or isSolid(gx + 1, floorY + 3, gz)) then return end
+	else
+		if not (isSolid(gx, floorY - 1, gz) and isSolid(gx, floorY - 1, gz + 1)) then return end
+		if not (isSolid(gx, floorY + 3, gz) or isSolid(gx, floorY + 3, gz + 1)) then return end
+	end
+
+	local woodCol = Color3.fromRGB(116, 78, 44)
+	local beamCol = Color3.fromRGB(86, 56, 32)
+	local floorSurfaceY = GameConfig.GridToWorld(gx, floorY, gz).Y - BS * 0.5
+	local postH = BS * 3 - 0.55
 
 	if alongZ then
-		-- Corridor runs along Z, arch spans X
-		makeDecor(parent, "PostL", Vector3.new(0.75, BS * 2.8, 0.75), CFrame.new(center + Vector3.new(-span * 0.5 + 1.8, 1.4, 0)), woodCol, Enum.Material.Wood, false)
-		makeDecor(parent, "PostR", Vector3.new(0.75, BS * 2.8, 0.75), CFrame.new(center + Vector3.new(span * 0.5 + 2.2, 1.4, 0)), woodCol, Enum.Material.Wood, false)
-		makeDecor(parent, "Beam",  Vector3.new(span + 1.2, 0.85, 0.9), CFrame.new(center + Vector3.new(2.0, BS * 1.45, 0)), darkWood, Enum.Material.Wood, false)
-		if addLantern then
-			local lPos = center + Vector3.new(2.0, BS * 1.15, 0)
-			local lamp = makeDecor(parent, "HangingLantern", Vector3.new(0.85, 0.95, 0.85), CFrame.new(lPos), Color3.fromRGB(255, 205, 95), Enum.Material.Neon, false)
-			local pl = Instance.new("PointLight")
-			pl.Color = Color3.fromRGB(255, 198, 110)
-			pl.Brightness = 0.8
-			pl.Range = 24
-			pl.Parent = lamp
+		local midX = (GameConfig.GridToWorld(gx, floorY, gz).X + GameConfig.GridToWorld(gx + 1, floorY, gz).X) * 0.5
+		local zWorld = GameConfig.GridToWorld(gx, floorY, gz).Z
+		local halfSpan = BS - 0.42
+
+		makeDecor(parent, "ArchPostL", Vector3.new(0.72, postH, 0.72), CFrame.new(midX - halfSpan, floorSurfaceY + postH * 0.5, zWorld), woodCol, Enum.Material.Wood, false)
+		makeDecor(parent, "ArchPostR", Vector3.new(0.72, postH, 0.72), CFrame.new(midX + halfSpan, floorSurfaceY + postH * 0.5, zWorld), woodCol, Enum.Material.Wood, false)
+		makeDecor(parent, "ArchBeam",  Vector3.new(BS * 2 - 0.1, 0.78, 0.86), CFrame.new(midX, floorSurfaceY + postH + 0.25, zWorld), beamCol, Enum.Material.Wood, false)
+		-- 45-degree diagonal corner braces
+		makeDecor(parent, "BraceL", Vector3.new(0.48, 1.85, 0.55), CFrame.new(midX - halfSpan + 0.65, floorSurfaceY + postH - 0.55, zWorld) * CFrame.Angles(0, 0, math.rad(-45)), beamCol, Enum.Material.Wood, false)
+		makeDecor(parent, "BraceR", Vector3.new(0.48, 1.85, 0.55), CFrame.new(midX + halfSpan - 0.65, floorSurfaceY + postH - 0.55, zWorld) * CFrame.Angles(0, 0, math.rad(45)), beamCol, Enum.Material.Wood, false)
+
+		if withLantern then
+			spawnLantern(parent, Vector3.new(midX, floorSurfaceY + postH - 0.85, zWorld), nil, 0.85, true)
 		end
 	else
-		-- Corridor runs along X, arch spans Z
-		makeDecor(parent, "PostL", Vector3.new(0.75, BS * 2.8, 0.75), CFrame.new(center + Vector3.new(0, 1.4, -span * 0.5 + 1.8)), woodCol, Enum.Material.Wood, false)
-		makeDecor(parent, "PostR", Vector3.new(0.75, BS * 2.8, 0.75), CFrame.new(center + Vector3.new(0, 1.4, span * 0.5 + 2.2)), woodCol, Enum.Material.Wood, false)
-		makeDecor(parent, "Beam",  Vector3.new(0.9, 0.85, span + 1.2), CFrame.new(center + Vector3.new(0, BS * 1.45, 2.0)), darkWood, Enum.Material.Wood, false)
-		if addLantern then
-			local lPos = center + Vector3.new(0, BS * 1.15, 2.0)
-			local lamp = makeDecor(parent, "HangingLantern", Vector3.new(0.85, 0.95, 0.85), CFrame.new(lPos), Color3.fromRGB(255, 205, 95), Enum.Material.Neon, false)
-			local pl = Instance.new("PointLight")
-			pl.Color = Color3.fromRGB(255, 198, 110)
-			pl.Brightness = 0.8
-			pl.Range = 24
-			pl.Parent = lamp
+		local xWorld = GameConfig.GridToWorld(gx, floorY, gz).X
+		local midZ = (GameConfig.GridToWorld(gx, floorY, gz).Z + GameConfig.GridToWorld(gx, floorY, gz + 1).Z) * 0.5
+		local halfSpan = BS - 0.42
+
+		makeDecor(parent, "ArchPostL", Vector3.new(0.72, postH, 0.72), CFrame.new(xWorld, floorSurfaceY + postH * 0.5, midZ - halfSpan), woodCol, Enum.Material.Wood, false)
+		makeDecor(parent, "ArchPostR", Vector3.new(0.72, postH, 0.72), CFrame.new(xWorld, floorSurfaceY + postH * 0.5, midZ + halfSpan), woodCol, Enum.Material.Wood, false)
+		makeDecor(parent, "ArchBeam",  Vector3.new(0.86, 0.78, BS * 2 - 0.1), CFrame.new(xWorld, floorSurfaceY + postH + 0.25, midZ), beamCol, Enum.Material.Wood, false)
+		makeDecor(parent, "BraceL", Vector3.new(0.55, 1.85, 0.48), CFrame.new(xWorld, floorSurfaceY + postH - 0.55, midZ - halfSpan + 0.65) * CFrame.Angles(math.rad(45), 0, 0), beamCol, Enum.Material.Wood, false)
+		makeDecor(parent, "BraceR", Vector3.new(0.55, 1.85, 0.48), CFrame.new(xWorld, floorSurfaceY + postH - 0.55, midZ + halfSpan - 0.65) * CFrame.Angles(math.rad(-45), 0, 0), beamCol, Enum.Material.Wood, false)
+
+		if withLantern then
+			spawnLantern(parent, Vector3.new(xWorld, floorSurfaceY + postH - 0.85, midZ), nil, 0.85, true)
 		end
 	end
 end
 
--- Steel Minecart Rails running cleanly on corridor floor
-local function spawnRailSegment(parent: Instance, startPos: Vector3, endPos: Vector3)
-	local delta = endPos - startPos
-	local len = delta.Magnitude
-	if len < 1 then return end
-	local mid = (startPos + endPos) * 0.5
-	local cf = CFrame.lookAt(mid, endPos)
-	local railCol = Color3.fromRGB(160, 168, 182)
-	local tieCol = Color3.fromRGB(95, 64, 38)
-
-	makeDecor(parent, "RailL", Vector3.new(0.22, 0.16, len), cf * CFrame.new(-0.95, 0.08, 0), railCol, Enum.Material.Metal, false)
-	makeDecor(parent, "RailR", Vector3.new(0.22, 0.16, len), cf * CFrame.new(0.95, 0.08, 0), railCol, Enum.Material.Metal, false)
-
-	local numTies = math.floor(len / 3.2)
-	for i = 0, numTies do
-		local t = (i / math.max(1, numTies)) - 0.5
-		makeDecor(parent, "Tie", Vector3.new(2.5, 0.12, 0.45), cf * CFrame.new(0, 0.04, t * len), tieCol, Enum.Material.Wood, false)
-	end
+-- Grounded steel minecart track tile (only placed where floor is solid!)
+local function spawnSingleTrackTile(parent: Instance, worldFloorPos: Vector3, alongZ: boolean)
+	local cf = alongZ and CFrame.new(worldFloorPos) or (CFrame.new(worldFloorPos) * CFrame.Angles(0, math.rad(90), 0))
+	local railCol = Color3.fromRGB(168, 176, 190)
+	local tieCol = Color3.fromRGB(92, 60, 34)
+	makeDecor(parent, "RailL", Vector3.new(0.2, 0.16, BS), cf * CFrame.new(-0.9, 0.10, 0), railCol, Enum.Material.Metal, false)
+	makeDecor(parent, "RailR", Vector3.new(0.2, 0.16, BS), cf * CFrame.new(0.9, 0.10, 0), railCol, Enum.Material.Metal, false)
+	makeDecor(parent, "Tie1",  Vector3.new(2.4, 0.10, 0.42), cf * CFrame.new(0, 0.05, -0.95), tieCol, Enum.Material.Wood, false)
+	makeDecor(parent, "Tie2",  Vector3.new(2.4, 0.10, 0.42), cf * CFrame.new(0, 0.05, 0.95), tieCol, Enum.Material.Wood, false)
 end
 
--- Decorative Glowing Crystal Cluster (for Crystal Geode Grotto & Atrium accents)
+-- Blocky Voxel Minecart filled with glowing ore nuggets!
+local function spawnVoxelMinecart(parent: Instance, worldFloorPos: Vector3, alongZ: boolean, oreColor: Color3)
+	local cf = alongZ and CFrame.new(worldFloorPos) or (CFrame.new(worldFloorPos) * CFrame.Angles(0, math.rad(90), 0))
+	local iron = Color3.fromRGB(64, 68, 78)
+	local rim = Color3.fromRGB(96, 102, 115)
+	-- Wheels
+	for _, wx in ipairs({-1.0, 1.0}) do
+		for _, wz in ipairs({-1.05, 1.05}) do
+			makeDecor(parent, "Wheel", Vector3.new(0.25, 0.7, 0.7), cf * CFrame.new(wx, 0.38, wz), Color3.fromRGB(36, 38, 44), Enum.Material.Metal, false)
+		end
+	end
+	-- Cart Tub
+	makeDecor(parent, "CartTub", Vector3.new(2.1, 1.35, 2.8), cf * CFrame.new(0, 1.15, 0), iron, Enum.Material.Metal, false)
+	makeDecor(parent, "CartRim", Vector3.new(2.25, 0.22, 2.95), cf * CFrame.new(0, 1.82, 0), rim, Enum.Material.Metal, false)
+	-- Ore heap inside cart!
+	makeDecor(parent, "CartRock", Vector3.new(1.85, 0.45, 2.45), cf * CFrame.new(0, 1.75, 0), Color3.fromRGB(78, 82, 92), Enum.Material.Slate, false)
+	makeDecor(parent, "CartOre1", Vector3.new(0.75, 0.65, 0.75), cf * CFrame.new(-0.35, 2.02, 0.45) * CFrame.Angles(0.3, 0.5, 0.2), oreColor, Enum.Material.Neon, false)
+	makeDecor(parent, "CartOre2", Vector3.new(0.68, 0.58, 0.68), cf * CFrame.new(0.42, 1.98, -0.45) * CFrame.Angles(-0.2, 0.8, 0.3), oreColor, Enum.Material.Neon, false)
+end
+
+-- Natural Cave Stalactites (ceiling) & Stalagmites (floor)
+local function spawnRockSpire(parent: Instance, basePos: Vector3, pointingDown: boolean, isDeep: boolean)
+	local col = isDeep and Color3.fromRGB(64, 70, 84) or Color3.fromRGB(118, 122, 132)
+	local mat = isDeep and Enum.Material.Basalt or Enum.Material.Slate
+	local dir = pointingDown and -1 or 1
+	makeDecor(parent, "Spire1", Vector3.new(1.9, 1.8, 1.9), CFrame.new(basePos + Vector3.new(0, dir * 0.9, 0)), col, mat, false)
+	makeDecor(parent, "Spire2", Vector3.new(1.2, 1.7, 1.2), CFrame.new(basePos + Vector3.new(0, dir * 2.4, 0)), col, mat, false)
+	makeDecor(parent, "Spire3", Vector3.new(0.6, 1.3, 0.6), CFrame.new(basePos + Vector3.new(0, dir * 3.7, 0)), col, mat, false)
+end
+
+-- Glowing Crystal Cluster for Geode pockets
 local function spawnCrystalCluster(parent: Instance, basePos: Vector3, color: Color3)
-	makeDecor(parent, "CrystalMain", Vector3.new(1.1, 3.8, 1.1), CFrame.new(basePos + Vector3.new(0, 1.6, 0)) * CFrame.Angles(math.rad(12), math.rad(25), math.rad(-8)), color, Enum.Material.Neon, false)
-	makeDecor(parent, "CrystalSub1", Vector3.new(0.8, 2.5, 0.8), CFrame.new(basePos + Vector3.new(0.8, 1.1, 0.5)) * CFrame.Angles(math.rad(-22), math.rad(15), math.rad(24)), color, Enum.Material.Glass, false)
-	makeDecor(parent, "CrystalSub2", Vector3.new(0.75, 2.2, 0.75), CFrame.new(basePos + Vector3.new(-0.7, 0.9, -0.5)) * CFrame.Angles(math.rad(24), math.rad(40), math.rad(-20)), color, Enum.Material.Ice, false)
+	local main = makeDecor(parent, "CrystalMain", Vector3.new(1.05, 3.6, 1.05), CFrame.new(basePos + Vector3.new(0, 1.5, 0)) * CFrame.Angles(math.rad(14), math.rad(28), math.rad(-10)), color, Enum.Material.Neon, false)
+	makeDecor(parent, "CrystalSub1", Vector3.new(0.76, 2.4, 0.76), CFrame.new(basePos + Vector3.new(0.75, 1.0, 0.45)) * CFrame.Angles(math.rad(-24), math.rad(18), math.rad(26)), color, Enum.Material.Ice, false)
+	makeDecor(parent, "CrystalSub2", Vector3.new(0.70, 2.1, 0.70), CFrame.new(basePos + Vector3.new(-0.65, 0.85, -0.45)) * CFrame.Angles(math.rad(22), math.rad(42), math.rad(-22)), color, Enum.Material.Glass, false)
 	local pl = Instance.new("PointLight")
 	pl.Color = color
-	pl.Brightness = 0.9
+	pl.Brightness = 0.85
 	pl.Range = 22
-	pl.Parent = parent:FindFirstChild("CrystalMain") or parent
+	pl.Parent = main
+end
+
+-- Hanging Bioluminescent Lush Vine
+local function spawnGlowVine(parent: Instance, ceilPos: Vector3, lengthStuds: number)
+	makeDecor(parent, "MossVine", Vector3.new(0.32, lengthStuds, 0.32), CFrame.new(ceilPos - Vector3.new(0, lengthStuds * 0.5, 0)), Color3.fromRGB(68, 145, 76), Enum.Material.Grass, false)
+	local berry = makeDecor(parent, "GlowBerry", Vector3.new(0.55, 0.55, 0.55), CFrame.new(ceilPos - Vector3.new(0, lengthStuds, 0)), Color3.fromRGB(115, 255, 165), Enum.Material.Neon, false)
+	local pl = Instance.new("PointLight")
+	pl.Color = Color3.fromRGB(105, 255, 155)
+	pl.Brightness = 0.65
+	pl.Range = 18
+	pl.Parent = berry
 end
 
 local function spawnDebrisBurst(worldPos: Vector3, color: Color3, isRare: boolean)
@@ -235,31 +298,25 @@ local function spawnDebrisBurst(worldPos: Vector3, color: Color3, isRare: boolea
 	end
 end
 
-local function placeOreVein(oreType: string, cx: number, cy: number, cz: number, veinSize: number)
+local function placeOreVein(rng: Random, oreType: string, cx: number, cy: number, cz: number, veinSize: number)
 	local x, y, z = cx, cy, cz
 	for _ = 1, veinSize do
-		if x > 1 and x < GX and y > 1 and y < GY and z > 1 and z < GZ then
-			if grid[x][y][z] == "Stone" or grid[x][y][z] == "Deepslate" then
+		if isInner(x, y, z) then
+			local cur = grid[x][y][z]
+			if cur == "Stone" or cur == "Deepslate" or cur == "MossStone" then
 				grid[x][y][z] = oreType
 			end
 		end
-		local dir = NEIGHBORS[math.random(1, #NEIGHBORS)]
+		local dir = NEIGHBORS[rng:NextInteger(1, #NEIGHBORS)]
 		x = math.clamp(x + dir[1], 2, GX - 1)
 		y = math.clamp(y + dir[2], 2, GY - 1)
 		z = math.clamp(z + dir[3], 2, GZ - 1)
 	end
 end
 
-local function carveBox(x1: number, x2: number, y1: number, y2: number, z1: number, z2: number)
-	for x = math.max(2, x1), math.min(GX - 1, x2) do
-		for y = math.max(2, y1), math.min(GY - 1, y2) do
-			for z = math.max(2, z1), math.min(GZ - 1, z2) do
-				grid[x][y][z] = "Air"
-			end
-		end
-	end
-end
-
+-- ============================================================
+-- MAIN PROCEDURAL MINE GENERATOR (100% Unique Seed Every Round!)
+-- ============================================================
 function VoxelMineService.GenerateMine()
 	mineFolder:ClearAllChildren()
 	table.clear(hpGrid)
@@ -270,7 +327,10 @@ function VoxelMineService.GenerateMine()
 	nextVeinId = 0
 	grid = {}
 
-	-- 1. Fill 36x20x36 grid in memory (Bedrock shell, Deepslate below y=9, Stone above)
+	local rng = Random.new()
+	local seed = rng:NextNumber(10, 9999)
+
+	-- 1. Fill 44x26x44 Geological Strata + 3D Noise Biome Zones
 	for x = 1, GX do
 		grid[x] = {}
 		for y = 1, GY do
@@ -278,92 +338,265 @@ function VoxelMineService.GenerateMine()
 			for z = 1, GZ do
 				if x == 1 or x == GX or y == 1 or y == GY or z == 1 or z == GZ then
 					grid[x][y][z] = "Bedrock"
-				elseif y <= 9 then
-					grid[x][y][z] = "Deepslate"
 				else
-					grid[x][y][z] = "Stone"
+					local deepWave = 10 + math.floor(math.noise(x * 0.10, z * 0.10, seed) * 2.5)
+					local biomeN = math.noise(x * 0.085, y * 0.085, z * 0.085 + seed * 1.37)
+					if y >= 11 and biomeN > 0.36 then
+						grid[x][y][z] = "MossStone"
+					elseif y <= 7 and biomeN < -0.40 then
+						grid[x][y][z] = "MagmaRock"
+					elseif y <= deepWave then
+						grid[x][y][z] = "Deepslate"
+					else
+						grid[x][y][z] = "Stone"
+					end
 				end
 			end
 		end
 	end
 
-	-- 2. Scatter rich organic Ore Veins across the 3x larger map!
-	for _ = 1, 130 do
-		placeOreVein("Coal", math.random(2, GX - 1), math.random(7, GY - 2), math.random(2, GZ - 1), math.random(3, 6))
+	-- 2. Scatter Depth-Stratified Ore Veins across the 44x26x44 volume
+	for _ = 1, 185 do
+		placeOreVein(rng, "Coal", rng:NextInteger(2, GX - 1), rng:NextInteger(8, GY - 2), rng:NextInteger(2, GZ - 1), rng:NextInteger(3, 6))
 	end
-	for _ = 1, 110 do
-		placeOreVein("Iron", math.random(2, GX - 1), math.random(4, GY - 2), math.random(2, GZ - 1), math.random(3, 5))
+	for _ = 1, 160 do
+		placeOreVein(rng, "Iron", rng:NextInteger(2, GX - 1), rng:NextInteger(3, GY - 2), rng:NextInteger(2, GZ - 1), rng:NextInteger(3, 5))
 	end
-	for _ = 1, 80 do
-		placeOreVein("Gold", math.random(2, GX - 1), math.random(3, 16), math.random(2, GZ - 1), math.random(2, 4))
+	for _ = 1, 115 do
+		placeOreVein(rng, "Gold", rng:NextInteger(2, GX - 1), rng:NextInteger(2, 19), rng:NextInteger(2, GZ - 1), rng:NextInteger(2, 4))
 	end
-	for _ = 1, 68 do
-		placeOreVein("Diamond", math.random(2, GX - 1), math.random(2, 15), math.random(2, GZ - 1), math.random(2, 5))
+	for _ = 1, 95 do
+		placeOreVein(rng, "Diamond", rng:NextInteger(2, GX - 1), rng:NextInteger(2, 17), rng:NextInteger(2, GZ - 1), rng:NextInteger(2, 5))
 	end
-	for _ = 1, 38 do
-		placeOreVein("Emerald", math.random(3, GX - 2), math.random(2, 14), math.random(3, GZ - 2), math.random(2, 3))
-	end
-
-	-- 3. Carve Multi-Level Architectural Mine Layout!
-	-- A) Grand Central Atrium (Upper Level: y=13..17, vaulted center at y=18)
-	carveBox(15, 22, 13, 16, 15, 22)
-	carveBox(16, 21, 17, 17, 16, 21)
-
-	-- B) 4 Main Mineshaft Corridors (2 wide x 3 tall, y=13..15) radiating N/S/E/W
-	carveBox(6, 31, 13, 15, 18, 19) -- West <-> East main shaft
-	carveBox(18, 19, 13, 15, 6, 31) -- North <-> South main shaft
-
-	-- C) Outer Perimeter Ring Mineshaft connecting all 4 wings on Upper Level
-	carveBox(6, 31, 13, 15, 6, 7)   -- North ring
-	carveBox(6, 31, 13, 15, 30, 31) -- South ring
-	carveBox(6, 7, 13, 15, 6, 31)   -- West ring
-	carveBox(30, 31, 13, 15, 6, 31) -- East ring
-
-	-- D) 4 Unique Corner Chambers at varied depths!
-	-- NW: Lush Mossy Cavern (Mid-Upper y=11..15)
-	carveBox(5, 11, 11, 15, 5, 11)
-	-- Step ramp from West/North ring (y=13) down into NW Lush Cavern (y=11)
-	carveBox(12, 13, 12, 15, 6, 7)
-	carveBox(6, 7, 12, 15, 12, 13)
-
-	-- NE: Timber Ore Depot (Upper y=13..17)
-	carveBox(26, 32, 13, 16, 5, 11)
-
-	-- SW: Deep Crystal Geode Grotto (Deep Deepslate y=5..9)
-	carveBox(5, 11, 5, 9, 26, 32)
-	-- Stepped wide staircase descending from West corridor (x=6..7, y=13, z=19) down to SW Grotto (z=26, y=5)!
-	for step = 0, 7 do
-		local sy = 13 - step
-		local sz = 19 + step
-		carveBox(6, 7, sy, sy + 3, sz, sz + 1)
+	for _ = 1, 55 do
+		placeOreVein(rng, "Emerald", rng:NextInteger(3, GX - 2), rng:NextInteger(2, 20), rng:NextInteger(3, GZ - 2), rng:NextInteger(2, 3))
 	end
 
-	-- SE: Deep Magma Cavern (Deep Deepslate y=5..9)
-	carveBox(26, 32, 5, 9, 26, 32)
-	-- Stepped wide staircase descending from East corridor (x=30..31, y=13, z=19) down to SE Magma Cavern (z=26, y=5)!
-	for step = 0, 7 do
-		local sy = 13 - step
-		local sz = 19 + step
-		carveBox(30, 31, sy, sy + 3, sz, sz + 1)
+	-- 3. STAGE A: Carve 3D Perlin Worm Caves & Noise-Sculpted Subterranean Grottoes FIRST!
+	local grottoCenters: {{x: number, y: number, z: number, kind: string}} = {}
+
+	local function carveEllipsoid(cx: number, cy: number, cz: number, rx: number, ry: number, rz: number, noisy: boolean)
+		local x0, x1 = math.max(3, math.floor(cx - rx - 1)), math.min(GX - 2, math.ceil(cx + rx + 1))
+		local y0, y1 = math.max(3, math.floor(cy - ry - 1)), math.min(GY - 3, math.ceil(cy + ry + 1))
+		local z0, z1 = math.max(3, math.floor(cz - rz - 1)), math.min(GZ - 2, math.ceil(cz + rz + 1))
+		for x = x0, x1 do
+			for y = y0, y1 do
+				for z = z0, z1 do
+					local dx = (x - cx) / rx
+					local dy = (y - cy) / ry
+					local dz = (z - cz) / rz
+					local d2 = dx * dx + dy * dy + dz * dz
+					local thresh = noisy and (1.0 + math.noise(x * 0.22, y * 0.22, z * 0.22 + seed) * 0.38) or 1.0
+					if d2 <= thresh then
+						grid[x][y][z] = "Air"
+					end
+				end
+			end
+		end
 	end
 
-	-- E) Deep Deepslate Connecting Gallery linking SW Crystal Grotto <-> SE Magma Cavern (y=5..7, z=28..29)
-	carveBox(11, 26, 5, 7, 28, 29)
-	-- Central Deep Pocket off the Deep Gallery (y=5..8, x=17..20, z=24..28)
-	carveBox(17, 20, 5, 8, 24, 29)
+	-- 4 Sinuous 3D Perlin Worm Caves winding across depths
+	for w = 1, 4 do
+		local wx = rng:NextNumber(8, GX - 7)
+		local wy = rng:NextNumber(5, GY - 7)
+		local wz = rng:NextNumber(8, GZ - 7)
+		local yaw = rng:NextNumber(0, math.pi * 2)
+		local steps = rng:NextInteger(20, 30)
+		for s = 1, steps do
+			local nYaw = math.noise(s * 0.13, w * 9.1, seed) * 1.15
+			local nPitch = math.noise(w * 5.7, s * 0.15, seed + 41) * 0.55
+			yaw += nYaw * 0.35
+			local rad = 2.0 + math.abs(math.noise(s * 0.18, w * 3.3, seed + 99)) * 1.35
+			carveEllipsoid(wx, wy, wz, rad, math.max(1.8, rad * 0.85), rad, true)
+			wx = math.clamp(wx + math.cos(yaw) * 1.65, 5, GX - 4)
+			wz = math.clamp(wz + math.sin(yaw) * 1.65, 5, GZ - 4)
+			wy = math.clamp(wy + math.sin(nPitch) * 1.1, 4, GY - 5)
+		end
+	end
 
-	-- Showcase starter ores on Atrium & Chamber walls so players immediately see rich veins!
-	grid[14][14][17] = "Coal"
-	grid[14][14][20] = "Iron"
-	grid[23][14][17] = "Iron"
-	grid[23][14][20] = "Gold"
-	grid[17][14][14] = "Diamond"
-	grid[20][14][14] = "Emerald"
-	grid[8][6][25] = "Diamond"
-	grid[29][6][25] = "Gold"
-	grid[8][12][4] = "Emerald"
+	-- 3 Organic Noise-Sculpted Grottoes at randomized quadrants & depths!
+	local quadrants = {{10, 11}, {GX - 10, 11}, {11, GZ - 10}, {GX - 11, GZ - 11}}
+	for i = #quadrants, 2, -1 do
+		local j = rng:NextInteger(1, i)
+		quadrants[i], quadrants[j] = quadrants[j], quadrants[i]
+	end
+	local grottoDefs = {
+		{kind = "CRYSTAL", yMin = 5,  yMax = 8,  rx = 5.2, ry = 3.4},
+		{kind = "LUSH",    yMin = 13, yMax = 17, rx = 5.0, ry = 3.5},
+		{kind = "MAGMA",   yMin = 4,  yMax = 7,  rx = 5.4, ry = 3.2},
+	}
+	for i, gd in ipairs(grottoDefs) do
+		local q = quadrants[i]
+		local gx = math.clamp(q[1] + rng:NextInteger(-3, 3), 8, GX - 7)
+		local gz = math.clamp(q[2] + rng:NextInteger(-3, 3), 8, GZ - 7)
+		local gy = rng:NextInteger(gd.yMin, gd.yMax)
+		carveEllipsoid(gx, gy, gz, gd.rx, gd.ry, gd.rx, true)
+		table.insert(grottoCenters, {x = gx, y = gy, z = gz, kind = gd.kind})
+	end
 
-	-- 4. Instantiate ONLY surface-exposed blocks (yield occasionally so Studio never hitches!)
+	-- 4. STAGE B: Procedural Central Vertical Timber Shaft + Recursive Branching Mineshaft Tree!
+	local hubX = rng:NextInteger(19, 25)
+	local hubZ = rng:NextInteger(19, 25)
+	local TIERS = {19, 12, 5}
+
+	-- Carve Vertical 5x5 Central Pit Shaft from y=5 to y=23
+	for x = hubX - 2, hubX + 2 do
+		for y = 5, 23 do
+			for z = hubZ - 2, hubZ + 2 do
+				grid[x][y][z] = "Air"
+			end
+		end
+	end
+
+	-- Build wrap-around Wooden Plank platforms at each tier & spiral steps along the 5x5 shaft perimeter!
+	for _, ty in ipairs(TIERS) do
+		for x = hubX - 2, hubX + 2 do
+			for z = hubZ - 2, hubZ + 2 do
+				-- Leave a 1x1 central lightwell or build perimeter ring platform so you can drop/climb between tiers!
+				if math.abs(x - hubX) >= 1 or math.abs(z - hubZ) >= 1 then
+					if ty > 5 then
+						-- Keep 2x2 drop opening on one side so players/admin can dive straight down the shaft!
+						if not (x >= hubX + 1 and z >= hubZ + 1) then
+							grid[x][ty - 1][z] = "WoodPlank"
+						end
+					else
+						grid[x][ty - 1][z] = "WoodPlank"
+					end
+				end
+			end
+		end
+	end
+	adminSpawnPos = GameConfig.GridToWorld(hubX - 1, TIERS[2] + 1, hubZ - 1)
+
+	-- Track carved corridor segments for timber arches, bridges, rails, and minecarts!
+	type CorridorSeg = {
+		x: number, y: number, z: number,
+		dx: number, dz: number,
+		len: number,
+		sloped: boolean,
+		hasTrack: boolean,
+	}
+	local corridorSegments: {CorridorSeg} = {}
+	local bridgeBlocks: {{x: number, y: number, z: number}} = {}
+	local corridorTileSet: {[string]: boolean} = {}
+
+	local function carveShaftSlice(bx: number, by: number, bz: number, alongZ: boolean, headroom: number)
+		for w = 0, 1 do
+			local tx = alongZ and (bx + w) or bx
+			local tz = alongZ and bz or (bz + w)
+			if tx >= 3 and tx <= GX - 2 and tz >= 3 and tz <= GZ - 2 and by >= 3 and by <= GY - 4 then
+				for h = 0, headroom - 1 do
+					if by + h <= GY - 2 then
+						grid[tx][by + h][tz] = "Air"
+						corridorTileSet[cellKey(tx, by + h, tz)] = true
+					end
+				end
+				-- Automatic Wooden Trestle Bridge whenever a shaft crosses an open cave/chasm!!
+				if grid[tx][by - 1][tz] == "Air" then
+					grid[tx][by - 1][tz] = "WoodPlank"
+					table.insert(bridgeBlocks, {x = tx, y = by - 1, z = tz})
+				end
+			end
+		end
+	end
+
+	local MAX_SEGMENTS = 58
+	local function growCorridor(sx: number, sy: number, sz: number, dx: number, dz: number, depth: number, forceSlope: number?)
+		if depth > 4 or #corridorSegments >= MAX_SEGMENTS then return end
+
+		local alongZ = (dz ~= 0)
+		local len = rng:NextInteger(7, 13)
+		local slopeDir = forceSlope or 0
+		if forceSlope == nil and depth >= 1 and rng:NextNumber() < 0.28 then
+			slopeDir = (sy >= 16) and -1 or ((sy <= 7) and 1 or (rng:NextNumber() < 0.6 and -1 or 1))
+		end
+
+		local cx, cy, cz = sx, sy, sz
+		local actualSteps = 0
+		local isSloped = (slopeDir ~= 0)
+
+		for step = 1, len do
+			local nx = cx + dx
+			local nz = cz + dz
+			if nx < 4 or nx > GX - 4 or nz < 4 or nz > GZ - 4 then
+				break
+			end
+			cx, cz = nx, nz
+			if isSloped and (step % 2 == 0) then
+				local nextY = cy + slopeDir
+				if nextY >= 4 and nextY <= GY - 5 then
+					cy = nextY
+				else
+					isSloped = false
+				end
+			end
+			carveShaftSlice(cx, cy, cz, alongZ, isSloped and 4 or 3)
+			actualSteps += 1
+		end
+
+		if actualSteps < 4 then return end
+
+		table.insert(corridorSegments, {
+			x = sx, y = sy, z = sz,
+			dx = dx, dz = dz,
+			len = actualSteps,
+			sloped = isSloped,
+			hasTrack = (not isSloped) and (depth <= 2) and (rng:NextNumber() < 0.72),
+		})
+
+		-- Optional small circular junction pocket at branch end
+		if rng:NextNumber() < 0.35 then
+			carveEllipsoid(cx, cy + 1, cz, 2.3, 2.1, 2.3, false)
+			-- Ensure junction floor stays bridged if over cave
+			for jx = cx - 1, cx + 1 do
+				for jz = cz - 1, cz + 1 do
+					if isInner(jx, cy - 1, jz) and grid[jx][cy - 1][jz] == "Air" then
+						grid[jx][cy - 1][jz] = "WoodPlank"
+					end
+				end
+			end
+		end
+
+		-- Fork perpendicular & continuing child mineshafts!
+		local perp1 = {-dz, dx}
+		local perp2 = {dz, -dx}
+		if rng:NextNumber() < 0.72 then
+			growCorridor(cx, cy, cz, perp1[1], perp1[2], depth + 1, nil)
+		end
+		if rng:NextNumber() < 0.58 then
+			growCorridor(cx, cy, cz, perp2[1], perp2[2], depth + 1, nil)
+		end
+		if depth <= 2 and rng:NextNumber() < 0.48 then
+			growCorridor(cx, cy, cz, dx, dz, depth + 1, nil)
+		end
+	end
+
+	-- Launch procedural branching mineshaft trunks from all 3 tiers of the Vertical Shaft!
+	for tIdx, ty in ipairs(TIERS) do
+		for dIdx, dir in ipairs(CARDINALS) do
+			-- Slightly randomize trunk branches per tier so every tier has an asymmetric, authentic layout!
+			if tIdx == 2 or rng:NextNumber() < 0.85 then
+				local startX = hubX + dir[1] * 2
+				local startZ = hubZ + dir[2] * 2
+				-- Guarantee at least 2 sloped connecting ramps linking Upper->Mid and Mid->Deep!
+				local forcedSlope = nil
+				if tIdx == 1 and dIdx == 1 then forcedSlope = -1
+				elseif tIdx == 2 and dIdx == 3 then forcedSlope = -1
+				elseif tIdx == 3 and dIdx == 2 then forcedSlope = 1 end
+				growCorridor(startX, ty, startZ, dir[1], dir[2], 1, forcedSlope)
+			end
+		end
+	end
+
+	-- Also carve short organic feeder tunnels connecting each Grotto chamber to the nearest shaft tier!
+	for _, g in ipairs(grottoCenters) do
+		local dx = (hubX > g.x) and 1 or -1
+		local dz = (hubZ > g.z) and 1 or -1
+		growCorridor(g.x, math.clamp(g.y, 4, GY - 5), g.z, dx, 0, 3, 0)
+		growCorridor(g.x, math.clamp(g.y, 4, GY - 5), g.z, 0, dz, 3, 0)
+	end
+
+	-- 5. Instantiate ONLY surface-exposed voxel blocks (fast & lag-free!)
 	local created = 0
 	for x = 1, GX do
 		for y = 1, GY do
@@ -371,7 +604,7 @@ function VoxelMineService.GenerateMine()
 				if isExposedToAir(x, y, z) then
 					spawnBlockPart(x, y, z)
 					created += 1
-					if created % 320 == 0 then
+					if created % 380 == 0 then
 						task.wait()
 					end
 				end
@@ -379,77 +612,218 @@ function VoxelMineService.GenerateMine()
 		end
 	end
 
-	-- 5. Add Handcrafted Mine Architecture Props (Timber Arches, Minecart Rails, Crystals, Magma Glow, Lanterns!)
+	-- 6. STAGE C: Procedural Props — Outer Subterranean Vault, Central Shaft Scaffolding & Ladders, Timber Arches, Trestle Legs, Rails, Minecarts & Biome Details!
 	local decorFolder = Instance.new("Folder")
 	decorFolder.Name = "MineArchitecture"
 	decorFolder.Parent = mineFolder
 
-	-- Wooden Timber Support Arches + Hanging Lanterns along main shafts!
-	for _, zPos in ipairs({10, 14, 23, 27}) do
-		spawnTimberArch(decorFolder, 18, 13, zPos, true, (zPos == 10 or zPos == 27))
-	end
-	for _, xPos in ipairs({10, 14, 23, 27}) do
-		spawnTimberArch(decorFolder, xPos, 13, 18, false, (xPos == 10 or xPos == 27))
-	end
-	-- Timber Arches along Deep Deepslate Gallery
-	for _, xPos in ipairs({14, 19, 23}) do
-		spawnTimberArch(decorFolder, xPos, 5, 28, false, (xPos == 19))
-	end
-
-	-- Steel Minecart Tracks along Upper Cross Corridors & Atrium!
-	local railY = GameConfig.GridToWorld(18, 13, 18).Y - BS * 0.5
-	spawnRailSegment(decorFolder,
-		Vector3.new(GameConfig.GridToWorld(7, 13, 18).X, railY, GameConfig.GridToWorld(18, 13, 18).Z + 2),
-		Vector3.new(GameConfig.GridToWorld(30, 13, 18).X, railY, GameConfig.GridToWorld(18, 13, 18).Z + 2))
-	spawnRailSegment(decorFolder,
-		Vector3.new(GameConfig.GridToWorld(18, 13, 7).X + 2, railY, GameConfig.GridToWorld(18, 13, 7).Z),
-		Vector3.new(GameConfig.GridToWorld(18, 13, 30).X + 2, railY, GameConfig.GridToWorld(18, 13, 30).Z))
-
-	-- Grand Atrium Warm Corner Lanterns + Central Overhead Chandelier
-	for _, c in ipairs({{15, 14, 15}, {22, 14, 15}, {15, 14, 22}, {22, 14, 22}}) do
-		spawnCavernTorch(decorFolder, GameConfig.GridToWorld(c[1], c[2], c[3]), Color3.fromRGB(255, 200, 100), 0.8)
-	end
-	-- Outer Ring & Corner Chamber Lighting
-	spawnCavernTorch(decorFolder, GameConfig.GridToWorld(8, 12, 8), Color3.fromRGB(115, 255, 145), 0.85) -- Lush green glow!
-	spawnCavernTorch(decorFolder, GameConfig.GridToWorld(29, 14, 8), Color3.fromRGB(255, 205, 105), 0.9)  -- NE Depot warm glow!
-	spawnCavernTorch(decorFolder, GameConfig.GridToWorld(18, 14, 6), Color3.fromRGB(255, 195, 95), 0.75)
-	spawnCavernTorch(decorFolder, GameConfig.GridToWorld(18, 14, 31), Color3.fromRGB(255, 195, 95), 0.75)
-	spawnCavernTorch(decorFolder, GameConfig.GridToWorld(6, 14, 18), Color3.fromRGB(255, 195, 95), 0.75)
-	spawnCavernTorch(decorFolder, GameConfig.GridToWorld(31, 14, 18), Color3.fromRGB(255, 195, 95), 0.75)
-
-	-- SW Crystal Geode Grotto Glowing Crystal Clusters!
-	local grottoFloorY = GameConfig.GridToWorld(8, 5, 29).Y - BS * 0.5
-	spawnCrystalCluster(decorFolder, Vector3.new(GameConfig.GridToWorld(6, 5, 27).X, grottoFloorY, GameConfig.GridToWorld(6, 5, 27).Z), Color3.fromRGB(48, 240, 255))
-	spawnCrystalCluster(decorFolder, Vector3.new(GameConfig.GridToWorld(10, 5, 31).X, grottoFloorY, GameConfig.GridToWorld(10, 5, 31).Z), Color3.fromRGB(190, 95, 255))
-	spawnCrystalCluster(decorFolder, Vector3.new(GameConfig.GridToWorld(6, 5, 31).X, grottoFloorY, GameConfig.GridToWorld(6, 5, 31).Z), Color3.fromRGB(65, 245, 255))
-
-	-- SE Deep Magma Cavern Safe Glowing Lava Floor Pool (thin decorative magma pad under walkway!)
-	local magmaCenter = GameConfig.GridToWorld(29, 5, 29)
-	local magmaPad = makeDecor(decorFolder, "MagmaPoolGlow", Vector3.new(12, 0.25, 12), CFrame.new(magmaCenter.X, grottoFloorY + 0.12, magmaCenter.Z), Color3.fromRGB(255, 90, 18), Enum.Material.Neon, false)
-	local magmaLight = Instance.new("PointLight")
-	magmaLight.Color = Color3.fromRGB(255, 110, 30)
-	magmaLight.Brightness = 1.2
-	magmaLight.Range = 28
-	magmaLight.Parent = magmaPad
-	-- Safe basalt stepping bridge across magma glow
-	makeDecor(decorFolder, "MagmaBridge", Vector3.new(14, 0.55, 4.5), CFrame.new(magmaCenter.X, grottoFloorY + 0.3, magmaCenter.Z), Color3.fromRGB(52, 54, 64), Enum.Material.Basalt, true)
-
-	-- 6. Build 18 Spread-Out Guaranteed-Safe Random Spawn Spots Across the Entire Mine!
-	local candidateSpawns = {
-		{16, 13, 16}, {21, 13, 16}, {16, 13, 21}, {21, 13, 21}, -- Grand Atrium corners
-		{8, 11, 8},   {9, 11, 6},                                -- NW Lush Mossy Cavern
-		{29, 13, 8},  {27, 13, 10},                              -- NE Timber Ore Depot
-		{8, 5, 29},   {10, 5, 27},                               -- SW Deep Crystal Geode Grotto
-		{28, 5, 29},  {31, 5, 27},                               -- SE Deep Magma Cavern
-		{18, 5, 28},  {19, 5, 26},                               -- Central Deep Deepslate Gallery
-		{18, 13, 7},  {18, 13, 30},                              -- North & South Ring Intersections
-		{7, 13, 18},  {30, 13, 18},                              -- West & East Ring Intersections
+	-- 0) Sealed 6-Wall Dark Subterranean Basalt Outer Vault (blocks 100% of outdoor sky/sunlight even during Admin Vanish Noclip Flight!)
+	local vaultMin = GameConfig.MINE_ORIGIN
+	local vaultSize = Vector3.new(GX * BS, GY * BS, GZ * BS)
+	local vaultCenter = vaultMin + vaultSize * 0.5
+	local wallT = 4
+	local vaultCol = Color3.fromRGB(18, 20, 28)
+	local vaultWalls = {
+		{name = "VaultRoof",  sz = Vector3.new(vaultSize.X + wallT * 2, wallT, vaultSize.Z + wallT * 2), pos = Vector3.new(vaultCenter.X, vaultMin.Y + vaultSize.Y + wallT * 0.5, vaultCenter.Z)},
+		{name = "VaultFloor", sz = Vector3.new(vaultSize.X + wallT * 2, wallT, vaultSize.Z + wallT * 2), pos = Vector3.new(vaultCenter.X, vaultMin.Y - wallT * 0.5, vaultCenter.Z)},
+		{name = "VaultNorth", sz = Vector3.new(vaultSize.X + wallT * 2, vaultSize.Y + wallT * 2, wallT), pos = Vector3.new(vaultCenter.X, vaultCenter.Y, vaultMin.Z - wallT * 0.5)},
+		{name = "VaultSouth", sz = Vector3.new(vaultSize.X + wallT * 2, vaultSize.Y + wallT * 2, wallT), pos = Vector3.new(vaultCenter.X, vaultCenter.Y, vaultMin.Z + vaultSize.Z + wallT * 0.5)},
+		{name = "VaultWest",  sz = Vector3.new(wallT, vaultSize.Y + wallT * 2, vaultSize.Z + wallT * 2), pos = Vector3.new(vaultMin.X - wallT * 0.5, vaultCenter.Y, vaultCenter.Z)},
+		{name = "VaultEast",  sz = Vector3.new(wallT, vaultSize.Y + wallT * 2, vaultSize.Z + wallT * 2), pos = Vector3.new(vaultMin.X + vaultSize.X + wallT * 0.5, vaultCenter.Y, vaultCenter.Z)},
 	}
-	for _, sc in ipairs(candidateSpawns) do
-		local sx, sy, sz = sc[1], sc[2], sc[3]
-		if inBounds(sx, sy, sz) and grid[sx][sy][sz] == "Air" and inBounds(sx, sy + 1, sz) and grid[sx][sy + 1][sz] == "Air" then
-			table.insert(spawnPoints, GameConfig.GridToWorld(sx, sy, sz))
+	for _, vw in ipairs(vaultWalls) do
+		local vp = makeDecor(decorFolder, vw.name, vw.sz, CFrame.new(vw.pos), vaultCol, Enum.Material.Basalt, true)
+		vp.CastShadow = true
+	end
+
+	-- A) Central Vertical Pit Shaft Timber Corner Columns, Climbable Wooden Ladders & Warm Lanterns!
+	local shaftBottomY = GameConfig.GridToWorld(hubX, 5, hubZ).Y - BS * 0.5
+	local shaftTopY = GameConfig.GridToWorld(hubX, 23, hubZ).Y + BS * 0.5
+	local shaftH = shaftTopY - shaftBottomY
+	for _, ox in ipairs({-2, 2}) do
+		for _, oz in ipairs({-2, 2}) do
+			local cp = GameConfig.GridToWorld(hubX + ox, 5, hubZ + oz)
+			makeDecor(decorFolder, "ShaftPillar", Vector3.new(0.95, shaftH, 0.95),
+				CFrame.new(cp.X + (ox > 0 and 1.35 or -1.35), shaftBottomY + shaftH * 0.5, cp.Z + (oz > 0 and 1.35 or -1.35)),
+				Color3.fromRGB(98, 64, 36), Enum.Material.Wood, false)
 		end
+	end
+
+	-- Climbable vertical TrussPart ladder up the drop-opening corner of the 5x5 Central Shaft (connects Deep y=5 -> Mid y=12 -> Upper y=19!)
+	local ladderTopY = GameConfig.GridToWorld(hubX, 20, hubZ).Y - BS * 0.5
+	local ladderH = ladderTopY - shaftBottomY
+	local ladderCellWorld = GameConfig.GridToWorld(hubX + 2, 5, hubZ + 1)
+	local truss = Instance.new("TrussPart")
+	truss.Name = "CentralShaftLadder"
+	truss.Anchored = true
+	truss.CanCollide = true
+	truss.CanQuery = false
+	truss.Size = Vector3.new(2, math.max(4, math.floor(ladderH / 2) * 2), 2)
+	truss.CFrame = CFrame.new(ladderCellWorld.X + 0.8, shaftBottomY + truss.Size.Y * 0.5, ladderCellWorld.Z)
+	truss.Color = Color3.fromRGB(142, 98, 52)
+	truss.Material = Enum.Material.Wood
+	truss.Parent = decorFolder
+
+	for _, ty in ipairs(TIERS) do
+		local lp = GameConfig.GridToWorld(hubX, ty + 2, hubZ)
+		spawnLantern(decorFolder, lp, Color3.fromRGB(255, 204, 102), 1.0, true)
+	end
+
+	-- B) Grounded Timber Support Arches, Continuous Rails & Voxel Minecarts along generated corridors!
+	local cartsPlaced = 0
+	local CART_COLORS = {
+		Color3.fromRGB(255, 208, 52),
+		Color3.fromRGB(48, 238, 255),
+		Color3.fromRGB(48, 255, 125),
+	}
+
+	for segIdx, seg in ipairs(corridorSegments) do
+		if not seg.sloped then
+			local alongZ = (seg.dz ~= 0)
+			for step = 2, seg.len - 1 do
+				local cx = seg.x + seg.dx * step
+				local cz = seg.z + seg.dz * step
+				local cy = seg.y
+
+				-- Timber Support Arch every 4 blocks (strictly grounded!)
+				if step % 4 == 2 then
+					local lanternHere = ((step + segIdx) % 8 == 2)
+					trySpawnGroundedTimberArch(decorFolder, cx, cy, cz, alongZ, lanternHere)
+				end
+
+				-- Continuous Steel Minecart Rails on solid/bridged tiles!
+				if seg.hasTrack and isSolid(cx, cy - 1, cz) and grid[cx][cy][cz] == "Air" then
+					local wp = GameConfig.GridToWorld(cx, cy, cz)
+					local floorPos = Vector3.new(wp.X, wp.Y - BS * 0.5, wp.Z)
+					spawnSingleTrackTile(decorFolder, floorPos, alongZ)
+
+					-- Place occasional Voxel Minecart near end of track!
+					if step == seg.len - 1 and cartsPlaced < 7 and rng:NextNumber() < 0.55 then
+						cartsPlaced += 1
+						spawnVoxelMinecart(decorFolder, floorPos, alongZ, CART_COLORS[((cartsPlaced - 1) % #CART_COLORS) + 1])
+					end
+				end
+			end
+		end
+	end
+
+	-- C) Wooden Trestle Support Legs under generated Cavern Bridges!
+	for idx, b in ipairs(bridgeBlocks) do
+		if idx % 3 == 1 and grid[b.x][b.y][b.z] == "WoodPlank" then
+			-- Trace downward through air up to 8 blocks to anchor trestle leg onto cavern floor!
+			local dropCells = 0
+			for checkY = b.y - 1, math.max(2, b.y - 8), -1 do
+				if grid[b.x][checkY][b.z] == "Air" then
+					dropCells += 1
+				else
+					break
+				end
+			end
+			if dropCells >= 2 then
+				local topWorld = GameConfig.GridToWorld(b.x, b.y, b.z)
+				local legH = dropCells * BS
+				makeDecor(decorFolder, "BridgeTrestleLeg", Vector3.new(0.8, legH, 0.8),
+					CFrame.new(topWorld.X, topWorld.Y - BS * 0.5 - legH * 0.5, topWorld.Z),
+					Color3.fromRGB(94, 60, 34), Enum.Material.Wood, false)
+			end
+		end
+	end
+
+	-- D) Natural Cavern Details: Stalactites, Stalagmites, Glowing Crystal Clusters & Bioluminescent Vines!
+	local stalCount, crystalCount, vineCount = 0, 0, 0
+	for _ = 1, 260 do
+		local rx = rng:NextInteger(4, GX - 3)
+		local ry = rng:NextInteger(3, GY - 4)
+		local rz = rng:NextInteger(4, GZ - 3)
+		if grid[rx][ry][rz] == "Air" and not corridorTileSet[cellKey(rx, ry, rz)] then
+			local wp = GameConfig.GridToWorld(rx, ry, rz)
+			-- Ceiling decoration (stalactite or lush glow-vine)
+			if isSolid(rx, ry + 1, rz) and grid[rx][ry - 1][rz] == "Air" then
+				local ceilType = grid[rx][ry + 1][rz]
+				local ceilPos = wp + Vector3.new(0, BS * 0.5, 0)
+				if ceilType == "MossStone" and vineCount < 16 then
+					vineCount += 1
+					spawnGlowVine(decorFolder, ceilPos, rng:NextNumber(3.5, 7.5))
+				elseif stalCount < 28 and (ceilType == "Stone" or ceilType == "Deepslate") then
+					stalCount += 1
+					spawnRockSpire(decorFolder, ceilPos, true, ry <= 10)
+				end
+			-- Floor decoration (crystal geode cluster or stalagmite)
+			elseif isSolid(rx, ry - 1, rz) and grid[rx][ry + 1][rz] == "Air" then
+				local floorType = grid[rx][ry - 1][rz]
+				local floorPos = wp - Vector3.new(0, BS * 0.5, 0)
+				if ry <= 11 and crystalCount < 16 and rng:NextNumber() < 0.45 then
+					crystalCount += 1
+					local cCols = {
+						Color3.fromRGB(48, 240, 255),
+						Color3.fromRGB(190, 88, 255),
+						Color3.fromRGB(52, 255, 135),
+					}
+					spawnCrystalCluster(decorFolder, floorPos, cCols[((crystalCount - 1) % #cCols) + 1])
+				elseif stalCount < 38 and (floorType == "Stone" or floorType == "Deepslate") then
+					stalCount += 1
+					spawnRockSpire(decorFolder, floorPos, false, ry <= 10)
+				end
+			end
+		end
+	end
+
+	-- Extra guaranteed crystals/lights inside the 3 procedural Grottoes!
+	for _, g in ipairs(grottoCenters) do
+		-- Find floor directly beneath grotto center
+		local fy = g.y
+		while fy > 2 and grid[g.x][fy - 1][g.z] == "Air" do
+			fy -= 1
+		end
+		local fp = GameConfig.GridToWorld(g.x, fy, g.z) - Vector3.new(0, BS * 0.5, 0)
+		if g.kind == "CRYSTAL" then
+			spawnCrystalCluster(decorFolder, fp, Color3.fromRGB(48, 240, 255))
+		elseif g.kind == "LUSH" then
+			spawnLantern(decorFolder, fp + Vector3.new(0, 1.4, 0), Color3.fromRGB(105, 255, 150), 0.95, false)
+		else
+			spawnLantern(decorFolder, fp + Vector3.new(0, 1.4, 0), Color3.fromRGB(255, 115, 35), 1.0, false)
+		end
+	end
+
+	-- 7. STAGE D: Collect 24 Well-Spaced Procedural Random Spawn Points Across All Shafts & Caverns!
+	local rawWalkable: {Vector3} = {}
+	for x = 4, GX - 3, 2 do
+		for y = 3, GY - 4 do
+			for z = 4, GZ - 3, 2 do
+				if grid[x][y][z] == "Air"
+					and grid[x][y + 1][z] == "Air"
+					and isSolid(x, y - 1, z)
+					and grid[x][y - 1][z] ~= "MagmaRock" then
+					table.insert(rawWalkable, GameConfig.GridToWorld(x, y, z))
+				end
+			end
+		end
+	end
+
+	-- Shuffle raw walkable candidates, then greedily pick well-spaced spawns (>= 20 studs apart)!
+	for i = #rawWalkable, 2, -1 do
+		local j = rng:NextInteger(1, i)
+		rawWalkable[i], rawWalkable[j] = rawWalkable[j], rawWalkable[i]
+	end
+
+	for _, cand in ipairs(rawWalkable) do
+		if #spawnPoints >= 24 then break end
+		local ok = true
+		for _, chosen in ipairs(spawnPoints) do
+			if (cand - chosen).Magnitude < 20 then
+				ok = false
+				break
+			end
+		end
+		if ok then
+			table.insert(spawnPoints, cand)
+			-- Place a warm miner's lantern beside each spawn point so nobody spawns in pitch darkness!
+			spawnLantern(decorFolder, cand + Vector3.new(1.3, 1.5, 1.3), Color3.fromRGB(255, 200, 100), 0.72, false)
+		end
+	end
+
+	if #spawnPoints == 0 then
+		table.insert(spawnPoints, adminSpawnPos)
 	end
 
 	return created
@@ -488,7 +862,6 @@ function VoxelMineService.DamageBlock(gx: number, gy: number, gz: number, damage
 		}
 	end
 
-	-- Block broken!
 	grid[gx][gy][gz] = "Air"
 	hpGrid[k] = nil
 	local baitEntry = baitOres[k]
@@ -532,7 +905,7 @@ function VoxelMineService.DamageBlock(gx: number, gy: number, gz: number, damage
 	}
 end
 
--- Admin places an ORGANIC MULTI-BLOCK Bait Diamond Vein (4-6 connected hidden blocks!) inside solid stone!
+-- Admin places an ORGANIC MULTI-BLOCK Bait Diamond Vein (4-6 connected hidden blocks!) inside solid rock!
 function VoxelMineService.PlaceBaitOre(originPos: Vector3, lookDir: Vector3)
 	local activeVeins = 0
 	for _ in pairs(baitVeins) do activeVeins += 1 end
@@ -544,12 +917,12 @@ function VoxelMineService.PlaceBaitOre(originPos: Vector3, lookDir: Vector3)
 	local seedX, seedY, seedZ = nil, nil, nil
 	local fallbackExposed = nil
 
-	for dist = 4, 44, 2 do
+	for dist = 4, 46, 2 do
 		local sample = originPos + dir * dist
 		local gx, gy, gz = GameConfig.WorldToGrid(sample)
 		if gx > 2 and gx < GX - 1 and gy > 1 and gy < GY - 1 and gz > 2 and gz < GZ - 1 then
 			local bType = grid[gx][gy][gz]
-			if bType == "Stone" or bType == "Deepslate" then
+			if bType == "Stone" or bType == "Deepslate" or bType == "MossStone" then
 				if not isExposedToAir(gx, gy, gz) then
 					seedX, seedY, seedZ = gx, gy, gz
 					break
@@ -564,8 +937,9 @@ function VoxelMineService.PlaceBaitOre(originPos: Vector3, lookDir: Vector3)
 		local fx, fy, fz = fallbackExposed[1], fallbackExposed[2], fallbackExposed[3]
 		for _, n in ipairs(NEIGHBORS) do
 			local nx, ny, nz = fx + n[1], fy + n[2], fz + n[3]
-			if nx > 1 and nx < GX and ny > 1 and ny < GY and nz > 1 and nz < GZ then
-				if (grid[nx][ny][nz] == "Stone" or grid[nx][ny][nz] == "Deepslate") and not isExposedToAir(nx, ny, nz) then
+			if isInner(nx, ny, nz) then
+				local bt = grid[nx][ny][nz]
+				if (bt == "Stone" or bt == "Deepslate" or bt == "MossStone") and not isExposedToAir(nx, ny, nz) then
 					seedX, seedY, seedZ = nx, ny, nz
 					break
 				end
@@ -574,7 +948,7 @@ function VoxelMineService.PlaceBaitOre(originPos: Vector3, lookDir: Vector3)
 	end
 
 	if not seedX then
-		return nil, "Aim toward a solid stone wall to hide a Bait Diamond Vein!"
+		return nil, "Aim toward a solid rock wall to hide a Bait Diamond Vein!"
 	end
 
 	local targetCount = math.random(GameConfig.BAIT_VEIN_MIN or 4, GameConfig.BAIT_VEIN_MAX or 6)
@@ -584,16 +958,16 @@ function VoxelMineService.PlaceBaitOre(originPos: Vector3, lookDir: Vector3)
 	local chosenSet = {[cellKey(seedX, seedY, seedZ)] = true}
 
 	local attempts = 0
-	while #chosenList < targetCount and attempts < 45 do
+	while #chosenList < targetCount and attempts < 50 do
 		attempts += 1
 		local anchor = chosenList[math.random(1, #chosenList)]
 		local n = NEIGHBORS[math.random(1, #NEIGHBORS)]
 		local nx, ny, nz = anchor.gx + n[1], anchor.gy + n[2], anchor.gz + n[3]
-		if nx > 1 and nx < GX and ny > 1 and ny < GY and nz > 1 and nz < GZ then
+		if isInner(nx, ny, nz) then
 			local nk = cellKey(nx, ny, nz)
 			if not chosenSet[nk] then
 				local bt = grid[nx][ny][nz]
-				if (bt == "Stone" or bt == "Deepslate" or bt == "Coal" or bt == "Iron") and not isExposedToAir(nx, ny, nz) then
+				if (bt == "Stone" or bt == "Deepslate" or bt == "MossStone" or bt == "Coal" or bt == "Iron") and not isExposedToAir(nx, ny, nz) then
 					chosenSet[nk] = true
 					table.insert(chosenList, {gx = nx, gy = ny, gz = nz})
 				end
@@ -647,7 +1021,7 @@ function VoxelMineService.GetActiveBaitOres()
 	return veinsOut
 end
 
--- Returns nearby resources within limited range (supports onlyRare & skips right-in-face exposed blocks for comfortable gameplay!)
+-- Returns nearby resources with stable cellKey IDs for zero-flicker incremental client diffing!
 function VoxelMineService.GetHiddenOresNear(pos: Vector3, radiusStuds: number, onlyRare: boolean?)
 	local cx, cy, cz = GameConfig.WorldToGrid(pos)
 	local rCells = math.ceil(radiusStuds / BS)
@@ -662,17 +1036,17 @@ function VoxelMineService.GetHiddenOresNear(pos: Vector3, radiusStuds: number, o
 				local bType = grid[x][y][z]
 				local def = GameConfig.BLOCKS[bType]
 				if def and def.XRay and (not onlyRare or def.IsRare) then
-					-- Skip bait blocks for Admin's general resource vision since Admin already has dedicated Magenta Bait Vein markers!
 					if onlyRare and def.IsBait then
 						continue
 					end
 					local wp = GameConfig.GridToWorld(x, y, z)
 					local d = (wp - pos).Magnitude
 					if d <= radiusStuds then
-						-- Skip already-exposed blocks right in your face (< 9 studs) so highlights never interfere with mining!
-						local exposed = (partMap[cellKey(x, y, z)] ~= nil)
-						if not (exposed and d < 9) then
+						local k = cellKey(x, y, z)
+						local exposed = (partMap[k] ~= nil)
+						if not (exposed and d < 8) then
 							table.insert(results, {
+								key = k,
 								pos = wp,
 								oreType = def.DisplayAs or bType,
 								dist = d,
@@ -689,7 +1063,7 @@ function VoxelMineService.GetHiddenOresNear(pos: Vector3, radiusStuds: number, o
 		if a.prio ~= b.prio then return a.prio < b.prio end
 		return a.dist < b.dist
 	end)
-	local cap = onlyRare and 64 or 100
+	local cap = onlyRare and 72 or 110
 	if #results > cap then
 		local trimmed = {}
 		for i = 1, cap do trimmed[i] = results[i] end
@@ -698,10 +1072,9 @@ function VoxelMineService.GetHiddenOresNear(pos: Vector3, radiusStuds: number, o
 	return results
 end
 
--- Helper for Cheater Bot AI: prioritizes Admin Bait Ores within 56 studs, else nearest Diamond/Emerald/Gold!
 function VoxelMineService.FindBestCheaterTarget(pos: Vector3)
 	local bestBait = nil
-	local bestBaitDist = 56
+	local bestBaitDist = 64
 	for _, b in pairs(baitOres) do
 		local d = (b.worldPos - pos).Magnitude
 		if d < bestBaitDist then
@@ -711,7 +1084,7 @@ function VoxelMineService.FindBestCheaterTarget(pos: Vector3)
 	end
 	if bestBait then return bestBait end
 
-	local ores = VoxelMineService.GetHiddenOresNear(pos, 56, true)
+	local ores = VoxelMineService.GetHiddenOresNear(pos, 64, true)
 	for _, o in ipairs(ores) do
 		if o.oreType == "Diamond" or o.oreType == "Emerald" then
 			local gx, gy, gz = GameConfig.WorldToGrid(o.pos)
@@ -731,14 +1104,14 @@ function VoxelMineService.FindAdjacentSolid(gx: number, gy: number, gz: number, 
 		local nx, ny, nz = gx + n[1], gy + n[2], gz + n[3]
 		if nx > 1 and nx < GX and ny >= 2 and ny <= GY - 3 and nz > 1 and nz < GZ then
 			local bType = grid[nx][ny][nz]
-			if bType ~= "Air" and bType ~= "Bedrock" then
+			if bType ~= "Air" and bType ~= "Bedrock" and bType ~= "WoodPlank" then
 				local score = math.random() * 0.4
 				if preferDir then
 					local v = Vector3.new(n[1], n[2], n[3]).Unit
 					score += v:Dot(preferDir.Unit) * 2.0
 				end
-				if bType == "Coal" or bType == "Iron" or bType == "Gold" or bType == "Diamond" then
-					score += 0.8
+				if bType == "Coal" or bType == "Iron" or bType == "Gold" or bType == "Diamond" or bType == "Emerald" then
+					score += 0.85
 				end
 				table.insert(candidates, {gx = nx, gy = ny, gz = nz, score = score})
 			end
@@ -749,16 +1122,14 @@ function VoxelMineService.FindAdjacentSolid(gx: number, gy: number, gz: number, 
 	return candidates[1]
 end
 
--- Returns a freshly SHUFFLED list of spread-out safe random spawns across the entire mine!
 function VoxelMineService.GetCavernSpawns(): {Vector3}
 	local list = {}
 	for _, p in ipairs(spawnPoints) do
 		table.insert(list, p)
 	end
 	if #list == 0 then
-		table.insert(list, GameConfig.GridToWorld(18, 13, 18))
+		table.insert(list, adminSpawnPos)
 	end
-	-- Fisher-Yates shuffle so every round & player spawns in a random part of the mine!
 	for i = #list, 2, -1 do
 		local j = math.random(1, i)
 		list[i], list[j] = list[j], list[i]
@@ -772,7 +1143,7 @@ function VoxelMineService.GetRandomSafeSpawn(): Vector3
 end
 
 function VoxelMineService.GetAdminSpawn(): Vector3
-	return GameConfig.GridToWorld(18, 15, 18)
+	return adminSpawnPos
 end
 
 return VoxelMineService

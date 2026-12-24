@@ -1,12 +1,12 @@
 -- Shared configuration for EXPOSED! Admin vs. Cheater
 local GameConfig = {}
 
--- Voxel Mine Grid (Expanded 36x20x36 multi-level underground mine complex!)
+-- Voxel Mine Grid (44x26x44 Procedural Multi-Tier Mineshaft & Cavern System!)
 GameConfig.BLOCK_SIZE = 4
-GameConfig.GRID_X = 36
-GameConfig.GRID_Y = 20
-GameConfig.GRID_Z = 36
-GameConfig.MINE_ORIGIN = Vector3.new(-72, -88, -72)
+GameConfig.GRID_X = 44
+GameConfig.GRID_Y = 26
+GameConfig.GRID_Z = 44
+GameConfig.MINE_ORIGIN = Vector3.new(-88, -112, -88)
 
 -- Round Timings & Win Conditions
 GameConfig.INTERMISSION_TIME = 12
@@ -36,8 +36,8 @@ GameConfig.CHEAT_ABILITIES = {
 	FastMine   = {Duration = 7, Cooldown = 15},
 	SpeedReach = {Duration = 7, Cooldown = 15},
 }
-GameConfig.ADMIN_RESOURCE_RANGE = 44
-GameConfig.ADMIN_ATTACK_RANGE = 38
+GameConfig.ADMIN_RESOURCE_RANGE = 52
+GameConfig.ADMIN_ATTACK_RANGE = 42
 
 -- World Positions
 GameConfig.LOBBY_SPAWN = Vector3.new(0, 44, 16)
@@ -64,10 +64,31 @@ GameConfig.BLOCKS = {
 		XRay = false,
 	},
 	Deepslate = {
-		Color = Color3.fromRGB(76, 80, 92),
+		Color = Color3.fromRGB(68, 73, 86),
 		Material = Enum.Material.Basalt,
 		Hardness = 2.8,
 		Coins = 4,
+		XRay = false,
+	},
+	WoodPlank = {
+		Color = Color3.fromRGB(138, 96, 54),
+		Material = Enum.Material.WoodPlanks,
+		Hardness = 3.0,
+		Coins = 3,
+		XRay = false,
+	},
+	MossStone = {
+		Color = Color3.fromRGB(84, 118, 76),
+		Material = Enum.Material.Slate,
+		Hardness = 2.2,
+		Coins = 4,
+		XRay = false,
+	},
+	MagmaRock = {
+		Color = Color3.fromRGB(185, 72, 24),
+		Material = Enum.Material.CrackedLava,
+		Hardness = 3.2,
+		Coins = 8,
 		XRay = false,
 	},
 	Coal = {

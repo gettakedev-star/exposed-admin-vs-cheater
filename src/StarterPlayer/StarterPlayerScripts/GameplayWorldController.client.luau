@@ -5,6 +5,7 @@ local RunService = game:GetService("RunService")
 local UserInputService = game:GetService("UserInputService")
 local Workspace = game:GetService("Workspace")
 local Debris = game:GetService("Debris")
+local Lighting = game:GetService("Lighting")
 
 local localPlayer = Players.LocalPlayer
 local playerGui = localPlayer:WaitForChild("PlayerGui")
@@ -257,6 +258,45 @@ local XRAY_STYLES = {
 }
 
 local wasXRayActive = false
+local oreBucketModels: {[string]: Model} = {}
+local activeOreProxies: {[string]: {part: Part, oreType: string}} = {}
+
+local function clearAllXRayProxies()
+	for _, entry in pairs(activeOreProxies) do
+		if entry.part and entry.part.Parent then
+			entry.part:Destroy()
+		end
+	end
+	table.clear(activeOreProxies)
+	for _, m in pairs(oreBucketModels) do
+		if m then m:Destroy() end
+	end
+	table.clear(oreBucketModels)
+	xrayFolder:ClearAllChildren()
+end
+
+local function rebuildBucketHighlight(oreType: string)
+	local m = oreBucketModels[oreType]
+	local style = XRAY_STYLES[oreType]
+	if not m or not style then return end
+
+	local oldHl = m:FindFirstChildOfClass("Highlight")
+	if oldHl then oldHl:Destroy() end
+
+	if m:FindFirstChildWhichIsA("BasePart") then
+		m.Parent = xrayFolder
+		local hl = Instance.new("Highlight")
+		hl.Adornee = m
+		hl.FillColor = style.Fill
+		hl.OutlineColor = style.Outline
+		hl.FillTransparency = style.FillTrans
+		hl.OutlineTransparency = style.OutlineTrans
+		hl.DepthMode = Enum.HighlightDepthMode.AlwaysOnTop
+		hl.Parent = m
+	else
+		m.Parent = nil
+	end
+end
 
 local function spawnXRayRadarPulse()
 	local char = localPlayer.Character
@@ -292,8 +332,8 @@ local function spawnXRayRadarPulse()
 end
 
 XRaySync.OnClientEvent:Connect(function(ores)
-	xrayFolder:ClearAllChildren()
 	if not ores or #ores == 0 then
+		clearAllXRayProxies()
 		wasXRayActive = false
 		return
 	end
@@ -306,22 +346,42 @@ XRaySync.OnClientEvent:Connect(function(ores)
 		end
 	end
 
-	-- Group ores by type FIRST
-	local buckets: {[string]: {any}} = {}
+	-- Incremental key-based diffing: zero flicker & zero unnecessary instance churn as Admin/Cheater moves!
+	local incoming: {[string]: {pos: Vector3, oreType: string}} = {}
 	for _, o in ipairs(ores) do
 		local t = XRAY_STYLES[o.oreType] and o.oreType or "Diamond"
-		if not buckets[t] then buckets[t] = {} end
-		table.insert(buckets[t], o)
+		local k = o.key or string.format("%d_%d_%d", math.round(o.pos.X), math.round(o.pos.Y), math.round(o.pos.Z))
+		incoming[k] = {pos = o.pos, oreType = t}
 	end
 
-	-- Build each Model with sleek, compact opaque inner cores BEFORE attaching Highlight & parenting to Workspace!
-	for oreType, list in pairs(buckets) do
-		local style = XRAY_STYLES[oreType]
-		local m = Instance.new("Model")
-		m.Name = "XRay_" .. oreType
+	local dirtyBuckets: {[string]: boolean} = {}
 
-		for _, o in ipairs(list) do
+	-- 1. Remove ores that left range, were mined, or changed type
+	for k, existing in pairs(activeOreProxies) do
+		local inc = incoming[k]
+		if (not inc) or (inc.oreType ~= existing.oreType) then
+			if existing.part and existing.part.Parent then
+				existing.part:Destroy()
+			end
+			dirtyBuckets[existing.oreType] = true
+			activeOreProxies[k] = nil
+		end
+	end
+
+	-- 2. Add newly discovered ores entering range
+	for k, inc in pairs(incoming) do
+		if not activeOreProxies[k] then
+			local oreType = inc.oreType
+			local style = XRAY_STYLES[oreType]
+			local m = oreBucketModels[oreType]
+			if not m then
+				m = Instance.new("Model")
+				m.Name = "XRay_" .. oreType
+				oreBucketModels[oreType] = m
+			end
+
 			local proxy = Instance.new("Part")
+			proxy.Name = "Ore_" .. k
 			proxy.Anchored = true
 			proxy.CanCollide = false
 			proxy.CanQuery = false
@@ -332,20 +392,17 @@ XRaySync.OnClientEvent:Connect(function(ores)
 			proxy.Material = Enum.Material.SmoothPlastic
 			-- Sleek 1.85 inner core gives crisp spacing between blocks so walls & tunnels stay completely readable!
 			proxy.Size = Vector3.new(1.85, 1.85, 1.85)
-			proxy.Position = o.pos
+			proxy.Position = inc.pos
 			proxy.Parent = m
+
+			activeOreProxies[k] = {part = proxy, oreType = oreType}
+			dirtyBuckets[oreType] = true
 		end
+	end
 
-		local hl = Instance.new("Highlight")
-		hl.Adornee = m
-		hl.FillColor = style.Fill
-		hl.OutlineColor = style.Outline
-		hl.FillTransparency = style.FillTrans
-		hl.OutlineTransparency = style.OutlineTrans
-		hl.DepthMode = Enum.HighlightDepthMode.AlwaysOnTop
-		hl.Parent = m
-
-		m.Parent = xrayFolder
+	-- 3. Rebind Highlight only on buckets whose children changed
+	for oreType in pairs(dirtyBuckets) do
+		rebuildBucketHighlight(oreType)
 	end
 end)
 
@@ -765,6 +822,94 @@ end)
 -- ============================================================
 local wasFlying = false
 local lastPhaseSeen = ""
+local isUndergroundLighting = false
+
+-- Capture baseline surface (Lobby / Courtroom) Lighting & Atmosphere so we can toggle rich subterranean cave ambiance underground!
+local atmo = Lighting:FindFirstChildOfClass("Atmosphere")
+local surfaceLighting = {
+	Ambient = Lighting.Ambient,
+	OutdoorAmbient = Lighting.OutdoorAmbient,
+	Brightness = Lighting.Brightness,
+	AtmoDensity = atmo and atmo.Density or 0.3,
+	AtmoColor = atmo and atmo.Color or Color3.fromRGB(199, 218, 245),
+	AtmoDecay = atmo and atmo.Decay or Color3.fromRGB(106, 132, 175),
+	AtmoHaze = atmo and atmo.Haze or 0,
+	AtmoGlare = atmo and atmo.Glare or 0,
+}
+
+local function setUndergroundAmbiance(underground: boolean)
+	if isUndergroundLighting == underground then return end
+	isUndergroundLighting = underground
+	local curAtmo = Lighting:FindFirstChildOfClass("Atmosphere")
+	if underground then
+		Lighting.Ambient = Color3.fromRGB(52, 58, 74)
+		Lighting.OutdoorAmbient = Color3.fromRGB(18, 20, 28)
+		Lighting.Brightness = 0.4
+		if curAtmo then
+			curAtmo.Density = 0.24
+			curAtmo.Color = Color3.fromRGB(16, 18, 26)
+			curAtmo.Decay = Color3.fromRGB(10, 12, 18)
+			curAtmo.Haze = 2.2
+			curAtmo.Glare = 0
+		end
+	else
+		Lighting.Ambient = surfaceLighting.Ambient
+		Lighting.OutdoorAmbient = surfaceLighting.OutdoorAmbient
+		Lighting.Brightness = surfaceLighting.Brightness
+		if curAtmo then
+			curAtmo.Density = surfaceLighting.AtmoDensity
+			curAtmo.Color = surfaceLighting.AtmoColor
+			curAtmo.Decay = surfaceLighting.AtmoDecay
+			curAtmo.Haze = surfaceLighting.AtmoHaze
+			curAtmo.Glare = surfaceLighting.AtmoGlare
+		end
+	end
+end
+local flightHrp: BasePart? = nil
+local flightAtt: Attachment? = nil
+local flightVel: LinearVelocity? = nil
+local flightOri: AlignOrientation? = nil
+local lastAdminPosSyncTime = 0
+local lastSyncedAdminPos: Vector3? = nil
+
+local function cleanupFlightMovers()
+	if flightVel then flightVel:Destroy() flightVel = nil end
+	if flightOri then flightOri:Destroy() flightOri = nil end
+	if flightAtt then flightAtt:Destroy() flightAtt = nil end
+	flightHrp = nil
+end
+
+local function ensureFlightMovers(hrp: BasePart): (LinearVelocity, AlignOrientation)
+	if flightHrp ~= hrp or not flightAtt or not flightAtt.Parent or not flightVel or not flightVel.Parent or not flightOri or not flightOri.Parent then
+		cleanupFlightMovers()
+		flightHrp = hrp
+
+		local att = Instance.new("Attachment")
+		att.Name = "AdminFlightAtt"
+		att.Parent = hrp
+		flightAtt = att
+
+		local lv = Instance.new("LinearVelocity")
+		lv.Name = "AdminFlightVel"
+		lv.Attachment0 = att
+		lv.VelocityConstraintMode = Enum.VelocityConstraintMode.Vector
+		lv.RelativeTo = Enum.ActuatorRelativeTo.World
+		lv.MaxForce = math.huge
+		lv.VectorVelocity = Vector3.zero
+		lv.Parent = hrp
+		flightVel = lv
+
+		local ao = Instance.new("AlignOrientation")
+		ao.Name = "AdminFlightOri"
+		ao.Mode = Enum.OrientationAlignmentMode.OneAttachment
+		ao.Attachment0 = att
+		ao.RigidityEnabled = true
+		ao.CFrame = hrp.CFrame.Rotation
+		ao.Parent = hrp
+		flightOri = ao
+	end
+	return flightVel :: LinearVelocity, flightOri :: AlignOrientation
+end
 
 RunService.RenderStepped:Connect(function(dt)
 	local phase = localPlayer:GetAttribute("GamePhase")
@@ -774,7 +919,27 @@ RunService.RenderStepped:Connect(function(dt)
 	local hrp = char and char:FindFirstChild("HumanoidRootPart")
 	local hum = char and char:FindFirstChildOfClass("Humanoid")
 
-	-- Snap camera nicely toward Glass Cage & Evidence Board when Trial begins
+	-- Snap camera nicely when entering Mining or Trial, and adapt Underground Cave Atmosphere & Zoom!
+	local undergroundNow = (phase == "MINING" and hrp ~= nil and hrp.Position.Y < 5)
+	setUndergroundAmbiance(undergroundNow)
+	if undergroundNow then
+		local desiredMaxZoom = vanished and 24 or 14
+		if localPlayer.CameraMaxZoomDistance ~= desiredMaxZoom then
+			localPlayer.CameraMaxZoomDistance = desiredMaxZoom
+		end
+		if lastPhaseSeen ~= "MINING" and hrp then
+			-- Pull camera cleanly inside the procedural shaft right on round start!
+			localPlayer.CameraMinZoomDistance = 8
+			task.delay(0.1, function()
+				localPlayer.CameraMinZoomDistance = 0.5
+			end)
+		end
+	else
+		if localPlayer.CameraMaxZoomDistance ~= 45 then
+			localPlayer.CameraMaxZoomDistance = 45
+		end
+	end
+
 	if phase == "TRIAL" and lastPhaseSeen ~= "TRIAL" then
 		local cam = Workspace.CurrentCamera
 		if cam and hrp then
@@ -821,12 +986,25 @@ RunService.RenderStepped:Connect(function(dt)
 	-- 1b. Admin Through-Wall Player Silhouettes (AlwaysOnTop ESP on all miners!)
 	updateAdminPlayerESP(hoveredModel)
 
-	-- 2. Admin Vanish Smooth 3D Noclip Flight
+	-- 1c. Live Admin Position Heartbeat (keeps server ore scanning & attack checks 100% synced while walking or flying!)
+	if phase == "MINING" and role == "ADMIN" and hrp then
+		local now = os.clock()
+		local moved = (not lastSyncedAdminPos) or ((hrp.Position - lastSyncedAdminPos).Magnitude >= 1.5)
+		if (moved and (now - lastAdminPosSyncTime) >= 0.18) or ((now - lastAdminPosSyncTime) >= 0.50) then
+			lastAdminPosSyncTime = now
+			lastSyncedAdminPos = hrp.Position
+			AdminActionRequest:FireServer("SYNC_POS", hrp.Position)
+		end
+	else
+		lastSyncedAdminPos = nil
+	end
+
+	-- 2. Admin Vanish Smooth 3D Noclip Flight (Unanchored LinearVelocity so client-to-server physics replication stays live!)
 	local shouldFly = (phase == "MINING" and role == "ADMIN" and vanished and hrp and hum)
 	if shouldFly then
 		wasFlying = true
 		hum.PlatformStand = true
-		hrp.Anchored = true
+		hrp.Anchored = false
 
 		for _, p in char:GetDescendants() do
 			if p:IsA("BasePart") then
@@ -837,6 +1015,7 @@ RunService.RenderStepped:Connect(function(dt)
 			end
 		end
 
+		local lv, ao = ensureFlightMovers(hrp)
 		local cam = Workspace.CurrentCamera
 		if cam then
 			local moveVec = Vector3.zero
@@ -854,29 +1033,48 @@ RunService.RenderStepped:Connect(function(dt)
 				moveVec = hum.MoveDirection
 			end
 
-			if moveVec.Magnitude > 0.01 then
-				local speed = 42
-				local nextPos = hrp.Position + moveVec.Unit * speed * dt
-				-- Strictly clamp inside Bedrock mine boundaries so Admin can never fly out of the map!
-				local minB = GameConfig.MINE_ORIGIN + Vector3.new(5, 5, 5)
-				local maxB = GameConfig.MINE_ORIGIN + Vector3.new(GameConfig.GRID_X * 4 - 5, GameConfig.GRID_Y * 4 - 5, GameConfig.GRID_Z * 4 - 5)
-				nextPos = Vector3.new(
-					math.clamp(nextPos.X, minB.X, maxB.X),
-					math.clamp(nextPos.Y, minB.Y, maxB.Y),
-					math.clamp(nextPos.Z, minB.Z, maxB.Z)
+			local bs = GameConfig.BLOCK_SIZE
+			local minB = GameConfig.MINE_ORIGIN + Vector3.new(5, 5, 5)
+			local maxB = GameConfig.MINE_ORIGIN + Vector3.new(GameConfig.GRID_X * bs - 5, GameConfig.GRID_Y * bs - 5, GameConfig.GRID_Z * bs - 5)
+
+			local speed = 44
+			local vel = (moveVec.Magnitude > 0.01) and (moveVec.Unit * speed) or Vector3.zero
+			local pos = hrp.Position
+
+			-- Stop outward velocity at Bedrock walls so Admin glides cleanly along boundaries and never clips outside!
+			local vx, vy, vz = vel.X, vel.Y, vel.Z
+			if (pos.X <= minB.X and vx < 0) or (pos.X >= maxB.X and vx > 0) then vx = 0 end
+			if (pos.Y <= minB.Y and vy < 0) or (pos.Y >= maxB.Y and vy > 0) then vy = 0 end
+			if (pos.Z <= minB.Z and vz < 0) or (pos.Z >= maxB.Z and vz > 0) then vz = 0 end
+			lv.VectorVelocity = Vector3.new(vx, vy, vz)
+
+			if pos.X < minB.X - 0.5 or pos.X > maxB.X + 0.5
+				or pos.Y < minB.Y - 0.5 or pos.Y > maxB.Y + 0.5
+				or pos.Z < minB.Z - 0.5 or pos.Z > maxB.Z + 0.5 then
+				local clamped = Vector3.new(
+					math.clamp(pos.X, minB.X, maxB.X),
+					math.clamp(pos.Y, minB.Y, maxB.Y),
+					math.clamp(pos.Z, minB.Z, maxB.Z)
 				)
-				local flatLook = Vector3.new(cam.CFrame.LookVector.X, 0, cam.CFrame.LookVector.Z)
-				if flatLook.Magnitude > 0.05 then
-					hrp.CFrame = CFrame.lookAt(nextPos, nextPos + flatLook)
-				else
-					hrp.CFrame = CFrame.new(nextPos)
-				end
+				hrp.CFrame = CFrame.new(clamped) * hrp.CFrame.Rotation
 			end
+
+			local flatLook = Vector3.new(cam.CFrame.LookVector.X, 0, cam.CFrame.LookVector.Z)
+			if flatLook.Magnitude > 0.05 then
+				ao.CFrame = CFrame.lookAt(Vector3.zero, flatLook)
+			end
+		else
+			lv.VectorVelocity = Vector3.zero
 		end
 	elseif wasFlying then
 		wasFlying = false
+		cleanupFlightMovers()
 		if hum then hum.PlatformStand = false end
-		if hrp and phase ~= "TRIAL" then hrp.Anchored = false end
+		if hrp and phase ~= "TRIAL" then
+			hrp.Anchored = false
+			hrp.CanCollide = true
+			hrp.AssemblyLinearVelocity = Vector3.zero
+		end
 		if char then
 			for _, p in char:GetDescendants() do
 				if p:IsA("BasePart") then

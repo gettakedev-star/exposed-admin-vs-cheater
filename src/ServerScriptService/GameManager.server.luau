@@ -81,6 +81,7 @@ local phaseTimer = GameConfig.INTERMISSION_TIME
 local roundBanner = "Waiting for miners..."
 local adminPlayer: Player? = nil
 local adminVanished = false
+local adminLivePos: Vector3? = nil
 local adminStrikes = GameConfig.ADMIN_MAX_STRIKES
 local lastBaitTime = 0
 local lastTrialEndTime = 0
@@ -269,6 +270,8 @@ local function setCharacterVanished(player: Player, vanished: boolean)
 			end
 			if vanished then
 				desc.CanCollide = false
+			elseif desc.Name == "HumanoidRootPart" or desc.Name == "UpperTorso" or desc.Name == "LowerTorso" or desc.Name == "Torso" then
+				desc.CanCollide = true
 			end
 		elseif desc:IsA("Decal") or desc:IsA("Texture") then
 			desc.Transparency = vanished and 1 or 0
@@ -387,6 +390,28 @@ local function broadcastGameState()
 	end
 end
 
+local function getEffectiveAdminMinePos(): Vector3?
+	if not adminPlayer or not adminPlayer.Parent then return nil end
+	if adminLivePos then
+		return adminLivePos
+	end
+	local aHrp = adminPlayer.Character and adminPlayer.Character:FindFirstChild("HumanoidRootPart")
+	if aHrp and aHrp:IsA("BasePart") then
+		return aHrp.Position
+	end
+	return nil
+end
+
+local function refreshAdminOres()
+	if currentPhase ~= "MINING" or not adminPlayer or not adminPlayer.Parent then return end
+	local scanPos = getEffectiveAdminMinePos()
+	if not scanPos then return end
+	lastXRayScanPos[adminPlayer] = scanPos
+	lastXRayScanTime[adminPlayer] = os.clock()
+	local ores = VoxelMineService.GetHiddenOresNear(scanPos, GameConfig.ADMIN_RESOURCE_RANGE or 52, true)
+	XRaySync:FireClient(adminPlayer, ores)
+end
+
 local function recordBreakAndTelemetry(act: Actor, res: any, forcedFast: boolean?)
 	local now = os.clock()
 	table.insert(act.breakTimes, now)
@@ -404,7 +429,10 @@ local function recordBreakAndTelemetry(act: Actor, res: any, forcedFast: boolean
 
 	act.coins += (res.coins or 0)
 	if res.isOre then act.oresMined += 1 end
-	if res.isRare then act.rareOres += 1 end
+	if res.isRare then
+		act.rareOres += 1
+		refreshAdminOres()
+	end
 	if res.isBait then
 		act.baitOres += 1
 		-- Fire immediate BAIT VEIN TRIGGERED alert to Admin!
@@ -500,18 +528,8 @@ local function syncAdminTelemetryAndXRay()
 			baits = VoxelMineService.GetActiveBaitOres(),
 		})
 
-		-- Send nearby valuable resources (Gold, Diamond, Emerald) around Admin so they can watch veins & place smart traps!
-		local aHrp = adminPlayer.Character and adminPlayer.Character:FindFirstChild("HumanoidRootPart")
-		if aHrp then
-			local prevPos = lastXRayScanPos[adminPlayer]
-			local prevT = lastXRayScanTime[adminPlayer] or 0
-			if (not prevPos) or ((aHrp.Position - prevPos).Magnitude >= 8) or ((now - prevT) >= 2.0) then
-				lastXRayScanPos[adminPlayer] = aHrp.Position
-				lastXRayScanTime[adminPlayer] = now
-				local ores = VoxelMineService.GetHiddenOresNear(aHrp.Position, GameConfig.ADMIN_RESOURCE_RANGE or 44, true)
-				XRaySync:FireClient(adminPlayer, ores)
-			end
-		end
+		-- Continuously refresh nearby valuable resources (Gold, Diamond, Emerald) around Admin's live position!
+		refreshAdminOres()
 	end
 
 	-- 3. Tick Cheater timed abilities & send Limited-Range All-Resources X-Ray ONLY while active!
@@ -531,16 +549,11 @@ local function syncAdminTelemetryAndXRay()
 			if act.cheats.XRay and act.player.Character then
 				local hrp = act.player.Character:FindFirstChild("HumanoidRootPart")
 				if hrp then
-					local prevPos = lastXRayScanPos[act.player]
-					local prevT = lastXRayScanTime[act.player] or 0
-					-- Only refresh X-Ray highlights when Cheater moves >= 8 studs or every 2.0s (prevents highlight flicker!)
-					if (not prevPos) or ((hrp.Position - prevPos).Magnitude >= 8) or ((now - prevT) >= 2.0) then
-						lastXRayScanPos[act.player] = hrp.Position
-						lastXRayScanTime[act.player] = now
-						local range = (GameConfig.CHEAT_ABILITIES.XRay and GameConfig.CHEAT_ABILITIES.XRay.Range) or 42
-						local ores = VoxelMineService.GetHiddenOresNear(hrp.Position, range, false)
-						XRaySync:FireClient(act.player, ores)
-					end
+					lastXRayScanPos[act.player] = hrp.Position
+					lastXRayScanTime[act.player] = now
+					local range = (GameConfig.CHEAT_ABILITIES.XRay and GameConfig.CHEAT_ABILITIES.XRay.Range) or 42
+					local ores = VoxelMineService.GetHiddenOresNear(hrp.Position, range, false)
+					XRaySync:FireClient(act.player, ores)
 				end
 			elseif wasXRay and not act.cheats.XRay then
 				lastXRayScanPos[act.player] = nil
@@ -674,6 +687,7 @@ local function runTrialPhase(suspectId: string)
 	-- Teleport Admin, Suspect, Diggers, and Bots into Supreme Courtroom
 	if adminPlayer and adminPlayer.Parent then
 		adminVanished = false
+		adminLivePos = nil
 		setCharacterVanished(adminPlayer, false)
 		setCharacterFrozen(adminPlayer, false)
 		teleportPlayer(adminPlayer, GameConfig.COURT_JUDGE_POS, GameConfig.COURT_SUSPECT_POS)
@@ -856,9 +870,12 @@ local function runTrialPhase(suspectId: string)
 			end
 		end
 		if adminPlayer and adminPlayer.Parent then
-			teleportPlayer(adminPlayer, VoxelMineService.GetAdminSpawn())
+			local aSpawn = VoxelMineService.GetAdminSpawn()
+			adminLivePos = aSpawn
+			teleportPlayer(adminPlayer, aSpawn)
 		end
 		BotMinerService.SetAllFrozen(false)
+		syncAdminTelemetryAndXRay()
 		broadcastGameState()
 	end
 end
@@ -872,6 +889,7 @@ local function startRound()
 	adminPlayer = nil
 	cheaterActorId = nil
 	adminVanished = false
+	adminLivePos = nil
 	adminStrikes = GameConfig.ADMIN_MAX_STRIKES
 	roundWinner = nil
 	roundWinReason = ""
@@ -943,8 +961,10 @@ local function startRound()
 
 		local prof = profiles[p] or defaultProfile()
 		if p == adminPlayer then
+			local aSpawn = VoxelMineService.GetAdminSpawn()
+			adminLivePos = aSpawn
 			giveTool(p, prof.EquippedHammer or "BanHammer", true)
-			teleportPlayer(p, VoxelMineService.GetAdminSpawn())
+			teleportPlayer(p, aSpawn)
 		else
 			spawnIdx += 1
 			local aid = "P_" .. p.UserId
@@ -1043,12 +1063,14 @@ local function startRound()
 	phaseTimer = GameConfig.ROUND_TIME
 	roundBanner = "MINING STARTED! Watch closely... someone is cheating!"
 	lastTrialEndTime = os.clock() - GameConfig.TRIAL_COOLDOWN -- Ready immediately once evidence builds!
+	syncAdminTelemetryAndXRay()
 	broadcastGameState()
 end
 
 local function endRound()
 	currentPhase = "ROUND_END"
 	phaseTimer = GameConfig.ROUND_END_TIME
+	adminLivePos = nil
 	BotMinerService.ClearBots()
 
 	if not roundWinner then
@@ -1199,10 +1221,30 @@ end)
 AdminActionRequest.OnServerEvent:Connect(function(player, action, payload)
 	if player ~= adminPlayer then return end
 
-	if action == "TOGGLE_VANISH" and currentPhase == "MINING" then
+	if action == "SYNC_POS" and currentPhase == "MINING" then
+		if typeof(payload) ~= "Vector3" then return end
+		if payload.X ~= payload.X or payload.Y ~= payload.Y or payload.Z ~= payload.Z then return end
+		local minB = GameConfig.MINE_ORIGIN
+		local maxB = GameConfig.MINE_ORIGIN + Vector3.new(
+			GameConfig.GRID_X * GameConfig.BLOCK_SIZE,
+			GameConfig.GRID_Y * GameConfig.BLOCK_SIZE,
+			GameConfig.GRID_Z * GameConfig.BLOCK_SIZE
+		)
+		adminLivePos = Vector3.new(
+			math.clamp(payload.X, minB.X, maxB.X),
+			math.clamp(payload.Y, minB.Y, maxB.Y),
+			math.clamp(payload.Z, minB.Z, maxB.Z)
+		)
+		local prevScan = lastXRayScanPos[player]
+		if (not prevScan) or ((adminLivePos - prevScan).Magnitude >= 4.0) then
+			refreshAdminOres()
+		end
+
+	elseif action == "TOGGLE_VANISH" and currentPhase == "MINING" then
 		adminVanished = not adminVanished
 		setCharacterVanished(player, adminVanished)
 		PlaySFX:FireAllClients(adminVanished and "UiClick" or "MetalClang")
+		refreshAdminOres()
 		broadcastGameState()
 
 	elseif action == "PLACE_BAIT" and currentPhase == "MINING" then
@@ -1247,9 +1289,9 @@ AdminActionRequest.OnServerEvent:Connect(function(player, action, payload)
 			if thrp then targetPos = thrp.Position end
 		end
 
-		local adminHrp = player.Character and player.Character:FindFirstChild("HumanoidRootPart")
-		if action == "HAMMER_ATTACK" and adminHrp and targetPos then
-			if (adminHrp.Position - targetPos).Magnitude > (GameConfig.ADMIN_ATTACK_RANGE or 38) then
+		local effAdminPos = getEffectiveAdminMinePos()
+		if action == "HAMMER_ATTACK" and effAdminPos and targetPos then
+			if (effAdminPos - targetPos).Magnitude > (GameConfig.ADMIN_ATTACK_RANGE or 42) then
 				AdminAlert:FireClient(player, {kind = "INFO", text = "Move closer to Ban Smash " .. target.name .. "!"})
 				return
 			end
@@ -1262,11 +1304,12 @@ AdminActionRequest.OnServerEvent:Connect(function(player, action, payload)
 				adminVanished = false
 				setCharacterVanished(player, false)
 			end
-			if adminHrp and targetPos and player.Character then
-				local toAdmin = adminHrp.Position - targetPos
+			if effAdminPos and targetPos and player.Character then
+				local toAdmin = effAdminPos - targetPos
 				local flatDir = Vector3.new(toAdmin.X, 0, toAdmin.Z)
 				if flatDir.Magnitude < 0.2 then flatDir = Vector3.new(0, 0, 1) end
-				local strikePos = (toAdmin.Magnitude > 8) and (targetPos + flatDir.Unit * 5.2 + Vector3.new(0, 0.5, 0)) or adminHrp.Position
+				local strikePos = (toAdmin.Magnitude > 8) and (targetPos + flatDir.Unit * 5.2 + Vector3.new(0, 0.5, 0)) or effAdminPos
+				adminLivePos = strikePos
 				player.Character:PivotTo(CFrame.lookAt(strikePos, Vector3.new(targetPos.X, strikePos.Y, targetPos.Z)))
 			end
 
@@ -1502,10 +1545,13 @@ local function enforceMapBounds()
 						teleportPlayer(p, GameConfig.LOBBY_SPAWN)
 					end
 				else
-					if pos.X < minMine.X or pos.X > maxMine.X
-						or pos.Y < minMine.Y or pos.Y > maxMine.Y
-						or pos.Z < minMine.Z or pos.Z > maxMine.Z then
+					local checkPos = (role == "ADMIN" and adminLivePos) or pos
+					local pad = (role == "ADMIN" and adminVanished) and 3 or 0
+					if checkPos.X < (minMine.X - pad) or checkPos.X > (maxMine.X + pad)
+						or checkPos.Y < (minMine.Y - pad) or checkPos.Y > (maxMine.Y + pad)
+						or checkPos.Z < (minMine.Z - pad) or checkPos.Z > (maxMine.Z + pad) then
 						local safeSpot = (role == "ADMIN") and VoxelMineService.GetAdminSpawn() or VoxelMineService.GetRandomSafeSpawn()
+						if role == "ADMIN" then adminLivePos = safeSpot end
 						teleportPlayer(p, safeSpot)
 					end
 				end
@@ -1556,7 +1602,7 @@ task.spawn(function()
 			if currentPhase == "MINING" then
 				phaseTimer -= 0.25
 				syncAccum += 0.25
-				if syncAccum >= 0.55 then
+				if syncAccum >= 0.45 then
 					syncAccum = 0
 					enforceMapBounds()
 					syncAdminTelemetryAndXRay()

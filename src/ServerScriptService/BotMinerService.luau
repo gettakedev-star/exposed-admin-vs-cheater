@@ -200,19 +200,48 @@ function BotMinerService.SpawnBots(count: number, needBotCheater: boolean, spawn
 					local tx, ty, tz = gx + stepX, math.clamp(gy + stepY, 2, GameConfig.GRID_Y - 3), gz + stepZ
 					local nextType = VoxelMineService.GetBlockType(tx, ty, tz)
 
+					-- Step UP 1 block automatically onto sloped procedural shaft ramps or ledges!
+					if stepY == 0 and nextType and nextType ~= "Air" and ty + 2 <= GameConfig.GRID_Y - 2 then
+						if VoxelMineService.GetBlockType(tx, ty + 1, tz) == "Air"
+							and VoxelMineService.GetBlockType(tx, ty + 2, tz) == "Air" then
+							ty += 1
+							nextType = "Air"
+						end
+					end
+
 					if nextType == "Air" then
-						-- Walk into the open tunnel cell
-						local nextPos = GameConfig.GridToWorld(tx, ty, tz) + Vector3.new(0, 0.5, 0)
-						local lookTarget = Vector3.new(nextPos.X, pos.Y, nextPos.Z)
-						if (lookTarget - pos).Magnitude > 0.1 then
-							bot.Model:PivotTo(CFrame.lookAt(nextPos, nextPos + (lookTarget - pos).Unit))
-						else
-							bot.Model:PivotTo(CFrame.new(nextPos))
+						-- Follow downward shaft ramps (1 block drop) and prevent innocent bots from floating in mid-air over caves/pits!
+						local below1 = (ty > 2) and VoxelMineService.GetBlockType(tx, ty - 1, tz) or "Bedrock"
+						local canStep = true
+						if below1 == "Air" then
+							local below2 = (ty > 3) and VoxelMineService.GetBlockType(tx, ty - 2, tz) or "Bedrock"
+							if below2 ~= "Air" then
+								ty -= 1 -- 1-block downward corridor slope
+							elseif bot.IsCheater then
+								while ty > 2 and VoxelMineService.GetBlockType(tx, ty - 1, tz) == "Air" do
+									ty -= 1
+								end
+							else
+								-- Deep drop off a trestle bridge or pit edge: turn around safely!
+								canStep = false
+								local dirs = {Vector3.new(1,0,0), Vector3.new(-1,0,0), Vector3.new(0,0,1), Vector3.new(0,0,-1)}
+								bot.WanderDir = dirs[math.random(1, #dirs)]
+							end
 						end
-						if onBotMoveCallback then
-							onBotMoveCallback(bot, nextPos)
+
+						if canStep then
+							local nextPos = GameConfig.GridToWorld(tx, ty, tz) + Vector3.new(0, 0.5, 0)
+							local lookTarget = Vector3.new(nextPos.X, pos.Y, nextPos.Z)
+							if (lookTarget - pos).Magnitude > 0.1 then
+								bot.Model:PivotTo(CFrame.lookAt(nextPos, nextPos + (lookTarget - pos).Unit))
+							else
+								bot.Model:PivotTo(CFrame.new(nextPos))
+							end
+							if onBotMoveCallback then
+								onBotMoveCallback(bot, nextPos)
+							end
 						end
-					elseif nextType and nextType ~= "Bedrock" then
+					elseif nextType and nextType ~= "Bedrock" and nextType ~= "WoodPlank" then
 						-- Face the block and mine it!
 						local bWorld = GameConfig.GridToWorld(tx, ty, tz)
 						local flatTarget = Vector3.new(bWorld.X, pos.Y, bWorld.Z)
