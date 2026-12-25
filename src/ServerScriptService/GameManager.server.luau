@@ -51,6 +51,10 @@ pcall(function()
 end)
 local processedReceiptsCache: {[string]: boolean} = {}
 local paidRandomRestricted: {[Player]: boolean} = {}
+local profileLoadSucceeded: {[Player]: boolean} = {}
+local profileDirty: {[Player]: boolean} = {}
+local profileSaveInFlight: {[Player]: boolean} = {}
+local warnedStudioApiDisabled = false
 
 type PlayerProfile = {
 	Coins: number,
@@ -63,6 +67,8 @@ type PlayerProfile = {
 	RoleTokens: {[string]: number},
 	ActiveGuaranteedRole: string,
 	GuaranteedRoleActivatedAt: number,
+	ResetVersion: number,
+	PurchaseReceipts: {[string]: number},
 }
 
 type Actor = {
@@ -199,6 +205,8 @@ local function defaultProfile(): PlayerProfile
 		},
 		ActiveGuaranteedRole = "",
 		GuaranteedRoleActivatedAt = 0,
+		ResetVersion = 0,
+		PurchaseReceipts = {},
 	}
 end
 
@@ -423,6 +431,34 @@ local function applyCosmeticTrail(player: Player)
 	end
 end
 
+local function isStudioApiBlockedError(err: any): boolean
+	local msg = tostring(err or "")
+	return msg:find("StudioAccessToApisNotAllowed", 1, true) ~= nil
+		or msg:find("403", 1, true) ~= nil
+		or msg:find("not allowed", 1, true) ~= nil
+end
+
+local function trimPurchaseReceipts(receipts: {[string]: number}?): {[string]: number}
+	local clean: {[string]: number} = {}
+	if type(receipts) ~= "table" then
+		return clean
+	end
+	local entries: {{k: string, t: number}} = {}
+	for k, v in pairs(receipts) do
+		if type(k) == "string" then
+			table.insert(entries, {k = k, t = tonumber(v) or 0})
+		end
+	end
+	table.sort(entries, function(a, b)
+		return a.t > b.t
+	end)
+	local limit = math.min(#entries, 120)
+	for i = 1, limit do
+		clean[entries[i].k] = entries[i].t
+	end
+	return clean
+end
+
 local function loadProfile(player: Player)
 	-- Query per-user PolicyService regulations for paid random items (lootboxes/cases)
 	local restricted = false
@@ -435,45 +471,80 @@ local function loadProfile(player: Player)
 	paidRandomRestricted[player] = restricted
 
 	local prof = defaultProfile()
+	local loadedFromCloud = false
 	if profileStore then
-		local ok, saved = pcall(function()
-			return profileStore:GetAsync("PlayerData_" .. tostring(player.UserId))
-		end)
-		if ok and type(saved) == "table" then
-			prof.Coins = tonumber(saved.Coins) or prof.Coins
-			prof.Wins = tonumber(saved.Wins) or prof.Wins
-			if type(saved.Owned) == "table" then
-				for k, v in pairs(saved.Owned) do
-					if GameConfig.GetShopItem(k) then
-						prof.Owned[k] = v == true
+		local key = "PlayerData_" .. tostring(player.UserId)
+		local lastErr: any = nil
+		for attempt = 1, 3 do
+			local ok, saved = pcall(function()
+				return profileStore:GetAsync(key)
+			end)
+			if ok then
+				loadedFromCloud = true
+				if type(saved) == "table" then
+					prof.Coins = tonumber(saved.Coins) or prof.Coins
+					prof.Wins = tonumber(saved.Wins) or prof.Wins
+					prof.ResetVersion = math.max(0, math.floor(tonumber(saved.ResetVersion) or 0))
+					if type(saved.Owned) == "table" then
+						for k, v in pairs(saved.Owned) do
+							if v == true and GameConfig.GetShopItem(k) then
+								prof.Owned[k] = true
+							end
+						end
+					end
+					prof.Owned.BanHammer = true
+					if type(saved.EquippedTrail) == "string" and (saved.EquippedTrail == "" or prof.Owned[saved.EquippedTrail]) then
+						prof.EquippedTrail = saved.EquippedTrail
+					end
+					if type(saved.EquippedHammer) == "string" and prof.Owned[saved.EquippedHammer] then
+						prof.EquippedHammer = saved.EquippedHammer
+					end
+					if type(saved.EquippedHat) == "string" and (saved.EquippedHat == "" or prof.Owned[saved.EquippedHat]) then
+						prof.EquippedHat = saved.EquippedHat
+					end
+					if type(saved.EquippedPickaxeSkin) == "string" and (saved.EquippedPickaxeSkin == "" or prof.Owned[saved.EquippedPickaxeSkin]) then
+						prof.EquippedPickaxeSkin = saved.EquippedPickaxeSkin
+					end
+					if type(saved.RoleTokens) == "table" then
+						prof.RoleTokens.ADMIN = math.max(0, math.floor(tonumber(saved.RoleTokens.ADMIN) or 0))
+						prof.RoleTokens.CHEATER = math.max(0, math.floor(tonumber(saved.RoleTokens.CHEATER) or 0))
+					end
+					if saved.ActiveGuaranteedRole == "ADMIN" and prof.RoleTokens.ADMIN > 0 then
+						prof.ActiveGuaranteedRole = "ADMIN"
+						prof.GuaranteedRoleActivatedAt = os.clock()
+					elseif saved.ActiveGuaranteedRole == "CHEATER" and prof.RoleTokens.CHEATER > 0 then
+						prof.ActiveGuaranteedRole = "CHEATER"
+						prof.GuaranteedRoleActivatedAt = os.clock()
+					end
+					if type(saved.PurchaseReceipts) == "table" then
+						prof.PurchaseReceipts = trimPurchaseReceipts(saved.PurchaseReceipts)
+						for rk in pairs(prof.PurchaseReceipts) do
+							processedReceiptsCache[rk] = true
+						end
 					end
 				end
-			end
-			if type(saved.EquippedTrail) == "string" and (saved.EquippedTrail == "" or prof.Owned[saved.EquippedTrail]) then
-				prof.EquippedTrail = saved.EquippedTrail
-			end
-			if type(saved.EquippedHammer) == "string" and prof.Owned[saved.EquippedHammer] then
-				prof.EquippedHammer = saved.EquippedHammer
-			end
-			if type(saved.EquippedHat) == "string" and (saved.EquippedHat == "" or prof.Owned[saved.EquippedHat]) then
-				prof.EquippedHat = saved.EquippedHat
-			end
-			if type(saved.EquippedPickaxeSkin) == "string" and (saved.EquippedPickaxeSkin == "" or prof.Owned[saved.EquippedPickaxeSkin]) then
-				prof.EquippedPickaxeSkin = saved.EquippedPickaxeSkin
-			end
-			if type(saved.RoleTokens) == "table" then
-				prof.RoleTokens.ADMIN = math.max(0, math.floor(tonumber(saved.RoleTokens.ADMIN) or 0))
-				prof.RoleTokens.CHEATER = math.max(0, math.floor(tonumber(saved.RoleTokens.CHEATER) or 0))
-			end
-			if saved.ActiveGuaranteedRole == "ADMIN" and prof.RoleTokens.ADMIN > 0 then
-				prof.ActiveGuaranteedRole = "ADMIN"
-				prof.GuaranteedRoleActivatedAt = os.clock()
-			elseif saved.ActiveGuaranteedRole == "CHEATER" and prof.RoleTokens.CHEATER > 0 then
-				prof.ActiveGuaranteedRole = "CHEATER"
-				prof.GuaranteedRoleActivatedAt = os.clock()
+				break
+			else
+				lastErr = saved
+				if isStudioApiBlockedError(saved) then
+					if not warnedStudioApiDisabled then
+						warnedStudioApiDisabled = true
+						warn("[GameManager] DataStore Studio API access is disabled. Enable 'Game Settings -> Security -> Enable Studio Access to API Services' to persist purchases in Studio playtests (live Roblox servers always persist!).")
+					end
+					break
+				end
+				if attempt < 3 then
+					task.wait(0.6 * attempt)
+				end
 			end
 		end
+		if not loadedFromCloud and lastErr and not isStudioApiBlockedError(lastErr) then
+			warn(string.format("[GameManager] Failed to load profile for %s (%d): %s", player.Name, player.UserId, tostring(lastErr)))
+		end
 	end
+
+	profileLoadSucceeded[player] = loadedFromCloud
+	profileDirty[player] = false
 	profiles[player] = prof
 	if not rolePrefs[player] then
 		rolePrefs[player] = "AUTO"
@@ -481,22 +552,126 @@ local function loadProfile(player: Player)
 	syncProfile(player)
 end
 
-local function saveProfile(player: Player)
+local function saveProfile(player: Player, opts: {forceMerge: boolean?}?): boolean
 	local prof = profiles[player]
-	if not prof or not profileStore then return end
-	pcall(function()
-		profileStore:SetAsync("PlayerData_" .. tostring(player.UserId), {
-			Coins = prof.Coins,
-			Wins = prof.Wins,
-			Owned = prof.Owned,
-			EquippedTrail = prof.EquippedTrail,
-			EquippedHammer = prof.EquippedHammer,
-			EquippedHat = prof.EquippedHat or "",
-			EquippedPickaxeSkin = prof.EquippedPickaxeSkin or "",
-			RoleTokens = prof.RoleTokens,
-			ActiveGuaranteedRole = prof.ActiveGuaranteedRole or "",
-		}, {player.UserId})
-	end)
+	if not prof or not profileStore then return false end
+	profileDirty[player] = true
+
+	local forceMerge = (opts ~= nil and opts.forceMerge == true)
+	-- Never overwrite existing cloud purchases if initial GetAsync failed (unless merging a newly paid purchase!)
+	if not profileLoadSucceeded[player] and not forceMerge then
+		return false
+	end
+
+	-- Wait briefly if another save for this player is already in flight
+	local waitStart = os.clock()
+	while profileSaveInFlight[player] and (os.clock() - waitStart) < 5 do
+		task.wait(0.1)
+	end
+	profileSaveInFlight[player] = true
+
+	local key = "PlayerData_" .. tostring(player.UserId)
+	local uid = player.UserId
+	local savedOk = false
+	local lastErr: any = nil
+
+	for attempt = 1, 3 do
+		local ok, err = pcall(function()
+			profileStore:UpdateAsync(key, function(oldData)
+				local mergedOwned: {[string]: boolean} = {}
+				local mergedReceipts: {[string]: number} = {}
+				local localResetVer = prof.ResetVersion or 0
+				local oldResetVer = (type(oldData) == "table" and tonumber(oldData.ResetVersion)) or 0
+
+				-- Union-merge Owned cosmetics unless an explicit Dev RESET_SKINS incremented ResetVersion!
+				if type(oldData) == "table" and type(oldData.Owned) == "table" and localResetVer <= oldResetVer then
+					for itemId, ownedFlag in pairs(oldData.Owned) do
+						if ownedFlag == true and GameConfig.GetShopItem(itemId) then
+							mergedOwned[itemId] = true
+						end
+					end
+				end
+				for itemId, ownedFlag in pairs(prof.Owned) do
+					if ownedFlag == true and GameConfig.GetShopItem(itemId) then
+						mergedOwned[itemId] = true
+					end
+				end
+				mergedOwned.BanHammer = true
+
+				-- Union-merge processed Robux receipts so paid purchases are strictly idempotent
+				if type(oldData) == "table" and type(oldData.PurchaseReceipts) == "table" then
+					for rk, ts in pairs(oldData.PurchaseReceipts) do
+						mergedReceipts[rk] = tonumber(ts) or 0
+					end
+				end
+				if type(prof.PurchaseReceipts) == "table" then
+					for rk, ts in pairs(prof.PurchaseReceipts) do
+						mergedReceipts[rk] = tonumber(ts) or os.time()
+					end
+				end
+
+				-- Preserve existing coins/wins/tokens if force-merging on a session whose initial load had failed
+				local outCoins = prof.Coins
+				local outWins = prof.Wins
+				local outTokens = {
+					ADMIN = math.max(0, math.floor((prof.RoleTokens and prof.RoleTokens.ADMIN) or 0)),
+					CHEATER = math.max(0, math.floor((prof.RoleTokens and prof.RoleTokens.CHEATER) or 0)),
+				}
+				if not profileLoadSucceeded[player] and type(oldData) == "table" then
+					outCoins = math.max(tonumber(oldData.Coins) or 0, outCoins)
+					outWins = math.max(tonumber(oldData.Wins) or 0, outWins)
+					if type(oldData.RoleTokens) == "table" then
+						outTokens.ADMIN = (tonumber(oldData.RoleTokens.ADMIN) or 0) + outTokens.ADMIN
+						outTokens.CHEATER = (tonumber(oldData.RoleTokens.CHEATER) or 0) + outTokens.CHEATER
+					end
+				end
+
+				local payload = {
+					Coins = math.max(0, math.floor(outCoins)),
+					Wins = math.max(0, math.floor(outWins)),
+					Owned = mergedOwned,
+					EquippedTrail = prof.EquippedTrail or "",
+					EquippedHammer = prof.EquippedHammer or "BanHammer",
+					EquippedHat = prof.EquippedHat or "",
+					EquippedPickaxeSkin = prof.EquippedPickaxeSkin or "",
+					RoleTokens = outTokens,
+					ActiveGuaranteedRole = prof.ActiveGuaranteedRole or "",
+					ResetVersion = math.max(localResetVer, oldResetVer),
+					PurchaseReceipts = trimPurchaseReceipts(mergedReceipts),
+					LastSavedAt = os.time(),
+				}
+				return payload, {uid}
+			end)
+		end)
+		if ok then
+			savedOk = true
+			profileDirty[player] = false
+			break
+		else
+			lastErr = err
+			if isStudioApiBlockedError(err) then
+				if not warnedStudioApiDisabled then
+					warnedStudioApiDisabled = true
+					warn("[GameManager] DataStore Studio API access is disabled. Enable 'Game Settings -> Security -> Enable Studio Access to API Services' to persist purchases in Studio playtests.")
+				end
+				break
+			end
+			if attempt < 3 then
+				task.wait(0.6 * attempt)
+			end
+		end
+	end
+
+	profileSaveInFlight[player] = nil
+	if not savedOk and lastErr and not isStudioApiBlockedError(lastErr) then
+		warn(string.format("[GameManager] Failed to save profile for %s (%d): %s", player.Name, uid, tostring(lastErr)))
+	end
+	return savedOk
+end
+
+local function markProfileDirtyAndSave(player: Player)
+	profileDirty[player] = true
+	task.spawn(saveProfile, player)
 end
 
 -- ============================================================
@@ -1879,7 +2054,7 @@ local function startRound(selectedPlayers: {Player}?, isDevForce: boolean?, devT
 			pr.ActiveGuaranteedRole = ""
 		end
 		syncProfile(p)
-		task.spawn(saveProfile, p)
+		markProfileDirtyAndSave(p)
 	end
 
 	local humanCheatersMap: {[Player]: boolean} = {}
@@ -2184,7 +2359,7 @@ local function endRound()
 					AdminAlert:FireClient(p, {kind = "INFO", text = string.format("Round Complete! +%d Coins", lossReward)})
 				end
 				syncProfile(p)
-				task.spawn(saveProfile, p)
+				markProfileDirtyAndSave(p)
 			end
 			teleportPlayer(p, GameConfig.LOBBY_SPAWN + Vector3.new(math.random(-5, 5), 0, math.random(-5, 5)))
 			task.defer(function()
@@ -2862,6 +3037,7 @@ ShopActionRequest.OnServerEvent:Connect(function(player, action, itemId)
 		end
 		PlaySFX:FireClient(player, "UiClick")
 		syncProfile(player)
+		markProfileDirtyAndSave(player)
 		updateLobbyQueueVisuals()
 		broadcastGameState()
 		task.spawn(saveProfile, player)
@@ -2917,10 +3093,11 @@ ShopActionRequest.OnServerEvent:Connect(function(player, action, itemId)
 			prof.EquippedHat = ""
 			prof.EquippedHammer = "BanHammer"
 			prof.EquippedPickaxeSkin = ""
+			prof.ResetVersion = (prof.ResetVersion or 0) + 1
 			clearTools(player)
 			applyCosmeticTrail(player)
 			syncProfile(player)
-			task.spawn(saveProfile, player)
+			markProfileDirtyAndSave(player)
 			PlaySFX:FireClient(player, "UiClick")
 			AdminAlert:FireClient(player, {kind = "INFO", text = "⚡ DEV: Reset owned skins to default."})
 
@@ -3006,7 +3183,7 @@ ShopActionRequest.OnServerEvent:Connect(function(player, action, itemId)
 end)
 
 -- ============================================================
--- ROBLOX MARKETPLACESERVICE.PROCESSRECEIPT (Idempotent Robux Handler!)
+-- ROBLOX MARKETPLACESERVICE.PROCESSRECEIPT (Idempotent & Transactional Robux Handler!)
 -- ============================================================
 MarketplaceService.ProcessReceipt = function(receiptInfo)
 	local player = Players:GetPlayerByUserId(receiptInfo.PlayerId)
@@ -3017,9 +3194,14 @@ MarketplaceService.ProcessReceipt = function(receiptInfo)
 	if not prof then
 		return Enum.ProductPurchaseDecision.NotProcessedYet
 	end
+	-- On live servers, wait for cloud profile load before granting so we never race or lose existing purchases
+	if not profileLoadSucceeded[player] and not RunService:IsStudio() then
+		return Enum.ProductPurchaseDecision.NotProcessedYet
+	end
 
 	local receiptKey = string.format("%d_%s", receiptInfo.PlayerId, tostring(receiptInfo.PurchaseId))
-	if processedReceiptsCache[receiptKey] then
+	if processedReceiptsCache[receiptKey] or (prof.PurchaseReceipts and prof.PurchaseReceipts[receiptKey] ~= nil) then
+		processedReceiptsCache[receiptKey] = true
 		return Enum.ProductPurchaseDecision.PurchaseGranted
 	end
 	if receiptStore then
@@ -3037,6 +3219,23 @@ MarketplaceService.ProcessReceipt = function(receiptInfo)
 		return Enum.ProductPurchaseDecision.NotProcessedYet
 	end
 
+	-- Snapshot mutable fields so we can cleanly roll back if cloud DataStore commit fails on a live server
+	local snapCoins = prof.Coins
+	local snapOwned = table.clone(prof.Owned)
+	local snapTrail = prof.EquippedTrail
+	local snapHammer = prof.EquippedHammer
+	local snapHat = prof.EquippedHat
+	local snapPick = prof.EquippedPickaxeSkin
+	local snapAdminTok = (prof.RoleTokens and prof.RoleTokens.ADMIN) or 0
+	local snapCheaterTok = (prof.RoleTokens and prof.RoleTokens.CHEATER) or 0
+	local snapArmed = prof.ActiveGuaranteedRole
+
+	local pendingCaseEvent: any = nil
+	local pendingAlert: any = nil
+	local pendingSfx: string? = nil
+	local refreshCosmetics = false
+	local refreshQueue = false
+
 	local grantOk = pcall(function()
 		if prod.Kind == "ROLE" then
 			local roleKey = prod.TargetId
@@ -3044,14 +3243,12 @@ MarketplaceService.ProcessReceipt = function(receiptInfo)
 			prof.RoleTokens[roleKey] = (prof.RoleTokens[roleKey] or 0) + 1
 			prof.ActiveGuaranteedRole = roleKey
 			prof.GuaranteedRoleActivatedAt = os.clock()
-			PlaySFX:FireClient(player, "RareBell")
-			AdminAlert:FireClient(player, {
+			pendingSfx = "RareBell"
+			pendingAlert = {
 				kind = (roleKey == "ADMIN") and "UPGRADE" or "BAIT_PLACED",
-				text = string.format("PURCHASED %s! Active for next round (%dx)", prod.Name, prof.RoleTokens[roleKey]),
-			})
-			syncProfile(player)
-			updateLobbyQueueVisuals()
-			broadcastGameState()
+				text = string.format("PURCHASED %s! Saved & active for next round (%dx)", prod.Name, prof.RoleTokens[roleKey]),
+			}
+			refreshQueue = true
 		elseif prod.Kind == "CASE" then
 			local caseDef = GameConfig.GetCosmeticCase(prod.TargetId)
 			if caseDef then
@@ -3073,7 +3270,7 @@ MarketplaceService.ProcessReceipt = function(receiptInfo)
 					local wasOwned = (prof.Owned[wonItemId] == true)
 					local bonusCoins = 0
 					if wasOwned or allOwned then
-						bonusCoins = caseDef.DuplicateCoins or 350
+						bonusCoins = caseDef.DuplicateCoins or 35
 						prof.Coins += bonusCoins
 					else
 						prof.Owned[wonItemId] = true
@@ -3082,16 +3279,15 @@ MarketplaceService.ProcessReceipt = function(receiptInfo)
 					for idx = 1, 28 do
 						reel[idx] = (idx == 24) and wonItemId or caseDef.Drops[math.random(1, #caseDef.Drops)].ItemId
 					end
-					CaseRollResult:FireClient(player, {
+					pendingCaseEvent = {
 						caseId = caseDef.Id,
 						wonItemId = wonItemId,
 						isDuplicate = wasOwned,
 						bonusCoins = bonusCoins,
 						reel = reel,
 						winIndex = 24,
-					})
+					}
 				end
-				syncProfile(player)
 			end
 		elseif prod.Kind == "COSMETIC" then
 			local item = GameConfig.GetShopItem(prod.TargetId)
@@ -3105,24 +3301,71 @@ MarketplaceService.ProcessReceipt = function(receiptInfo)
 				elseif item.Category == "Hammer" then prof.EquippedHammer = item.Id
 				elseif item.Category == "Hat" then prof.EquippedHat = item.Id
 				elseif item.Category == "PickaxeSkin" then prof.EquippedPickaxeSkin = item.Id end
-				applyCosmeticTrail(player)
-				PlaySFX:FireClient(player, "RareBell")
-				AdminAlert:FireClient(player, {kind = "UPGRADE", text = "UNLOCKED ROBUX ITEM: " .. item.Name .. "!"})
-				syncProfile(player)
+				refreshCosmetics = true
+				pendingSfx = "RareBell"
+				pendingAlert = {kind = "UPGRADE", text = "UNLOCKED & SAVED: " .. item.Name .. "!"}
 			end
 		end
 	end)
 
 	if not grantOk then
+		prof.Coins = snapCoins
+		prof.Owned = snapOwned
+		prof.EquippedTrail = snapTrail
+		prof.EquippedHammer = snapHammer
+		prof.EquippedHat = snapHat
+		prof.EquippedPickaxeSkin = snapPick
+		prof.RoleTokens = {ADMIN = snapAdminTok, CHEATER = snapCheaterTok}
+		prof.ActiveGuaranteedRole = snapArmed
 		return Enum.ProductPurchaseDecision.NotProcessedYet
 	end
 
-	saveProfile(player)
+	prof.PurchaseReceipts = prof.PurchaseReceipts or {}
+	prof.PurchaseReceipts[receiptKey] = os.time()
+	profileDirty[player] = true
+
+	-- Commit durably to DataStore BEFORE returning PurchaseGranted!
+	local savedOk = saveProfile(player, {forceMerge = true})
+	if not savedOk and not RunService:IsStudio() then
+		-- Roll back in-memory state so Roblox safely retries ProcessReceipt until DataStore succeeds
+		prof.Coins = snapCoins
+		prof.Owned = snapOwned
+		prof.EquippedTrail = snapTrail
+		prof.EquippedHammer = snapHammer
+		prof.EquippedHat = snapHat
+		prof.EquippedPickaxeSkin = snapPick
+		prof.RoleTokens = {ADMIN = snapAdminTok, CHEATER = snapCheaterTok}
+		prof.ActiveGuaranteedRole = snapArmed
+		prof.PurchaseReceipts[receiptKey] = nil
+		return Enum.ProductPurchaseDecision.NotProcessedYet
+	end
+
 	processedReceiptsCache[receiptKey] = true
-	if receiptStore then
-		pcall(function()
-			receiptStore:SetAsync(receiptKey, true, {receiptInfo.PlayerId})
+	if receiptStore and savedOk then
+		task.spawn(function()
+			pcall(function()
+				receiptStore:SetAsync(receiptKey, true, {receiptInfo.PlayerId})
+			end)
 		end)
+	end
+
+	-- Deliver visual feedback & sync after durable commit
+	if refreshCosmetics then
+		applyCosmeticTrail(player)
+	end
+	if pendingSfx then
+		PlaySFX:FireClient(player, pendingSfx)
+	end
+	if pendingAlert then
+		AdminAlert:FireClient(player, pendingAlert)
+	end
+	if pendingCaseEvent then
+		CaseRollResult:FireClient(player, pendingCaseEvent)
+	end
+	syncProfile(player)
+	if refreshQueue then
+		updateLobbyQueueVisuals()
+		broadcastGameState()
 	end
 	return Enum.ProductPurchaseDecision.PurchaseGranted
 end
@@ -3319,6 +3562,9 @@ Players.PlayerRemoving:Connect(function(player)
 	saveProfile(player)
 	readyPlayers[player] = nil
 	profiles[player] = nil
+	profileLoadSucceeded[player] = nil
+	profileDirty[player] = nil
+	profileSaveInFlight[player] = nil
 	rolePrefs[player] = nil
 	paidRandomRestricted[player] = nil
 	lastQueueFullToast[player] = nil
@@ -3344,9 +3590,32 @@ Players.PlayerRemoving:Connect(function(player)
 	end
 end)
 
+-- Periodic 60-second background autosave for any player with unsaved coins/purchases/equips
+task.spawn(function()
+	while true do
+		task.wait(60)
+		for _, p in ipairs(Players:GetPlayers()) do
+			if p.Parent and profileDirty[p] and profileLoadSucceeded[p] then
+				task.spawn(saveProfile, p)
+			end
+		end
+	end
+end)
+
+-- Parallel BindToClose ensures all connected players' purchases save cleanly before server shutdown!
 game:BindToClose(function()
-	for _, p in ipairs(Players:GetPlayers()) do
-		saveProfile(p)
+	local list = Players:GetPlayers()
+	local remaining = #list
+	if remaining == 0 then return end
+	for _, p in ipairs(list) do
+		task.spawn(function()
+			pcall(saveProfile, p)
+			remaining -= 1
+		end)
+	end
+	local deadline = os.clock() + 25
+	while remaining > 0 and os.clock() < deadline do
+		task.wait(0.1)
 	end
 end)
 
