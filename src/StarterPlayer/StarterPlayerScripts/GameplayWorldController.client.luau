@@ -70,7 +70,10 @@ hoverHighlight.Parent = Workspace
 
 -- Input state
 local isMiningHeld = false
+local swingPendingClick = false
 local lastSendTime = 0
+local lastLocalImpactKey = ""
+local lastLocalImpactTime = 0
 local hoveredTargetId = ""
 local hoveredTargetName = ""
 local hoveredModel: Model? = nil
@@ -88,6 +91,7 @@ UserInputService.InputBegan:Connect(function(input, gameProcessed)
 			end
 		else
 			isMiningHeld = true
+			swingPendingClick = true
 		end
 	end
 end)
@@ -393,10 +397,10 @@ local function getOrCreateBlockCracks(block: BasePart, gx: number, gy: number, g
 	local def = displayType and GameConfig.BLOCKS[displayType]
 	local baseCol = (def and def.Color) or block.Color
 	local lum = baseCol.R * 0.299 + baseCol.G * 0.587 + baseCol.B * 0.114
-	-- Natural deep rock crevice color (slightly lighter crevice shadow on very dark deepslate so cracks stay readable)
-	local coreCol = lum < 0.30 and Color3.fromRGB(6, 7, 10) or Color3.fromRGB(16, 15, 19)
-	local shadowCol = lum < 0.30 and Color3.fromRGB(145, 155, 175) or Color3.fromRGB(24, 22, 26)
-	local shadowBaseTrans = lum < 0.30 and 0.80 or 0.72
+	-- Soft translucent stone fracture color (~50% lower opacity, blended with block tone instead of harsh solid black!)
+	local coreCol = lum < 0.30 and Color3.fromRGB(22, 24, 30) or baseCol:Lerp(Color3.fromRGB(28, 30, 38), 0.62)
+	local shadowCol = lum < 0.30 and Color3.fromRGB(155, 165, 185) or baseCol:Lerp(Color3.fromRGB(40, 44, 52), 0.45)
+	local shadowBaseTrans = lum < 0.30 and 0.90 or 0.86
 
 	local folder = Instance.new("Folder")
 	folder.Name = "BlockCrackOverlay"
@@ -455,14 +459,14 @@ local function getOrCreateBlockCracks(block: BasePart, gx: number, gy: number, g
 			shadowFrame.ZIndex = 2
 			shadowFrame.Parent = sg
 
-			-- Sharp dark inner crack core (ZIndex 3)
+			-- Soft inner crack core (ZIndex 3, ~50% reduced opacity)
 			local coreFrame = Instance.new("Frame")
 			coreFrame.AnchorPoint = Vector2.new(0.5, 0.5)
 			coreFrame.Position = UDim2.fromOffset(px1, py1)
 			coreFrame.Size = UDim2.fromOffset(0, s[5])
 			coreFrame.Rotation = angleDeg
 			coreFrame.BackgroundColor3 = coreCol
-			coreFrame.BackgroundTransparency = 0.24
+			coreFrame.BackgroundTransparency = 0.64
 			coreFrame.BorderSizePixel = 0
 			coreFrame.Visible = false
 			coreFrame.ZIndex = 3
@@ -491,7 +495,7 @@ local function getOrCreateBlockCracks(block: BasePart, gx: number, gy: number, g
 			chipFrame.Size = UDim2.fromOffset(0, 0)
 			chipFrame.Rotation = c[6] + (variant * 25)
 			chipFrame.BackgroundColor3 = coreCol
-			chipFrame.BackgroundTransparency = 0.24
+			chipFrame.BackgroundTransparency = 0.64
 			chipFrame.BorderSizePixel = 0
 			chipFrame.Visible = false
 			chipFrame.ZIndex = 4
@@ -542,18 +546,18 @@ local function updateBlockCrackProgress(gx: number, gy: number, gz: number, hp: 
 	local state = getOrCreateBlockCracks(block, gx, gy, gz, displayType)
 	state.lastProgress = progress
 
-	-- Smoothly animate crack propagation across all 6 faces
+	-- Smoothly animate crack propagation across all 6 faces (soft ~50% reduced opacity so cracks blend naturally on rock!)
 	local animInfo = TweenInfo.new(0.11, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
-	local thickBoost = 1 + progress * 0.35
+	local thickBoost = 1 + progress * 0.22
 
-	local targetTintTrans = 1 - (progress * progress * 0.16)
+	local targetTintTrans = 1 - (progress * progress * 0.07)
 	for _, tint in ipairs(state.tints) do
 		if tint.Parent then
 			TweenService:Create(tint, animInfo, {BackgroundTransparency = targetTintTrans}):Play()
 		end
 	end
 
-	local coreTrans = math.clamp(0.32 - progress * 0.18, 0.12, 0.32)
+	local coreTrans = math.clamp(0.68 - progress * 0.18, 0.50, 0.68)
 
 	for _, seg in ipairs(state.segs) do
 		local frac = math.clamp((progress - seg.p0) / math.max(0.01, seg.p1 - seg.p0), 0, 1)
@@ -783,11 +787,11 @@ local function spawnHitChipAndSparkVFX(hitPos: Vector3, hitNormal: Vector3, disp
 	local norm = (hitNormal.Magnitude > 0.1) and hitNormal.Unit or Vector3.new(0, 1, 0)
 	local spawnOrigin = hitPos + norm * 0.18
 
-	local chipCount = isOre and 6 or 5
+	local chipCount = isOre and 9 or 7
 	for i = 1, chipCount do
 		local chip = Instance.new("Part")
 		chip.Name = "HitChip"
-		chip.Size = Vector3.new(0.20 + math.random() * 0.22, 0.18 + math.random() * 0.22, 0.20 + math.random() * 0.22)
+		chip.Size = Vector3.new(0.20 + math.random() * 0.24, 0.18 + math.random() * 0.24, 0.20 + math.random() * 0.24)
 		local useFleck = isOre and (i % 2 == 0)
 		chip.Color = useFleck and fleckCol or baseCol
 		chip.Material = (useFleck and isRare) and Enum.Material.Neon or mat
@@ -855,7 +859,7 @@ local function spawnHitChipAndSparkVFX(hitPos: Vector3, hitNormal: Vector3, disp
 	sparks.Drag = 1.8
 	sparks.Rate = 0
 	sparks.Parent = emitterPart
-	sparks:Emit(9)
+	sparks:Emit(14)
 
 	local dustCol = baseCol:Lerp(Color3.fromRGB(210, 206, 198), 0.45)
 	local hitDust = Instance.new("ParticleEmitter")
@@ -880,9 +884,9 @@ local function spawnHitChipAndSparkVFX(hitPos: Vector3, hitNormal: Vector3, disp
 	hitDust.RotSpeed = NumberRange.new(-45, 45)
 	hitDust.Rate = 0
 	hitDust.Parent = emitterPart
-	hitDust:Emit(5)
+	hitDust:Emit(7)
 
-	for _ = 1, 2 do
+	for _ = 1, 3 do
 		local sp = Instance.new("Part")
 		sp.Name = "HitSparkChip"
 		sp.Size = Vector3.new(0.10, 0.10, 0.30)
@@ -1021,21 +1025,32 @@ BlockMineFeedback.OnClientEvent:Connect(function(minerPlayer, gx, gy, gz, hp, ma
 	local nearCam = (not cam) or ((cam.CFrame.Position - wp).Magnitude <= 95)
 
 	if nearCam then
-		if minerPlayer then
+		if minerPlayer and minerPlayer ~= localPlayer then
 			playPickaxeSwing(minerPlayer, fastMode == true, broke == true)
 		end
 
 		local norm = (typeof(hitNormal) == "Vector3" and hitNormal.Magnitude > 0.1) and hitNormal.Unit or Vector3.new(0, 1, 0)
 		local impactPos = (typeof(hitPos) == "Vector3") and hitPos or (wp + norm * (GameConfig.BLOCK_SIZE * 0.5))
+		local blockKey = string.format("%d_%d_%d", gx, gy, gz)
+		local alreadySpawnedLocalVFX = (minerPlayer == localPlayer)
+			and (blockKey == lastLocalImpactKey)
+			and ((os.clock() - lastLocalImpactTime) < 0.22)
 
 		if broke then
 			updateBlockCrackProgress(gx, gy, gz, 0, maxHp, true, displayType)
-			spawnHitChipAndSparkVFX(impactPos, norm, displayType)
+			if not alreadySpawnedLocalVFX then
+				spawnHitChipAndSparkVFX(impactPos, norm, displayType)
+			end
 			spawnBlockBreakVFX(wp, displayType)
+			if minerPlayer == localPlayer then
+				triggerMineCameraPunch(1.30)
+			end
 		else
 			updateBlockCrackProgress(gx, gy, gz, hp, maxHp, false, displayType)
-			pulseStruckBlock(gx, gy, gz, norm)
-			spawnHitChipAndSparkVFX(impactPos, norm, displayType)
+			if not alreadySpawnedLocalVFX then
+				pulseStruckBlock(gx, gy, gz, norm)
+				spawnHitChipAndSparkVFX(impactPos, norm, displayType)
+			end
 		end
 	end
 
@@ -2831,6 +2846,318 @@ local function updateAdminGhostNearCamera()
 	end
 end
 
+-- ============================================================
+-- FIRST-PERSON BLOCKY ARM + PICKAXE VIEWMODEL & WEIGHTED SWING ENGINE
+-- Shows the player clearly holding their equipped pickaxe in 1st-person,
+-- winds up on LMB press/hold, and slams forward with synchronized impact VFX & hit-stop!
+-- ============================================================
+local vmModel: Model? = nil
+local vmToolName: string = ""
+local vmParts: {{part: BasePart, rel: CFrame}} = {}
+local vmArmParts: {hand: BasePart?, sleeve: BasePart?} = {}
+
+local vmSwingActive = false
+local vmSwingElapsed = 0
+local vmSwingDuration = 0.28
+local vmSwingStruck = false
+local vmSwingHitSolid = false
+local vmWalkPhase = 0
+local vmIdleTime = 0
+local vmLastCamLook: Vector3? = nil
+local vmSwayX = 0
+local vmSwayY = 0
+
+local VM_SCALE = 0.34
+-- Clean Minecraft-proportioned poses relative to Camera CFrame (forearm anchored bottom-right, pickaxe head always crisp & visible on strike!)
+local VM_IDLE_CF   = CFrame.new(0.84, -0.66, -1.36) * CFrame.Angles(math.rad(-10), math.rad(18), math.rad(6))
+local VM_WINDUP_CF = CFrame.new(1.02, -0.20, -1.10) * CFrame.Angles(math.rad(44),  math.rad(10), math.rad(18))
+local VM_IMPACT_CF = CFrame.new(0.44, -0.54, -1.68) * CFrame.Angles(math.rad(-56), math.rad(30), math.rad(-16))
+local VM_RECOIL_CF = CFrame.new(0.62, -0.56, -1.50) * CFrame.Angles(math.rad(-34), math.rad(24), math.rad(-4))
+
+local hiddenRealTool: Tool? = nil
+
+local function setRealToolLocalHidden(tool: Tool?, hidden: boolean)
+	if hiddenRealTool and hiddenRealTool ~= tool then
+		if hiddenRealTool.Parent then
+			for _, d in ipairs(hiddenRealTool:GetDescendants()) do
+				if d:IsA("BasePart") then
+					d.LocalTransparencyModifier = 0
+				end
+			end
+		end
+		hiddenRealTool = nil
+	end
+	if tool and tool.Parent then
+		local mod = hidden and 1 or 0
+		for _, d in ipairs(tool:GetDescendants()) do
+			if d:IsA("BasePart") and d.LocalTransparencyModifier ~= mod then
+				d.LocalTransparencyModifier = mod
+			end
+		end
+		hiddenRealTool = hidden and tool or nil
+	end
+end
+
+local function destroyPickaxeViewModel()
+	setRealToolLocalHidden(nil, false)
+	if vmModel then
+		vmModel:Destroy()
+		vmModel = nil
+	end
+	vmToolName = ""
+	table.clear(vmParts)
+	vmArmParts.hand = nil
+	vmArmParts.sleeve = nil
+end
+
+local function getEquippedPickaxeTool(char: Model?): Tool?
+	if not char then return nil end
+	for _, ch in ipairs(char:GetChildren()) do
+		if ch:IsA("Tool") and string.find(ch.Name, "Pickaxe", 1, true) then
+			return ch
+		end
+	end
+	local bp = localPlayer:FindFirstChildOfClass("Backpack")
+	if bp then
+		for _, ch in ipairs(bp:GetChildren()) do
+			if ch:IsA("Tool") and string.find(ch.Name, "Pickaxe", 1, true) then
+				return ch
+			end
+		end
+	end
+	return nil
+end
+
+local function buildPickaxeViewModel(toolTemplate: Tool, char: Model?)
+	destroyPickaxeViewModel()
+	local cam = Workspace.CurrentCamera
+	if not cam then return end
+
+	local srcHandle = toolTemplate:FindFirstChild("Handle")
+	if not srcHandle or not srcHandle:IsA("BasePart") then return end
+
+	local model = Instance.new("Model")
+	model.Name = "PickaxeViewModel"
+	model.Parent = cam
+	vmModel = model
+	vmToolName = toolTemplate.Name
+
+	-- Pivot around lower-mid handle grip point (Y = -0.68 in source Handle local space)
+	local gripLocalCF = srcHandle.CFrame * CFrame.new(0, -0.68, 0)
+
+	for _, d in ipairs(toolTemplate:GetDescendants()) do
+		if d:IsA("BasePart") then
+			local clone = d:Clone()
+			for _, sub in ipairs(clone:GetChildren()) do
+				if sub:IsA("JointInstance") or sub:IsA("WeldConstraint") or sub:IsA("Script") or sub:IsA("LocalScript") or sub:IsA("TouchTransmitter") then
+					sub:Destroy()
+				end
+			end
+			clone.Anchored = true
+			clone.CanCollide = false
+			clone.CanQuery = false
+			clone.CanTouch = false
+			clone.CastShadow = false
+			clone.Massless = true
+			clone.LocalTransparencyModifier = 0
+			clone.Size = d.Size * VM_SCALE
+			local rawRel = gripLocalCF:ToObjectSpace(d.CFrame)
+			local scaledRel = CFrame.new(rawRel.Position * VM_SCALE) * rawRel.Rotation
+			clone.Parent = model
+			table.insert(vmParts, {part = clone, rel = scaledRel})
+		end
+	end
+
+	-- Classic blocky Minecraft/Roblox right forearm & hand gripping the pickaxe handle!
+	local skinCol = Color3.fromRGB(238, 198, 158)
+	local sleeveCol = Color3.fromRGB(48, 156, 192)
+	if char then
+		local rHand = char:FindFirstChild("RightHand") or char:FindFirstChild("RightLowerArm") or char:FindFirstChild("Right Arm")
+		if rHand and rHand:IsA("BasePart") then skinCol = rHand.Color end
+		local uTorso = char:FindFirstChild("UpperTorso") or char:FindFirstChild("Torso")
+		if uTorso and uTorso:IsA("BasePart") then sleeveCol = uTorso.Color end
+	end
+
+	local handPart = Instance.new("Part")
+	handPart.Name = "BlockyHand"
+	handPart.Anchored = true
+	handPart.CanCollide = false
+	handPart.CanQuery = false
+	handPart.CanTouch = false
+	handPart.CastShadow = false
+	handPart.Material = Enum.Material.SmoothPlastic
+	handPart.TopSurface = Enum.SurfaceType.Smooth
+	handPart.BottomSurface = Enum.SurfaceType.Smooth
+	handPart.Color = skinCol
+	handPart.Size = Vector3.new(0.21, 0.21, 0.42)
+	handPart.Parent = model
+	local handRel = CFrame.new(0.06, -0.10, 0.16) * CFrame.Angles(math.rad(26), math.rad(16), math.rad(-8))
+	table.insert(vmParts, {part = handPart, rel = handRel})
+	vmArmParts.hand = handPart
+
+	local sleevePart = Instance.new("Part")
+	sleevePart.Name = "BlockySleeve"
+	sleevePart.Anchored = true
+	sleevePart.CanCollide = false
+	sleevePart.CanQuery = false
+	sleevePart.CanTouch = false
+	sleevePart.CastShadow = false
+	sleevePart.Material = Enum.Material.SmoothPlastic
+	sleevePart.TopSurface = Enum.SurfaceType.Smooth
+	sleevePart.BottomSurface = Enum.SurfaceType.Smooth
+	sleevePart.Color = sleeveCol
+	sleevePart.Size = Vector3.new(0.24, 0.24, 0.66)
+	sleevePart.Parent = model
+	local sleeveRel = handRel * CFrame.new(0, 0, 0.55)
+	table.insert(vmParts, {part = sleevePart, rel = sleeveRel})
+	vmArmParts.sleeve = sleevePart
+end
+
+local function updateFirstPersonPickaxeViewModel(dt: number, showVM: boolean, char: Model?, hum: Humanoid?, hrp: BasePart?, canMine: boolean)
+	local cam = Workspace.CurrentCamera
+	if not showVM or not cam then
+		destroyPickaxeViewModel()
+		vmSwingActive = false
+		swingPendingClick = false
+		return
+	end
+
+	local equippedTool = getEquippedPickaxeTool(char)
+	if not equippedTool then
+		destroyPickaxeViewModel()
+		vmSwingActive = false
+		return
+	end
+
+	-- Hide the real 3rd-person Tool parts locally so ONLY our clean 1st-person ViewModel renders (zero double pickaxe!)
+	setRealToolLocalHidden(equippedTool, true)
+
+	-- Rebuild ViewModel automatically if tool upgraded (Wood -> Stone -> Iron -> Gold -> Diamond) or camera reset
+	if not vmModel or vmModel.Parent ~= cam or vmToolName ~= equippedTool.Name then
+		buildPickaxeViewModel(equippedTool, char)
+		setRealToolLocalHidden(equippedTool, true)
+	end
+	if not vmModel then return end
+
+	-- Trigger new full swing cycle (Windup -> BAM Strike -> Recoil -> Recovery) on click or hold!
+	if canMine and (not vmSwingActive) and (isMiningHeld or swingPendingClick) then
+		vmSwingActive = true
+		vmSwingElapsed = 0
+		vmSwingStruck = false
+		vmSwingHitSolid = false
+		swingPendingClick = false
+		if localPlayer:GetAttribute("CheatFastMine") == true then
+			vmSwingDuration = 0.15
+		elseif localPlayer:GetAttribute("HasHasteGloves") == true then
+			vmSwingDuration = 0.23
+		else
+			vmSwingDuration = 0.32
+		end
+	end
+
+	-- Compute smooth camera inertia sway + gentle Minecraft walk bob & idle breathing
+	vmIdleTime += dt
+	local curLook = cam.CFrame.LookVector
+	if vmLastCamLook then
+		local delta = curLook - vmLastCamLook
+		local rightDelta = delta:Dot(cam.CFrame.RightVector)
+		local upDelta = delta:Dot(cam.CFrame.UpVector)
+		vmSwayX = vmSwayX + (math.clamp(-rightDelta * 0.45, -0.09, 0.09) - vmSwayX) * math.min(1, dt * 14)
+		vmSwayY = vmSwayY + (math.clamp(-upDelta * 0.45, -0.07, 0.07) - vmSwayY) * math.min(1, dt * 14)
+	end
+	vmLastCamLook = curLook
+
+	local moveMag = (hum and hum.MoveDirection.Magnitude or 0)
+	if moveMag > 0.08 then
+		vmWalkPhase += dt * (8.5 + math.min(6, (hum and hum.WalkSpeed or 16) * 0.22))
+	end
+	local bobX = (moveMag > 0.08) and (math.cos(vmWalkPhase) * 0.042) or (math.sin(vmIdleTime * 1.8) * 0.008)
+	local bobY = (moveMag > 0.08) and (math.abs(math.sin(vmWalkPhase)) * -0.048) or (math.cos(vmIdleTime * 2.4) * 0.012)
+	local motionCF = CFrame.new(bobX + vmSwayX, bobY + vmSwayY, 0)
+
+	local poseCF = VM_IDLE_CF
+
+	if vmSwingActive then
+		vmSwingElapsed += dt
+		local u = math.clamp(vmSwingElapsed / math.max(0.08, vmSwingDuration), 0, 1)
+
+		if u < 0.38 then
+			-- Phase 1: Expressive Windup (pulls pickaxe clearly back & up before slamming!)
+			local t = u / 0.38
+			local ease = 1 - (1 - t) * (1 - t)
+			poseCF = VM_IDLE_CF:Lerp(VM_WINDUP_CF, ease)
+		elseif u < 0.54 then
+			-- Phase 2: Snappy Accelerated Downward Slam ("BAM!")
+			local t = (u - 0.38) / 0.16
+			local ease = t * t * t
+			poseCF = VM_WINDUP_CF:Lerp(VM_IMPACT_CF, ease)
+		else
+			-- Exact Contact Moment ("BAM!"): fire server mine hit & instant local impact sparks/chips!
+			if not vmSwingStruck then
+				vmSwingStruck = true
+				if canMine and hrp then
+					local target, hitPos, hitNormal = getAimedMineBlock()
+					if target and hitPos and hitNormal then
+						local maxRange = (localPlayer:GetAttribute("CheatSpeedReach") == true)
+							and GameConfig.REACH_MINING_RANGE or GameConfig.BASE_MINING_RANGE
+						if (hrp.Position - target.Position).Magnitude <= maxRange then
+							local gx = target:GetAttribute("GX")
+							local gy = target:GetAttribute("GY")
+							local gz = target:GetAttribute("GZ")
+							if gx and gy and gz then
+								vmSwingHitSolid = true
+								lastSendTime = os.clock()
+								lastLocalImpactKey = string.format("%d_%d_%d", gx, gy, gz)
+								lastLocalImpactTime = lastSendTime
+								local dispType = tostring(target:GetAttribute("BlockType") or "Stone")
+								-- Instant zero-latency impact feedback synced right to the pickaxe slam!
+								triggerMineCameraPunch(1.02)
+								pulseStruckBlock(gx, gy, gz, hitNormal)
+								spawnHitChipAndSparkVFX(hitPos, hitNormal, dispType)
+								MineBlockRequest:FireServer(gx, gy, gz, hitPos, hitNormal)
+							end
+						end
+					end
+				end
+			end
+
+			if u < 0.64 then
+				-- Phase 3a: Tactile Hit-Stop Crunch on solid rock contact!
+				if vmSwingHitSolid then
+					local vib = math.sin(u * 190) * 0.018
+					poseCF = VM_IMPACT_CF * CFrame.new(vib, -math.abs(vib), 0)
+				else
+					local t = (u - 0.54) / 0.10
+					poseCF = VM_IMPACT_CF:Lerp(VM_RECOIL_CF, t)
+				end
+			elseif u < 0.76 then
+				-- Phase 3b: Crisp Stone Recoil Bounce
+				local t = (u - 0.64) / 0.12
+				local ease = 1 - (1 - t) * (1 - t)
+				poseCF = VM_IMPACT_CF:Lerp(VM_RECOIL_CF, ease)
+			else
+				-- Phase 4: Smooth Return to Ready Hold Stance
+				local t = (u - 0.76) / 0.24
+				local ease = 1 - (1 - t) * (1 - t) * (1 - t)
+				poseCF = VM_RECOIL_CF:Lerp(VM_IDLE_CF, ease)
+			end
+		end
+
+		if vmSwingElapsed >= vmSwingDuration then
+			vmSwingActive = false
+			vmSwingStruck = false
+			vmSwingHitSolid = false
+		end
+	end
+
+	local worldRootCF = cam.CFrame * motionCF * poseCF
+	for _, entry in ipairs(vmParts) do
+		if entry.part.Parent then
+			entry.part.CFrame = worldRootCF * entry.rel
+		end
+	end
+end
+
 RunService.RenderStepped:Connect(function(dt)
 	updateShredderRotors(dt)
 
@@ -3059,14 +3386,18 @@ RunService.RenderStepped:Connect(function(dt)
 		end
 	end
 
-	-- 3. Mining Block Highlight & Hold-to-Mine (paused cleanly while Mine Trader Modal is open!)
+	-- 3. Mining Block Highlight, First-Person Pickaxe ViewModel & Synchronized Strike Mining!
 	local traderOpen = (localPlayer:GetAttribute("TraderModalOpen") == true)
 	if traderOpen then
 		isMiningHeld = false
+		swingPendingClick = false
 	end
-	local canMine = (phase == "MINING" and (role == "CHEATER" or role == "DIGGER") and hrp and not cutsceneActive and not traderOpen)
+	local canMine = (phase == "MINING" and (role == "CHEATER" or role == "DIGGER") and hrp ~= nil and not cutsceneActive and not traderOpen)
+	local showFirstPersonPickaxe = (forceFirstPerson and not traderOpen and hrp ~= nil)
+	updateFirstPersonPickaxeViewModel(dt, showFirstPersonPickaxe, char, hum, hrp, canMine)
+
 	if canMine then
-		local target, hitPos, hitNormal = getAimedMineBlock()
+		local target = getAimedMineBlock()
 		if target then
 			local maxRange = (localPlayer:GetAttribute("CheatSpeedReach") == true)
 				and GameConfig.REACH_MINING_RANGE or GameConfig.BASE_MINING_RANGE
@@ -3074,21 +3405,6 @@ RunService.RenderStepped:Connect(function(dt)
 			selBox.Adornee = target
 			selBox.Color3 = inRange and Color3.fromRGB(65, 235, 255) or Color3.fromRGB(255, 70, 75)
 			selBox.SurfaceColor3 = selBox.Color3
-
-			if isMiningHeld and inRange then
-				local now = os.clock()
-				local interval = (localPlayer:GetAttribute("CheatFastMine") == true) and 0.11
-					or ((localPlayer:GetAttribute("HasHasteGloves") == true) and 0.195 or 0.25)
-				if (now - lastSendTime) >= interval then
-					lastSendTime = now
-					local gx = target:GetAttribute("GX")
-					local gy = target:GetAttribute("GY")
-					local gz = target:GetAttribute("GZ")
-					if gx and gy and gz then
-						MineBlockRequest:FireServer(gx, gy, gz, hitPos, hitNormal)
-					end
-				end
-			end
 		else
 			selBox.Adornee = nil
 		end
