@@ -9,6 +9,8 @@ local GameConfig = require(script.Parent:WaitForChild("GameConfig"))
 
 local AudioHelper = {}
 local deviceOutput2D: AudioDeviceOutput? = nil
+local sfxVolumeScale = 1.0
+local musicVolumeScale = 1.0
 
 local function getOutput2D(): AudioDeviceOutput
 	if deviceOutput2D and deviceOutput2D.Parent then
@@ -29,11 +31,13 @@ end
 function AudioHelper.Play2D(sfxKey: string, volume: number?, playbackSpeed: number?)
 	local asset = GameConfig.SFX[sfxKey]
 	if not asset then return end
+	local finalVol = (volume or 0.75) * sfxVolumeScale
+	if finalVol <= 0.001 then return true end
 
 	local ok = pcall(function()
 		local player = Instance.new("AudioPlayer")
 		player.Asset = asset
-		player.Volume = volume or 0.75
+		player.Volume = finalVol
 		player.PlaybackSpeed = playbackSpeed or 1.0
 		player.AutoLoad = true
 		player.Parent = SoundService
@@ -55,6 +59,8 @@ end
 function AudioHelper.Play3D(sfxKey: string, worldPos: Vector3, volume: number?, playbackSpeed: number?)
 	local asset = GameConfig.SFX[sfxKey]
 	if not asset then return end
+	local finalVol = (volume or 0.8) * sfxVolumeScale
+	if finalVol <= 0.001 then return end
 
 	pcall(function()
 		local anchor = Instance.new("Part")
@@ -70,7 +76,7 @@ function AudioHelper.Play3D(sfxKey: string, worldPos: Vector3, volume: number?, 
 
 		local player = Instance.new("AudioPlayer")
 		player.Asset = asset
-		player.Volume = volume or 0.8
+		player.Volume = finalVol
 		player.PlaybackSpeed = playbackSpeed or 1.0
 		player.AutoLoad = true
 		player.Parent = anchor
@@ -140,6 +146,12 @@ local function mapGamePhaseToPlaylist(gamePhase: string?): string
 	return "LOBBY"
 end
 
+local function computeDesiredMasterGain(): number
+	if musicMuted then return 0 end
+	local base = (GameConfig.MUSIC and GameConfig.MUSIC.MASTER_VOLUME) or 1.0
+	return math.clamp(musicVolumeScale, 0, 1) * base
+end
+
 local function syncMusicAttributes()
 	if not musicFolder or not musicFolder.Parent then return end
 	local deck = (activeDeckIdx > 0) and decks[activeDeckIdx] or nil
@@ -148,6 +160,8 @@ local function syncMusicAttributes()
 	musicFolder:SetAttribute("TrackName", tr and tr.Name or "")
 	musicFolder:SetAttribute("TrackId", tr and tr.Id or "")
 	musicFolder:SetAttribute("Muted", musicMuted)
+	musicFolder:SetAttribute("MusicVolume", musicVolumeScale)
+	musicFolder:SetAttribute("SfxVolume", sfxVolumeScale)
 end
 
 local function notifyTrackChanged(playlistKey: string, trackName: string)
@@ -220,7 +234,7 @@ local function ensureMusicRig(): boolean
 
 	local masterFader = Instance.new("AudioFader")
 	masterFader.Name = "MusicMasterFader"
-	local targetMaster = musicMuted and 0 or ((GameConfig.MUSIC and GameConfig.MUSIC.MASTER_VOLUME) or 1.0)
+	local targetMaster = computeDesiredMasterGain()
 	currentMasterGain = targetMaster
 	masterFader.Volume = targetMaster
 	masterFader.Parent = folder
@@ -322,9 +336,9 @@ stepMusic = function(dt: number)
 	if not musicFolder or not musicFolder.Parent then return end
 	local stepDt = math.clamp(dt, 0, 0.2)
 
-	-- 1. Keep master gain synced cleanly with mute toggle
+	-- 1. Keep master gain synced cleanly with mute toggle & music volume slider
 	if musicMasterFader and musicMasterFader.Parent then
-		local desiredMaster = musicMuted and 0 or ((GameConfig.MUSIC and GameConfig.MUSIC.MASTER_VOLUME) or 1.0)
+		local desiredMaster = computeDesiredMasterGain()
 		if math.abs(currentMasterGain - desiredMaster) > 0.002 then
 			local alpha = math.clamp(stepDt * 10.0, 0, 1)
 			currentMasterGain = currentMasterGain + (desiredMaster - currentMasterGain) * alpha
@@ -428,13 +442,44 @@ function AudioHelper.SetMusicMuted(muted: boolean)
 	musicMuted = (muted == true)
 	syncMusicAttributes()
 	if musicMasterFader and musicMasterFader.Parent then
-		local goal = musicMuted and 0 or ((GameConfig.MUSIC and GameConfig.MUSIC.MASTER_VOLUME) or 1.0)
+		local goal = computeDesiredMasterGain()
 		currentMasterGain = goal
 		musicMasterFader.Volume = goal
 	end
 end
 
+function AudioHelper.SetMusicVolume(vol: number)
+	musicVolumeScale = math.clamp(vol, 0, 1)
+	if musicVolumeScale > 0.001 and musicMuted then
+		musicMuted = false
+	elseif musicVolumeScale <= 0.001 then
+		musicMuted = true
+	end
+	syncMusicAttributes()
+	if musicMasterFader and musicMasterFader.Parent then
+		local goal = computeDesiredMasterGain()
+		currentMasterGain = goal
+		musicMasterFader.Volume = goal
+	end
+end
+
+function AudioHelper.GetMusicVolume(): number
+	return musicVolumeScale
+end
+
+function AudioHelper.SetSfxVolume(vol: number)
+	sfxVolumeScale = math.clamp(vol, 0, 1)
+	syncMusicAttributes()
+end
+
+function AudioHelper.GetSfxVolume(): number
+	return sfxVolumeScale
+end
+
 function AudioHelper.ToggleMusicMuted(): boolean
+	if musicMuted and musicVolumeScale <= 0.001 then
+		musicVolumeScale = 0.75
+	end
 	AudioHelper.SetMusicMuted(not musicMuted)
 	return musicMuted
 end
@@ -456,6 +501,8 @@ function AudioHelper.GetMusicStatus()
 		trackName = tr and tr.Name or "",
 		trackId = tr and tr.Id or "",
 		muted = musicMuted,
+		musicVolume = musicVolumeScale,
+		sfxVolume = sfxVolumeScale,
 		isPlaying = (p ~= nil and p.IsPlaying) or false,
 		isReady = (p ~= nil and p.IsReady) or false,
 		timePosition = (p ~= nil) and p.TimePosition or 0,

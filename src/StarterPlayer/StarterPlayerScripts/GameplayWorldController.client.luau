@@ -540,7 +540,7 @@ local function updateBlockCrackProgress(gx: number, gy: number, gz: number, hp: 
 	local block = mineFolder:FindFirstChild(blockName)
 	if not block or not block:IsA("BasePart") then return end
 
-	if broke or (hp and hp <= 0) then
+	if broke or (hp and hp <= 0) or (localPlayer:GetAttribute("SettingBlockCracks") == false) then
 		clearBlockCracks(block)
 		return
 	end
@@ -626,6 +626,7 @@ local cameraShakeElapsed = 1
 local cameraShakeDuration = 0.11
 
 local function triggerMineCameraPunch(strength: number)
+	if localPlayer:GetAttribute("SettingCameraShake") == false then return end
 	-- Uses Humanoid.CameraOffset (pure temporary shake, NEVER rotates or shifts Workspace.CurrentCamera!)
 	cameraShakeAmp = math.clamp(0.15 * strength, 0.08, 0.26)
 	cameraShakeElapsed = 0
@@ -791,7 +792,8 @@ local function spawnHitChipAndSparkVFX(hitPos: Vector3, hitNormal: Vector3, disp
 	local norm = (hitNormal.Magnitude > 0.1) and hitNormal.Unit or Vector3.new(0, 1, 0)
 	local spawnOrigin = hitPos + norm * 0.18
 
-	local chipCount = isOre and 9 or 7
+	local lowVfx = (localPlayer:GetAttribute("SettingLowParticles") == true)
+	local chipCount = lowVfx and (isOre and 3 or 2) or (isOre and 9 or 7)
 	for i = 1, chipCount do
 		local chip = Instance.new("Part")
 		chip.Name = "HitChip"
@@ -863,7 +865,7 @@ local function spawnHitChipAndSparkVFX(hitPos: Vector3, hitNormal: Vector3, disp
 	sparks.Drag = 1.8
 	sparks.Rate = 0
 	sparks.Parent = emitterPart
-	sparks:Emit(14)
+	sparks:Emit(lowVfx and 5 or 14)
 
 	local dustCol = baseCol:Lerp(Color3.fromRGB(210, 206, 198), 0.45)
 	local hitDust = Instance.new("ParticleEmitter")
@@ -888,9 +890,9 @@ local function spawnHitChipAndSparkVFX(hitPos: Vector3, hitNormal: Vector3, disp
 	hitDust.RotSpeed = NumberRange.new(-45, 45)
 	hitDust.Rate = 0
 	hitDust.Parent = emitterPart
-	hitDust:Emit(7)
+	hitDust:Emit(lowVfx and 2 or 7)
 
-	for _ = 1, 3 do
+	for _ = 1, (lowVfx and 1 or 3) do
 		local sp = Instance.new("Part")
 		sp.Name = "HitSparkChip"
 		sp.Size = Vector3.new(0.10, 0.10, 0.30)
@@ -928,7 +930,9 @@ local function spawnBlockBreakVFX(worldPos: Vector3, displayType: string)
 		Vector3.new(-0.45,  0.35, -0.55), Vector3.new( 0.45, -0.35,  0.55),
 	}
 
+	local lowVfx = (localPlayer:GetAttribute("SettingLowParticles") == true)
 	for i, off in ipairs(offsets) do
+		if lowVfx and (i % 2 == 0) then continue end
 		local chunk = Instance.new("Part")
 		chunk.Name = "BrokenBlockChunk"
 		local big = (i <= 8)
@@ -3870,14 +3874,23 @@ RunService.RenderStepped:Connect(function(dt)
 	end
 
 	-- 3. Mining Block Highlight, First-Person Pickaxe ViewModel & Synchronized Strike Mining!
-	local traderOpen = (localPlayer:GetAttribute("TraderModalOpen") == true)
-	if traderOpen then
+	local uiModalOpen = (localPlayer:GetAttribute("TraderModalOpen") == true) or (localPlayer:GetAttribute("SettingsModalOpen") == true)
+	if uiModalOpen then
 		isMiningHeld = false
 		swingPendingClick = false
 	end
-	local canMine = (phase == "MINING" and (role == "CHEATER" or role == "DIGGER") and hrp ~= nil and not cutsceneActive and not traderOpen)
-	local showFirstPersonPickaxe = (forceFirstPerson and not traderOpen and hrp ~= nil)
+	local canMine = (phase == "MINING" and (role == "CHEATER" or role == "DIGGER") and hrp ~= nil and not cutsceneActive and not uiModalOpen)
+	local showFirstPersonPickaxe = (forceFirstPerson and not uiModalOpen and hrp ~= nil)
 	updateFirstPersonPickaxeViewModel(dt, showFirstPersonPickaxe, char, hum, hrp, canMine)
+
+	-- Keep Camera FOV smoothly matched to user Settings (when not in intro cutscene)
+	if not cutsceneActive then
+		local desiredFov = tonumber(localPlayer:GetAttribute("SettingFOV")) or 70
+		local cam = Workspace.CurrentCamera
+		if cam and math.abs(cam.FieldOfView - desiredFov) > 0.2 then
+			cam.FieldOfView = cam.FieldOfView + (desiredFov - cam.FieldOfView) * math.clamp(dt * 12, 0, 1)
+		end
+	end
 
 	if canMine then
 		local target = getAimedMineBlock()
@@ -3895,20 +3908,29 @@ RunService.RenderStepped:Connect(function(dt)
 		selBox.Adornee = nil
 	end
 
-	-- 4. Gentle Minecraft Voxel Cloud Drift over the Floating Village Lobby!
+	-- 4. Gentle Minecraft Voxel Cloud Drift over the Floating Village Lobby (+ Settings Visibility Toggle!)
 	if hrp and hrp.Position.Y > 0 then
 		local lobbyFolder = Workspace:FindFirstChild("Lobby")
 		local cloudsFolder = lobbyFolder and lobbyFolder:FindFirstChild("MinecraftSkyClouds")
 		if cloudsFolder then
+			local showClouds = (localPlayer:GetAttribute("SettingSkyClouds") ~= false)
+			local cloudMod = showClouds and 0 or 1
 			for _, cm in ipairs(cloudsFolder:GetChildren()) do
 				if cm:IsA("Model") then
-					local spd = tonumber(cm:GetAttribute("DriftSpeed")) or 2.2
-					local piv = cm:GetPivot()
-					local nextX = piv.Position.X + spd * dt
-					if nextX > 245 then
-						cm:PivotTo(piv + Vector3.new(-490 + spd * dt, 0, 0))
-					else
-						cm:PivotTo(piv + Vector3.new(spd * dt, 0, 0))
+					for _, cp in ipairs(cm:GetDescendants()) do
+						if cp:IsA("BasePart") and cp.LocalTransparencyModifier ~= cloudMod then
+							cp.LocalTransparencyModifier = cloudMod
+						end
+					end
+					if showClouds then
+						local spd = tonumber(cm:GetAttribute("DriftSpeed")) or 2.2
+						local piv = cm:GetPivot()
+						local nextX = piv.Position.X + spd * dt
+						if nextX > 245 then
+							cm:PivotTo(piv + Vector3.new(-490 + spd * dt, 0, 0))
+						else
+							cm:PivotTo(piv + Vector3.new(spd * dt, 0, 0))
+						end
 					end
 				end
 			end

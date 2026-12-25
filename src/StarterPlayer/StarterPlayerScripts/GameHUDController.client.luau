@@ -9,6 +9,7 @@ local RunService = game:GetService("RunService")
 local StarterGui = game:GetService("StarterGui")
 local TweenService = game:GetService("TweenService")
 local ProximityPromptService = game:GetService("ProximityPromptService")
+local Lighting = game:GetService("Lighting")
 
 -- Hide default Roblox Backpack/Tool hotbar (tools are auto-equipped cleanly)
 task.spawn(function()
@@ -637,6 +638,22 @@ local SPRITE_GRIDS: {[string]: {rows: {string}, pal: {[string]: Color3}}} = {
 			R = Color3.fromRGB(248, 72, 76),
 		},
 	},
+	GEAR = {
+		rows = {
+			"...SS...",
+			".S.WW.S.",
+			"..WWWW..",
+			"SWW..WWS",
+			"SWW..WWS",
+			"..WWWW..",
+			".S.WW.S.",
+			"...SS...",
+		},
+		pal = {
+			W = Color3.fromRGB(224, 230, 244),
+			S = Color3.fromRGB(142, 150, 168),
+		},
+	},
 }
 
 local function drawPixelSprite(parent: Instance, name: string, kind: string, size: UDim2, pos: UDim2, headTint: Color3?): (Frame, {Frame})
@@ -787,7 +804,7 @@ local topBar = Instance.new("Frame")
 topBar.Name = "TopBar"
 topBar.AnchorPoint = Vector2.new(0.5, 0)
 topBar.Position = UDim2.new(0.5, 0, 0, 8)
-topBar.Size = UDim2.new(0, 540, 0, 52)
+topBar.Size = UDim2.new(0, 588, 0, 52)
 topBar.BackgroundTransparency = 1
 topBar.Parent = gui
 
@@ -849,7 +866,7 @@ coinsLabel.ZIndex = 4
 local shopToggleBtn = makeMcButton(topRow, "ShopToggleBtn", UDim2.new(0, 88, 0, 30), UDim2.new(), "SHOP", "EMERALD", 14)
 shopToggleBtn.LayoutOrder = 4
 
--- Raised Minecraft Music Toggle Button (Mute / Unmute randomized soundtrack!)
+-- Raised Minecraft Music Toggle Button (Quick Mute / Unmute)
 local musicToggleBtn, _, _, setMusicBtnTheme = makeMcButton(topRow, "MusicToggleBtn", UDim2.new(0, 34, 0, 30), UDim2.new(), "", "DIAMOND", 12)
 musicToggleBtn.LayoutOrder = 5
 local musicIconOn = drawPixelSprite(musicToggleBtn, "MusicIconOn", "MUSIC_ON", UDim2.new(0, 16, 0, 16), UDim2.new(0.5, -8, 0.5, -8))
@@ -863,6 +880,17 @@ for _, iconHolder in ipairs({musicIconOn, musicIconOff}) do
 	end
 end
 musicIconOff.Visible = false
+
+-- Raised Minecraft Settings Button (Audio, Camera & Graphics Options!)
+local settingsToggleBtn = makeMcButton(topRow, "SettingsToggleBtn", UDim2.new(0, 34, 0, 30), UDim2.new(), "", "STONE", 12)
+settingsToggleBtn.LayoutOrder = 6
+local settingsGearIcon = drawPixelSprite(settingsToggleBtn, "SettingsGearIcon", "GEAR", UDim2.new(0, 16, 0, 16), UDim2.new(0.5, -8, 0.5, -8))
+settingsGearIcon.ZIndex = settingsToggleBtn.ZIndex + 3
+for _, px in ipairs(settingsGearIcon:GetChildren()) do
+	if px:IsA("GuiObject") then
+		px.ZIndex = settingsToggleBtn.ZIndex + 4
+	end
+end
 
 -- Minecraft Notched Boss-Bar Countdown Gauge underneath TopPlaqueRow!
 local bossBarTrack, bossBarFill = makeNotchedBar(topBar, "BossTimerBar", UDim2.new(0, 412, 0, 10), UDim2.new(0.5, -206, 0, 36), MC.Lobby, 10)
@@ -1863,15 +1891,367 @@ local function rebuildTraderShop()
 	buildSection(3, "MINER BOOSTS & GEAR", MC.Emerald, "Boost", 3)
 end
 
+-- ============================================================
+-- 7C. MINECRAFT GAME SETTINGS WINDOW (Music, Audio, Camera & Display!)
+-- ============================================================
+local clientSettings = {
+	musicVol = 1.0,
+	sfxVol = 1.0,
+	fov = 70,
+	cameraShake = true,
+	lowParticles = false,
+	blockCracks = true,
+	skyClouds = true,
+	globalShadows = Lighting.GlobalShadows,
+	trackAlerts = false,
+}
+
+local function syncSettingsAttributes()
+	localPlayer:SetAttribute("SettingFOV", clientSettings.fov)
+	localPlayer:SetAttribute("SettingCameraShake", clientSettings.cameraShake)
+	localPlayer:SetAttribute("SettingLowParticles", clientSettings.lowParticles)
+	localPlayer:SetAttribute("SettingBlockCracks", clientSettings.blockCracks)
+	localPlayer:SetAttribute("SettingSkyClouds", clientSettings.skyClouds)
+	localPlayer:SetAttribute("SettingTrackAlerts", clientSettings.trackAlerts)
+	Lighting.GlobalShadows = clientSettings.globalShadows
+end
+syncSettingsAttributes()
+
+local settingsModal = makeStonePanel(gui, "SettingsModal", UDim2.new(0, 564, 0, 468), UDim2.new(0.5, 0, 0.5, 0),
+	MC.WinBg, MC.WinHi, MC.WinSh)
+settingsModal.AnchorPoint = Vector2.new(0.5, 0.5)
+settingsModal.Visible = false
+settingsModal.ZIndex = 16
+local settingsScale = ensureScale(settingsModal)
+
+local settingsHeaderWell = makeRecessedSlot(settingsModal, "HeaderWell", UDim2.new(1, -64, 0, 34), UDim2.new(0, 14, 0, 12))
+settingsHeaderWell.ZIndex = 17
+local settingsHdrIcon = drawPixelSprite(settingsHeaderWell, "GearHdrIcon", "GEAR", UDim2.new(0, 18, 0, 18), UDim2.new(0, 10, 0.5, -9))
+settingsHdrIcon.ZIndex = 18
+for _, px in ipairs(settingsHdrIcon:GetChildren()) do
+	if px:IsA("GuiObject") then px.ZIndex = 19 end
+end
+local settingsHdr = pixelLabel(settingsHeaderWell, "Title", UDim2.new(1, -40, 1, -6), UDim2.new(0, 36, 0, 3), "GAME SETTINGS", MC.Gold, 16, Enum.TextXAlignment.Left)
+settingsHdr.ZIndex = 19
+
+local settingsCloseBtn = makeMcButton(settingsModal, "CloseSettings", UDim2.new(0, 34, 0, 34), UDim2.new(1, -48, 0, 12), "X", "REDSTONE", 16)
+settingsCloseBtn.ZIndex = 17
+
+-- Section 1: AUDIO & MUSIC
+local secAudioLbl = pixelLabel(settingsModal, "SecAudio", UDim2.new(1, -28, 0, 18), UDim2.new(0, 14, 0, 54), "AUDIO & MUSIC", MC.Gold, 13, Enum.TextXAlignment.Left)
+secAudioLbl.ZIndex = 17
+
+-- Live Now-Playing Bar inside Settings
+local nowPlayingCard = makeRecessedSlot(settingsModal, "NowPlayingCard", UDim2.new(1, -28, 0, 44), UDim2.new(0, 14, 0, 75))
+nowPlayingCard.ZIndex = 17
+local npMusicIcon = drawPixelSprite(nowPlayingCard, "NpIcon", "MUSIC_ON", UDim2.new(0, 18, 0, 18), UDim2.new(0, 10, 0.5, -9))
+npMusicIcon.ZIndex = 18
+for _, px in ipairs(npMusicIcon:GetChildren()) do
+	if px:IsA("GuiObject") then px.ZIndex = 19 end
+end
+local npPhaseLbl = pixelLabel(nowPlayingCard, "NpPhase", UDim2.new(0, 320, 0, 14), UDim2.new(0, 36, 0, 5), "NOW PLAYING  [LOBBY]", MC.Muted, 10, Enum.TextXAlignment.Left, true)
+npPhaseLbl.ZIndex = 19
+local npTrackLbl = pixelLabel(nowPlayingCard, "NpTrack", UDim2.new(0, 320, 0, 18), UDim2.new(0, 36, 0, 20), "LOADING...", MC.Digger, 13, Enum.TextXAlignment.Left)
+npTrackLbl.ZIndex = 19
+
+local settingsMuteBtn, settingsMuteLbl, _, setSettingsMuteTheme = makeMcButton(nowPlayingCard, "SettingsMuteBtn", UDim2.new(0, 78, 0, 28), UDim2.new(1, -166, 0.5, -14), "MUTE", "DIAMOND", 11)
+settingsMuteBtn.ZIndex = 19
+local settingsNextBtn = makeMcButton(nowPlayingCard, "SettingsNextBtn", UDim2.new(0, 76, 0, 28), UDim2.new(1, -82, 0.5, -14), "NEXT >>", "GOLD", 11)
+settingsNextBtn.ZIndex = 19
+
+-- Reusable Authentic Minecraft Notched Stone Slider
+local function makeMcSlider(
+	parent: Instance,
+	name: string,
+	yPos: number,
+	titleText: string,
+	fillCol: Color3,
+	minVal: number,
+	maxVal: number,
+	stepVal: number,
+	initVal: number,
+	formatVal: (number) -> string,
+	onChange: (number) -> (),
+	onRelease: ((number) -> ())?
+)
+	local row = makeRecessedSlot(parent, name, UDim2.new(1, -28, 0, 38), UDim2.new(0, 14, 0, yPos))
+	row.ZIndex = 17
+
+	local titleLbl = pixelLabel(row, "Title", UDim2.new(0, 156, 1, -8), UDim2.new(0, 10, 0, 4), titleText, MC.White, 12, Enum.TextXAlignment.Left)
+	titleLbl.ZIndex = 19
+
+	local trackBtn = Instance.new("TextButton")
+	trackBtn.Name = "SliderTrack"
+	trackBtn.Size = UDim2.new(0, 290, 0, 20)
+	trackBtn.Position = UDim2.new(0, 170, 0.5, -10)
+	trackBtn.BackgroundColor3 = Color3.fromRGB(20, 22, 28)
+	trackBtn.BorderSizePixel = 0
+	trackBtn.Text = ""
+	trackBtn.AutoButtonColor = false
+	trackBtn.ZIndex = 19
+	trackBtn.Parent = row
+	miterStroke(trackBtn, MC.Black, 2, 0)
+
+	local fill = Instance.new("Frame")
+	fill.Name = "Fill"
+	fill.Size = UDim2.fromScale(0, 1)
+	fill.BackgroundColor3 = fillCol
+	fill.BorderSizePixel = 0
+	fill.ZIndex = 20
+	fill.Parent = trackBtn
+
+	local sheen = Instance.new("Frame")
+	sheen.Size = UDim2.new(1, 0, 0, 2)
+	sheen.BackgroundColor3 = Color3.new(1, 1, 1)
+	sheen.BackgroundTransparency = 0.58
+	sheen.BorderSizePixel = 0
+	sheen.ZIndex = 21
+	sheen.Parent = fill
+
+	local shade = Instance.new("Frame")
+	shade.Size = UDim2.new(1, 0, 0, 2)
+	shade.Position = UDim2.new(0, 0, 1, -2)
+	shade.BackgroundColor3 = Color3.new(0, 0, 0)
+	shade.BackgroundTransparency = 0.62
+	shade.BorderSizePixel = 0
+	shade.ZIndex = 21
+	shade.Parent = fill
+
+	for i = 1, 9 do
+		local notch = Instance.new("Frame")
+		notch.Size = UDim2.new(0, 2, 1, 0)
+		notch.Position = UDim2.new(i / 10, -1, 0, 0)
+		notch.BackgroundColor3 = MC.Black
+		notch.BackgroundTransparency = 0.42
+		notch.BorderSizePixel = 0
+		notch.ZIndex = 21
+		notch.Parent = trackBtn
+	end
+
+	-- Raised Chiseled Minecraft Stone Thumb Knob
+	local thumb = Instance.new("Frame")
+	thumb.Name = "Thumb"
+	thumb.AnchorPoint = Vector2.new(0.5, 0.5)
+	thumb.Size = UDim2.new(0, 14, 0, 26)
+	thumb.Position = UDim2.new(0.5, 0, 0.5, 0)
+	thumb.BackgroundColor3 = BTN_THEMES.STONE.bg
+	thumb.BorderSizePixel = 0
+	thumb.ZIndex = 22
+	thumb.Parent = trackBtn
+	local thumbStroke = miterStroke(thumb, MC.Black, 2, 0)
+
+	local tHi = Instance.new("Frame")
+	tHi.Size = UDim2.new(1, -2, 0, 2)
+	tHi.BackgroundColor3 = BTN_THEMES.STONE.hi
+	tHi.BorderSizePixel = 0
+	tHi.ZIndex = 23
+	tHi.Parent = thumb
+	local tSh = Instance.new("Frame")
+	tSh.Size = UDim2.new(1, 0, 0, 3)
+	tSh.Position = UDim2.new(0, 0, 1, -3)
+	tSh.BackgroundColor3 = BTN_THEMES.STONE.sh
+	tSh.BorderSizePixel = 0
+	tSh.ZIndex = 23
+	tSh.Parent = thumb
+
+	local valLbl = pixelLabel(row, "ValueLabel", UDim2.new(0, 62, 1, -8), UDim2.new(1, -70, 0, 4), "", MC.HoverYel, 12, Enum.TextXAlignment.Right)
+	valLbl.ZIndex = 19
+
+	local curVal = initVal
+	local dragging = false
+
+	local function applyValue(newVal: number, fireCallback: boolean)
+		local snapped = minVal + math.floor(((math.clamp(newVal, minVal, maxVal) - minVal) / stepVal) + 0.5) * stepVal
+		snapped = math.clamp(snapped, minVal, maxVal)
+		local frac = math.clamp((snapped - minVal) / math.max(0.0001, maxVal - minVal), 0, 1)
+		curVal = snapped
+		fill.Size = UDim2.fromScale(frac, 1)
+		thumb.Position = UDim2.new(frac, 0, 0.5, 0)
+		valLbl.Text = formatVal(snapped)
+		if fireCallback then
+			onChange(snapped)
+		end
+	end
+
+	local function updateFromScreenX(screenX: number)
+		local absW = math.max(1, trackBtn.AbsoluteSize.X)
+		local frac = math.clamp((screenX - trackBtn.AbsolutePosition.X) / absW, 0, 1)
+		local targetVal = minVal + frac * (maxVal - minVal)
+		applyValue(targetVal, true)
+	end
+
+	trackBtn.MouseEnter:Connect(function()
+		thumbStroke.Color = MC.White
+	end)
+	trackBtn.MouseLeave:Connect(function()
+		if not dragging then thumbStroke.Color = MC.Black end
+	end)
+	trackBtn.InputBegan:Connect(function(input)
+		if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+			dragging = true
+			thumbStroke.Color = MC.White
+			updateFromScreenX(input.Position.X)
+		end
+	end)
+	UserInputService.InputChanged:Connect(function(input)
+		if not dragging then return end
+		if input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch then
+			updateFromScreenX(input.Position.X)
+		end
+	end)
+	UserInputService.InputEnded:Connect(function(input)
+		if not dragging then return end
+		if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+			dragging = false
+			thumbStroke.Color = MC.Black
+			if onRelease then onRelease(curVal) end
+		end
+	end)
+
+	applyValue(initVal, false)
+
+	return {
+		Row = row,
+		SetValue = function(v: number, fireCb: boolean?)
+			applyValue(v, fireCb == true)
+		end,
+		GetValue = function(): number
+			return curVal
+		end,
+	}
+end
+
+local refreshSettingsUI: () -> ()
+
+local musicVolSlider = makeMcSlider(
+	settingsModal, "MusicVolSlider", 127, "MUSIC VOLUME", MC.Digger,
+	0, 100, 5, 100,
+	function(v) return tostring(math.floor(v + 0.5)) .. "%" end,
+	function(v)
+		clientSettings.musicVol = v / 100
+		AudioHelper.SetMusicVolume(clientSettings.musicVol)
+		refreshSettingsUI()
+	end
+)
+
+local sfxVolSlider = makeMcSlider(
+	settingsModal, "SfxVolSlider", 171, "SFX VOLUME", MC.Emerald,
+	0, 100, 5, 100,
+	function(v) return tostring(math.floor(v + 0.5)) .. "%" end,
+	function(v)
+		clientSettings.sfxVol = v / 100
+		AudioHelper.SetSfxVolume(clientSettings.sfxVol)
+	end,
+	function()
+		AudioHelper.Play2D("UiClick", 0.6)
+	end
+)
+
+-- Section 2: CAMERA, GRAPHICS & ALERTS
+local secCamLbl = pixelLabel(settingsModal, "SecCamera", UDim2.new(1, -28, 0, 18), UDim2.new(0, 14, 0, 219), "CAMERA, GRAPHICS & ALERTS", MC.Digger, 13, Enum.TextXAlignment.Left)
+secCamLbl.ZIndex = 17
+
+local fovSlider = makeMcSlider(
+	settingsModal, "FovSlider", 240, "FIELD OF VIEW", MC.Gold,
+	60, 100, 2, 70,
+	function(v) return tostring(math.floor(v + 0.5)) .. " DEG" end,
+	function(v)
+		clientSettings.fov = v
+		localPlayer:SetAttribute("SettingFOV", v)
+		local cam = Workspace.CurrentCamera
+		if cam then cam.FieldOfView = v end
+	end
+)
+
+-- 2-Column Raised Minecraft Toggle Buttons (Row 1..3)
+local function makeOptionToggle(name: string, colIdx: number, rowIdx: number, onClick: () -> ())
+	local x = (colIdx == 1) and 14 or 288
+	local y = 288 + (rowIdx - 1) * 42
+	local btn, lbl, _, setTheme = makeMcButton(settingsModal, name, UDim2.new(0, 262, 0, 34), UDim2.new(0, x, 0, y), "", "EMERALD", 12)
+	btn.ZIndex = 18
+	btn.Activated:Connect(function()
+		AudioHelper.Play2D("UiClick", 0.55)
+		pulsePop(btn, 1.05, 0.16)
+		onClick()
+		syncSettingsAttributes()
+		refreshSettingsUI()
+	end)
+	return {Btn = btn, Lbl = lbl, SetTheme = setTheme}
+end
+
+local shakeToggle = makeOptionToggle("ToggleCameraShake", 1, 1, function()
+	clientSettings.cameraShake = not clientSettings.cameraShake
+end)
+local particlesToggle = makeOptionToggle("ToggleParticles", 2, 1, function()
+	clientSettings.lowParticles = not clientSettings.lowParticles
+end)
+local cracksToggle = makeOptionToggle("ToggleBlockCracks", 1, 2, function()
+	clientSettings.blockCracks = not clientSettings.blockCracks
+end)
+local cloudsToggle = makeOptionToggle("ToggleSkyClouds", 2, 2, function()
+	clientSettings.skyClouds = not clientSettings.skyClouds
+end)
+local shadowsToggle = makeOptionToggle("ToggleShadows", 1, 3, function()
+	clientSettings.globalShadows = not clientSettings.globalShadows
+end)
+local alertsToggle = makeOptionToggle("ToggleTrackAlerts", 2, 3, function()
+	clientSettings.trackAlerts = not clientSettings.trackAlerts
+end)
+
+-- Footer Row: RESET DEFAULTS & DONE
+local settingsResetBtn = makeMcButton(settingsModal, "ResetSettingsBtn", UDim2.new(0, 186, 0, 34), UDim2.new(0, 14, 1, -48), "RESET DEFAULTS", "STONE", 12)
+settingsResetBtn.ZIndex = 18
+local settingsDoneBtn = makeMcButton(settingsModal, "DoneSettingsBtn", UDim2.new(0, 140, 0, 34), UDim2.new(1, -154, 1, -48), "DONE", "EMERALD", 14)
+settingsDoneBtn.ZIndex = 18
+
+refreshSettingsUI = function()
+	local st = AudioHelper.GetMusicStatus()
+	local isMuted = (st.muted == true)
+
+	-- Sync Top-Bar Quick Music Button
+	musicIconOn.Visible = not isMuted
+	musicIconOff.Visible = isMuted
+	setMusicBtnTheme(isMuted and "DARK" or "DIAMOND")
+
+	-- Sync Settings Now-Playing Bar
+	local plName = (st.playlist ~= "" and st.playlist) or "LOBBY"
+	npPhaseLbl.Text = isMuted and ("NOW PLAYING  [" .. plName .. " - MUTED]") or ("NOW PLAYING  [" .. plName .. "]")
+	npTrackLbl.Text = (st.trackName ~= "" and string.upper(st.trackName)) or "WAITING FOR TRACK..."
+	npTrackLbl.TextColor3 = isMuted and MC.Muted or MC.Digger
+
+	settingsMuteLbl.Text = isMuted and "MUTED" or "MUTE"
+	setSettingsMuteTheme(isMuted and "DARK" or "DIAMOND", isMuted and MC.Muted or MC.White)
+
+	-- Sync 6 Option Toggle Buttons
+	shakeToggle.Lbl.Text = "CAMERA SHAKE: " .. (clientSettings.cameraShake and "ON" or "OFF")
+	shakeToggle.SetTheme(clientSettings.cameraShake and "EMERALD" or "DARK", clientSettings.cameraShake and MC.White or MC.Muted)
+
+	particlesToggle.Lbl.Text = "PARTICLES: " .. (clientSettings.lowParticles and "LOW" or "HIGH")
+	particlesToggle.SetTheme(clientSettings.lowParticles and "STONE" or "DIAMOND", MC.White)
+
+	cracksToggle.Lbl.Text = "BLOCK CRACKS: " .. (clientSettings.blockCracks and "ON" or "OFF")
+	cracksToggle.SetTheme(clientSettings.blockCracks and "EMERALD" or "DARK", clientSettings.blockCracks and MC.White or MC.Muted)
+
+	cloudsToggle.Lbl.Text = "SKY CLOUDS: " .. (clientSettings.skyClouds and "ON" or "OFF")
+	cloudsToggle.SetTheme(clientSettings.skyClouds and "DIAMOND" or "DARK", clientSettings.skyClouds and MC.White or MC.Muted)
+
+	shadowsToggle.Lbl.Text = "SHADOWS: " .. (clientSettings.globalShadows and "ON" or "OFF")
+	shadowsToggle.SetTheme(clientSettings.globalShadows and "EMERALD" or "DARK", clientSettings.globalShadows and MC.White or MC.Muted)
+
+	alertsToggle.Lbl.Text = "TRACK ALERTS: " .. (clientSettings.trackAlerts and "ON" or "OFF")
+	alertsToggle.SetTheme(clientSettings.trackAlerts and "AMETHYST" or "DARK", clientSettings.trackAlerts and MC.White or MC.Muted)
+end
+refreshSettingsUI()
+
 local function refreshBackdrop()
-	local anyOpen = shopModal.Visible or traderModal.Visible
+	local anyOpen = shopModal.Visible or traderModal.Visible or settingsModal.Visible
 	if anyOpen then
 		modalCursorUnlock.Visible = true
 		TweenService:Create(modalCursorUnlock, TWEEN_FAST, {BackgroundTransparency = 0.52}):Play()
 	else
 		local tw = TweenService:Create(modalCursorUnlock, TWEEN_FAST, {BackgroundTransparency = 1})
 		tw.Completed:Connect(function()
-			if not shopModal.Visible and not traderModal.Visible then
+			if not shopModal.Visible and not traderModal.Visible and not settingsModal.Visible then
 				modalCursorUnlock.Visible = false
 			end
 		end)
@@ -1879,9 +2259,34 @@ local function refreshBackdrop()
 	end
 end
 
+local function setSettingsModalOpen(open: boolean)
+	localPlayer:SetAttribute("SettingsModalOpen", open)
+	if open then
+		if shopModal.Visible then shopModal.Visible = false end
+		if traderModal.Visible then
+			localPlayer:SetAttribute("TraderModalOpen", false)
+			traderModal.Visible = false
+		end
+		refreshSettingsUI()
+		settingsModal.Visible = true
+		settingsScale.Scale = 0.90
+		TweenService:Create(settingsScale, TWEEN_SPRING, {Scale = 1}):Play()
+	else
+		settingsModal.Visible = false
+	end
+	refreshBackdrop()
+end
+
 local function setShopModalOpen(open: boolean)
 	if open then
-		if traderModal.Visible then traderModal.Visible = false end
+		if traderModal.Visible then
+			localPlayer:SetAttribute("TraderModalOpen", false)
+			traderModal.Visible = false
+		end
+		if settingsModal.Visible then
+			localPlayer:SetAttribute("SettingsModalOpen", false)
+			settingsModal.Visible = false
+		end
 		rebuildShop()
 		shopModal.Visible = true
 		shopScale.Scale = 0.90
@@ -1896,6 +2301,10 @@ local function setTraderModalOpen(open: boolean)
 	localPlayer:SetAttribute("TraderModalOpen", open)
 	if open then
 		if shopModal.Visible then shopModal.Visible = false end
+		if settingsModal.Visible then
+			localPlayer:SetAttribute("SettingsModalOpen", false)
+			settingsModal.Visible = false
+		end
 		rebuildTraderShop()
 		traderModal.Visible = true
 		traderScale.Scale = 0.90
@@ -1905,6 +2314,68 @@ local function setTraderModalOpen(open: boolean)
 	end
 	refreshBackdrop()
 end
+
+settingsToggleBtn.Activated:Connect(function()
+	setSettingsModalOpen(not settingsModal.Visible)
+	AudioHelper.Play2D("UiClick", 0.5)
+end)
+settingsCloseBtn.Activated:Connect(function()
+	setSettingsModalOpen(false)
+	AudioHelper.Play2D("UiClick", 0.5)
+end)
+settingsDoneBtn.Activated:Connect(function()
+	setSettingsModalOpen(false)
+	AudioHelper.Play2D("UiClick", 0.5)
+end)
+settingsMuteBtn.Activated:Connect(function()
+	AudioHelper.Play2D("UiClick", 0.55)
+	local nowMuted = AudioHelper.ToggleMusicMuted()
+	if not nowMuted and clientSettings.musicVol <= 0.01 then
+		clientSettings.musicVol = AudioHelper.GetMusicVolume()
+		musicVolSlider.SetValue(math.floor(clientSettings.musicVol * 100 + 0.5), false)
+	end
+	pulsePop(settingsMuteBtn, 1.07, 0.16)
+	refreshSettingsUI()
+end)
+settingsNextBtn.Activated:Connect(function()
+	AudioHelper.Play2D("UiClick", 0.55)
+	AudioHelper.SkipMusicTrack()
+	pulsePop(settingsNextBtn, 1.08, 0.18)
+	refreshSettingsUI()
+end)
+settingsResetBtn.Activated:Connect(function()
+	clientSettings.musicVol = 1.0
+	clientSettings.sfxVol = 1.0
+	clientSettings.fov = 70
+	clientSettings.cameraShake = true
+	clientSettings.lowParticles = false
+	clientSettings.blockCracks = true
+	clientSettings.skyClouds = true
+	clientSettings.globalShadows = true
+	clientSettings.trackAlerts = false
+
+	AudioHelper.SetMusicMuted(false)
+	AudioHelper.SetMusicVolume(1.0)
+	AudioHelper.SetSfxVolume(1.0)
+	musicVolSlider.SetValue(100, false)
+	sfxVolSlider.SetValue(100, false)
+	fovSlider.SetValue(70, false)
+	local cam = Workspace.CurrentCamera
+	if cam then cam.FieldOfView = 70 end
+
+	syncSettingsAttributes()
+	refreshSettingsUI()
+	AudioHelper.Play2D("UiClick", 0.6)
+	pulsePop(settingsResetBtn, 1.07, 0.18)
+	showAlert("SETTINGS RESET TO DEFAULTS", MC.Emerald)
+end)
+
+AudioHelper.OnMusicTrackChanged(function(playlistKey, trackName)
+	refreshSettingsUI()
+	if clientSettings.trackAlerts and not AudioHelper.IsMusicMuted() and trackName ~= "" then
+		showAlert("NOW PLAYING [" .. playlistKey .. "]: " .. string.upper(trackName), MC.Digger)
+	end
+end)
 
 shopToggleBtn.Activated:Connect(function()
 	if currentState.role ~= "LOBBY" and currentState.role ~= "SPECTATOR" then return end
@@ -1922,13 +2393,15 @@ end)
 modalCursorUnlock.Activated:Connect(function()
 	if traderModal.Visible then setTraderModalOpen(false) end
 	if shopModal.Visible then setShopModalOpen(false) end
+	if settingsModal.Visible then setSettingsModalOpen(false) end
 	AudioHelper.Play2D("UiClick", 0.4)
 end)
 
 UserInputService.InputBegan:Connect(function(input)
-	if (traderModal.Visible or shopModal.Visible) and (input.KeyCode == Enum.KeyCode.Escape or input.KeyCode == Enum.KeyCode.Tab) then
+	if (traderModal.Visible or shopModal.Visible or settingsModal.Visible) and (input.KeyCode == Enum.KeyCode.Escape or input.KeyCode == Enum.KeyCode.Tab) then
 		if traderModal.Visible then setTraderModalOpen(false) end
 		if shopModal.Visible then setShopModalOpen(false) end
+		if settingsModal.Visible then setSettingsModalOpen(false) end
 	end
 end)
 
@@ -2712,13 +3185,15 @@ PlaySFX.OnClientEvent:Connect(function(sfxKey, worldPos)
 	end
 end)
 
--- Music Mute/Unmute Toggle Button Handler
+-- Quick Music Mute/Unmute Toggle Button Handler (synced with Settings Modal!)
 musicToggleBtn.MouseButton1Click:Connect(function()
 	AudioHelper.Play2D("UiClick", 0.65)
 	local nowMuted = AudioHelper.ToggleMusicMuted()
-	musicIconOn.Visible = not nowMuted
-	musicIconOff.Visible = nowMuted
-	setMusicBtnTheme(nowMuted and "DARK" or "DIAMOND")
+	if not nowMuted and clientSettings.musicVol <= 0.01 then
+		clientSettings.musicVol = AudioHelper.GetMusicVolume()
+		musicVolSlider.SetValue(math.floor(clientSettings.musicVol * 100 + 0.5), false)
+	end
+	refreshSettingsUI()
 	pulsePop(musicToggleBtn, 1.12, 0.20)
 	if nowMuted then
 		showAlert("MUSIC MUTED", MC.Muted)
