@@ -475,10 +475,10 @@ local function isPlayerInQueueZone(player: Player): boolean
 end
 
 local ROLE_PREF_BADGES: {[string]: {text: string, col: Color3}} = {
-	AUTO    = {text = "🎲 AUTO",    col = Color3.fromRGB(165, 178, 204)},
-	ADMIN   = {text = "🛡️ ADMIN",   col = Color3.fromRGB(255, 92, 98)},
-	CHEATER = {text = "💀 CHEAT",   col = Color3.fromRGB(205, 110, 255)},
-	DIGGER  = {text = "⛏️ DIGGER",  col = Color3.fromRGB(68, 226, 255)},
+	AUTO    = {text = "[?] AUTO",   col = Color3.fromRGB(220, 226, 240)},
+	ADMIN   = {text = "[+] ADMIN",  col = Color3.fromRGB(255, 92, 98)},
+	CHEATER = {text = "[X] CHEAT",  col = Color3.fromRGB(205, 110, 255)},
+	DIGGER  = {text = "[T] DIGGER", col = Color3.fromRGB(68, 226, 255)},
 }
 
 local function updateLobbyQueueVisuals()
@@ -576,7 +576,7 @@ local function updateLobbyQueueVisuals()
 								numLbl.TextColor3 = Color3.fromRGB(130, 146, 176)
 							end
 							if nameLbl and nameLbl:IsA("TextLabel") then
-								nameLbl.Text = "— Empty Slot —"
+								nameLbl.Text = "-- EMPTY SLOT --"
 								nameLbl.TextColor3 = Color3.fromRGB(98, 110, 134)
 							end
 							if roleTag and roleTag:IsA("TextLabel") then

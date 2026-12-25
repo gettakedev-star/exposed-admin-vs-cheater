@@ -94,24 +94,43 @@ local function createBotRig(botId: string, preset, spawnPos: Vector3): (Model, B
 	makeWelded(model, root, "PickShaft", Vector3.new(0.24, 2.1, 0.24), CFrame.new(1.45, 0.2, -1.2) * CFrame.Angles(math.rad(-65), 0, 0), Color3.fromRGB(128, 86, 46), Enum.Material.Wood)
 	makeWelded(model, root, "PickHead",  Vector3.new(0.3, 0.38, 1.65), CFrame.new(1.45, 0.9, -2.05) * CFrame.Angles(math.rad(-65), 0, 0), Color3.fromRGB(190, 200, 212), Enum.Material.Metal)
 
-	-- Clean Name Billboard above head
+	-- Classic Sharp Minecraft Overhead Nameplate
 	local bb = Instance.new("BillboardGui")
 	bb.Name = "NameTag"
-	bb.Size = UDim2.fromOffset(105, 22)
-	bb.StudsOffset = Vector3.new(0, 1.9, 0)
-	bb.MaxDistance = 60
+	bb.Size = UDim2.fromOffset(118, 24)
+	bb.StudsOffset = Vector3.new(0, 2.0, 0)
+	bb.MaxDistance = 64
+	bb.LightInfluence = 0
 	bb.Parent = head
 
+	local bg = Instance.new("Frame")
+	bg.Size = UDim2.fromScale(1, 1)
+	bg.BackgroundColor3 = Color3.fromRGB(16, 12, 24)
+	bg.BackgroundTransparency = 0.22
+	bg.BorderSizePixel = 0
+	bg.Parent = bb
+
+	local st = Instance.new("UIStroke")
+	st.Color = Color3.fromRGB(8, 8, 12)
+	st.Thickness = 1.5
+	st.LineJoinMode = Enum.LineJoinMode.Miter
+	st.Parent = bg
+
 	local lbl = Instance.new("TextLabel")
-	lbl.Size = UDim2.fromScale(1, 1)
-	lbl.BackgroundColor3 = Color3.fromRGB(18, 22, 32)
-	lbl.BackgroundTransparency = 0.35
+	lbl.Size = UDim2.new(1, -8, 1, -4)
+	lbl.Position = UDim2.new(0, 4, 0, 2)
+	lbl.BackgroundTransparency = 1
 	lbl.Text = preset.Name
-	lbl.TextColor3 = Color3.new(1, 1, 1)
-	lbl.Font = Enum.Font.GothamBold
+	lbl.TextColor3 = Color3.fromRGB(246, 248, 252)
+	lbl.TextStrokeColor3 = Color3.fromRGB(8, 8, 12)
+	lbl.TextStrokeTransparency = 0.08
+	lbl.Font = Enum.Font.Arcade
 	lbl.TextScaled = true
-	lbl.Parent = bb
-	local c = Instance.new("UICorner") c.CornerRadius = UDim.new(0, 6) c.Parent = lbl
+	lbl.Parent = bg
+	local tc = Instance.new("UITextSizeConstraint")
+	tc.MaxTextSize = 13
+	tc.MinTextSize = 8
+	tc.Parent = lbl
 
 	model.PrimaryPart = root
 	model.Parent = botsFolder

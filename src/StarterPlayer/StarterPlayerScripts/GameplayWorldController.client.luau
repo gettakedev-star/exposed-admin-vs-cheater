@@ -2578,29 +2578,30 @@ local function rebuildSpectatorShellAsync()
 					local gz = child:GetAttribute("GZ") :: number
 					local bt = tostring(child:GetAttribute("BlockType") or "Stone")
 
+					local SLICE_STRIDE = 256
 					if bit32.band(mask, 1) ~= 0 then
 						local s = slices[1][gx]; if not s then s = {}; slices[1][gx] = s end
-						s[gy * 64 + gz] = bt
+						s[gy * SLICE_STRIDE + gz] = bt
 					end
 					if bit32.band(mask, 2) ~= 0 then
 						local s = slices[2][gx]; if not s then s = {}; slices[2][gx] = s end
-						s[gy * 64 + gz] = bt
+						s[gy * SLICE_STRIDE + gz] = bt
 					end
 					if bit32.band(mask, 4) ~= 0 then
 						local s = slices[4][gy]; if not s then s = {}; slices[4][gy] = s end
-						s[gx * 64 + gz] = bt
+						s[gx * SLICE_STRIDE + gz] = bt
 					end
 					if bit32.band(mask, 8) ~= 0 then
 						local s = slices[8][gy]; if not s then s = {}; slices[8][gy] = s end
-						s[gx * 64 + gz] = bt
+						s[gx * SLICE_STRIDE + gz] = bt
 					end
 					if bit32.band(mask, 16) ~= 0 then
 						local s = slices[16][gz]; if not s then s = {}; slices[16][gz] = s end
-						s[gx * 64 + gy] = bt
+						s[gx * SLICE_STRIDE + gy] = bt
 					end
 					if bit32.band(mask, 32) ~= 0 then
 						local s = slices[32][gz]; if not s then s = {}; slices[32][gz] = s end
-						s[gx * 64 + gy] = bt
+						s[gx * SLICE_STRIDE + gy] = bt
 					end
 				end
 			end
@@ -2640,20 +2641,21 @@ local function rebuildSpectatorShellAsync()
 				local sliceParts: {BasePart} = {}
 				local visited: {[number]: boolean} = {}
 
+				local SLICE_STRIDE = 256
 				for u = 1, uMax do
 					for v = 1, vMax do
-						local key = u * 64 + v
+						local key = u * SLICE_STRIDE + v
 						local bt = grid2d[key]
 						if bt and not visited[key] then
 							local dv = 1
-							while v + dv <= vMax and grid2d[u * 64 + (v + dv)] == bt and not visited[u * 64 + (v + dv)] do
+							while v + dv <= vMax and grid2d[u * SLICE_STRIDE + (v + dv)] == bt and not visited[u * SLICE_STRIDE + (v + dv)] do
 								dv += 1
 							end
 							local du = 1
 							while u + du <= uMax do
 								local canExpand = true
 								for j = 0, dv - 1 do
-									local k2 = (u + du) * 64 + (v + j)
+									local k2 = (u + du) * SLICE_STRIDE + (v + j)
 									if grid2d[k2] ~= bt or visited[k2] then
 										canExpand = false
 										break
@@ -2663,7 +2665,7 @@ local function rebuildSpectatorShellAsync()
 							end
 							for i = 0, du - 1 do
 								for j = 0, dv - 1 do
-									visited[(u + i) * 64 + (v + j)] = true
+									visited[(u + i) * SLICE_STRIDE + (v + j)] = true
 								end
 							end
 

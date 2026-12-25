@@ -1,12 +1,12 @@
 -- Shared configuration for EXPOSED! Admin vs. Cheater
 local GameConfig = {}
 
--- Voxel Mine Grid (44x26x44 Procedural Multi-Tier Mineshaft & Cavern System!)
+-- Voxel Mine Grid (62x36x62 Expansive Procedural Multi-Tier Mineshaft & Deep Cavern System!)
 GameConfig.BLOCK_SIZE = 4
-GameConfig.GRID_X = 44
-GameConfig.GRID_Y = 26
-GameConfig.GRID_Z = 44
-GameConfig.MINE_ORIGIN = Vector3.new(-88, -112, -88)
+GameConfig.GRID_X = 62
+GameConfig.GRID_Y = 36
+GameConfig.GRID_Z = 62
+GameConfig.MINE_ORIGIN = Vector3.new(-124, -156, -124)
 
 -- Round Timings & Win Conditions
 GameConfig.INTERMISSION_TIME = 12
@@ -44,8 +44,8 @@ GameConfig.BASE_WALKSPEED = 16
 GameConfig.CHEAT_WALKSPEED = 26
 
 -- Cheater Timed Ability Durations, Cooldowns & Resource Vision Ranges
-GameConfig.XRAY_FADE_BLOCKS_CHEATER = 10
-GameConfig.XRAY_FADE_BLOCKS_ADMIN = 15
+GameConfig.XRAY_FADE_BLOCKS_CHEATER = 12
+GameConfig.XRAY_FADE_BLOCKS_ADMIN = 17
 GameConfig.CHEAT_ABILITIES = {
 	XRay       = {Duration = 8, Cooldown = 14, Range = GameConfig.XRAY_FADE_BLOCKS_CHEATER * GameConfig.BLOCK_SIZE},
 	FastMine   = {Duration = 7, Cooldown = 15},

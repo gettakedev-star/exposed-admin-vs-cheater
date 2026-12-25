@@ -8,6 +8,7 @@ local Workspace = game:GetService("Workspace")
 local RunService = game:GetService("RunService")
 local StarterGui = game:GetService("StarterGui")
 local TweenService = game:GetService("TweenService")
+local ProximityPromptService = game:GetService("ProximityPromptService")
 
 -- Hide default Roblox Backpack/Tool hotbar (tools are auto-equipped cleanly)
 task.spawn(function()
@@ -356,19 +357,19 @@ local function makeMcButton(parent: Instance, name: string, size: UDim2, pos: UD
 		lbl.TextColor3 = baseTextCol
 		topHi.Visible = true
 		leftHi.Visible = true
-		lbl.Position = UDim2.new(0, 6, 0, 3)
+		lbl.Position = UDim2.new(lbl.Position.X.Scale, lbl.Position.X.Offset, 0, 3)
 		TweenService:Create(sc, TWEEN_FAST, {Scale = 1}):Play()
 	end)
 	btn.MouseButton1Down:Connect(function()
 		topHi.Visible = false
 		leftHi.Visible = false
-		lbl.Position = UDim2.new(0, 6, 0, 5)
+		lbl.Position = UDim2.new(lbl.Position.X.Scale, lbl.Position.X.Offset, 0, 5)
 		TweenService:Create(sc, TweenInfo.new(0.06), {Scale = 0.96}):Play()
 	end)
 	btn.MouseButton1Up:Connect(function()
 		topHi.Visible = true
 		leftHi.Visible = true
-		lbl.Position = UDim2.new(0, 6, 0, 3)
+		lbl.Position = UDim2.new(lbl.Position.X.Scale, lbl.Position.X.Offset, 0, 3)
 		TweenService:Create(sc, TWEEN_SPRING, {Scale = hovered and 1.04 or 1}):Play()
 	end)
 
@@ -569,20 +570,39 @@ local SPRITE_GRIDS: {[string]: {rows: {string}, pal: {[string]: Color3}}} = {
 			y = Color3.fromRGB(255, 214, 58),
 		},
 	},
+	DICE = {
+		rows = {
+			"BBBBBBBB",
+			"BWWWWWWB",
+			"BWKWWKWB",
+			"BWWKKWWB",
+			"BWWKKWWB",
+			"BWKWWKWB",
+			"BWWWWSSB",
+			"BBBBBBBB",
+		},
+		pal = {
+			B = Color3.fromRGB(32, 34, 44),
+			W = Color3.fromRGB(242, 244, 250),
+			S = Color3.fromRGB(178, 186, 204),
+			K = Color3.fromRGB(46, 50, 66),
+		},
+	},
 	PICKAXE = {
 		rows = {
-			"...HHHH.",
-			"..HHHHHH",
-			"..H..WHH",
-			"....W..H",
-			"...W...H",
-			"..W.....",
+			"..OOOOO.",
+			".OHHHHHO",
+			".OHOOWHO",
+			"..OOOWHO",
+			"...W.OHO",
+			"..W...OO",
 			".W......",
 			"W.......",
 		},
 		pal = {
-			H = Color3.fromRGB(64, 230, 255),
-			W = Color3.fromRGB(152, 102, 52),
+			O = Color3.fromRGB(20, 26, 36),
+			H = Color3.fromRGB(132, 246, 255),
+			W = Color3.fromRGB(168, 114, 58),
 		},
 	},
 }
@@ -1449,15 +1469,15 @@ createAbilitySlot("Trails",     "TRAILS",   "T",   MC.Emerald,                  
 createAbilitySlot("Report",     "REPORT",   "R",   Color3.fromRGB(255, 128, 46),    "Report",     1, doDiggerReport)
 
 -- ============================================================
--- 5. BOTTOM-CENTER LOBBY DOCK: MINECRAFT QUEUE PLAQUE & STONE ROLE BUTTONS
+-- 5. BOTTOM-CENTER LOBBY DOCK: MINECRAFT QUEUE PLAQUE & STONE ROLE BUTTONS WITH PIXEL ICONS
 -- ============================================================
-local queueBox, queuePillStroke = makeTooltipBox(gui, "QueueStatusPill", UDim2.new(0, 404, 0, 28), UDim2.new(0.5, 0, 1, -66), MC.Emerald)
+local queueBox, queuePillStroke = makeTooltipBox(gui, "QueueStatusPill", UDim2.new(0, 476, 0, 28), UDim2.new(0.5, 0, 1, -68), MC.Emerald)
 queueBox.AnchorPoint = Vector2.new(0.5, 1)
 queueBox.Visible = false
 local queueStatusLbl = pixelLabel(queueBox, "QueueText", UDim2.new(1, -16, 1, -6), UDim2.new(0, 8, 0, 3), "STEP INTO PLAY ZONE [0/10]", MC.White, 13)
 queueStatusLbl.ZIndex = 4
 
-local lobbyBar = makeStonePanel(gui, "LobbyRoleBar", UDim2.new(0, 404, 0, 46), UDim2.new(0.5, 0, 1, -12))
+local lobbyBar = makeStonePanel(gui, "LobbyRoleBar", UDim2.new(0, 476, 0, 48), UDim2.new(0.5, 0, 1, -12))
 lobbyBar.AnchorPoint = Vector2.new(0.5, 1)
 
 local lobbyContent = Instance.new("Frame")
@@ -1468,8 +1488,8 @@ lobbyContent.ZIndex = 3
 lobbyContent.Parent = lobbyBar
 
 local lobbyPad = Instance.new("UIPadding")
-lobbyPad.PaddingLeft = UDim.new(0, 7)
-lobbyPad.PaddingRight = UDim.new(0, 7)
+lobbyPad.PaddingLeft = UDim.new(0, 8)
+lobbyPad.PaddingRight = UDim.new(0, 8)
 lobbyPad.PaddingTop = UDim.new(0, 6)
 lobbyPad.PaddingBottom = UDim.new(0, 7)
 lobbyPad.Parent = lobbyContent
@@ -1483,15 +1503,28 @@ lobbyRow.Padding = UDim.new(0, 6)
 lobbyRow.Parent = lobbyContent
 
 local rolePrefBtns: {[string]: {Btn: TextButton, Lbl: TextLabel, Stroke: UIStroke, SetTheme: (string, Color3?) -> (), ActiveTheme: string}} = {}
-local prefDefs = {
-	{Id = "AUTO",    Label = "AUTO",    Theme = "STONE"},
-	{Id = "ADMIN",   Label = "ADMIN",   Theme = "REDSTONE"},
-	{Id = "CHEATER", Label = "CHEATER", Theme = "AMETHYST"},
-	{Id = "DIGGER",  Label = "DIGGER",  Theme = "DIAMOND"},
+local prefDefs: {{Id: string, Label: string, Theme: string, Sprite: string, Tint: Color3?}} = {
+	{Id = "AUTO",    Label = "AUTO",    Theme = "STONE",    Sprite = "DICE"},
+	{Id = "ADMIN",   Label = "ADMIN",   Theme = "REDSTONE", Sprite = "CROWN"},
+	{Id = "CHEATER", Label = "CHEATER", Theme = "AMETHYST", Sprite = "SKULL"},
+	{Id = "DIGGER",  Label = "DIGGER",  Theme = "DIAMOND",  Sprite = "PICKAXE", Tint = MC.Digger},
 }
 for i, pd in ipairs(prefDefs) do
-	local btn, lbl, st, setTheme = makeMcButton(lobbyContent, "Pref_" .. pd.Id, UDim2.new(0, 92, 0, 32), UDim2.new(), pd.Label, "DARK", 13)
+	local btn, lbl, st, setTheme = makeMcButton(lobbyContent, "Pref_" .. pd.Id, UDim2.new(0, 110, 0, 34), UDim2.new(), pd.Label, "DARK", 13)
 	btn.LayoutOrder = i
+	local iconHolder = drawPixelSprite(btn, "RoleSprite", pd.Sprite, UDim2.new(0, 16, 0, 16), UDim2.new(0, 8, 0.5, -8), pd.Tint)
+	iconHolder.ZIndex = btn.ZIndex + 3
+	lbl.Size = UDim2.new(1, -32, 1, -8)
+	lbl.Position = UDim2.new(0, 27, 0, 3)
+	btn.MouseButton1Down:Connect(function()
+		iconHolder.Position = UDim2.new(0, 8, 0.5, -6)
+	end)
+	btn.MouseButton1Up:Connect(function()
+		iconHolder.Position = UDim2.new(0, 8, 0.5, -8)
+	end)
+	btn.MouseLeave:Connect(function()
+		iconHolder.Position = UDim2.new(0, 8, 0.5, -8)
+	end)
 	rolePrefBtns[pd.Id] = {Btn = btn, Lbl = lbl, Stroke = st, SetTheme = setTheme, ActiveTheme = pd.Theme}
 	btn.Activated:Connect(function()
 		RolePrefRequest:FireServer(pd.Id)
@@ -1858,17 +1891,104 @@ task.spawn(function()
 	local disp = stall and stall:WaitForChild("ShopPromptPart", 10)
 	local prompt = disp and disp:WaitForChild("OpenShopPrompt", 10)
 	if prompt and prompt:IsA("ProximityPrompt") then
+		prompt.Style = Enum.ProximityPromptStyle.Custom
 		prompt.Triggered:Connect(function()
 			if currentState.role ~= "LOBBY" and currentState.role ~= "SPECTATOR" then return end
 			setShopModalOpen(true)
 			AudioHelper.Play2D("UiClick", 0.5)
 		end)
 	end
-end
-rebuildShop())
+end)
+
+-- ============================================================
+-- 7C. MINECRAFT CUSTOM 3D PROXIMITY PROMPT OVERLAY ([E] INTERACT)
+-- ============================================================
+local activeShownPrompt: ProximityPrompt? = nil
+
+local mcPromptBillboard = Instance.new("BillboardGui")
+mcPromptBillboard.Name = "McProximityPromptGui"
+mcPromptBillboard.Size = UDim2.fromOffset(234, 52)
+mcPromptBillboard.StudsOffset = Vector3.new(0, 1.35, 0)
+mcPromptBillboard.AlwaysOnTop = true
+mcPromptBillboard.LightInfluence = 0
+mcPromptBillboard.Active = true
+mcPromptBillboard.Enabled = false
+mcPromptBillboard.ResetOnSpawn = false
+mcPromptBillboard.Parent = playerGui
+
+local mcPromptBox, mcPromptRim = makeTooltipBox(mcPromptBillboard, "PromptPlaque", UDim2.fromScale(1, 1), UDim2.new(), MC.Emerald)
+local mcPromptScale = ensureScale(mcPromptBox)
+
+local mcKeyBtn, mcKeyLbl = makeMcButton(mcPromptBox, "KeyCap", UDim2.new(0, 36, 0, 36), UDim2.new(0, 8, 0.5, -18), "E", "STONE", 16, MC.HoverYel)
+mcKeyBtn.ZIndex = 5
+
+local mcObjLbl = pixelLabel(mcPromptBox, "ObjectText", UDim2.new(1, -56, 0, 18), UDim2.new(0, 50, 0, 7), "MINE TRADER", MC.Emerald, 13, Enum.TextXAlignment.Left)
+mcObjLbl.ZIndex = 5
+local mcActLbl = pixelLabel(mcPromptBox, "ActionText", UDim2.new(1, -56, 0, 16), UDim2.new(0, 50, 0, 27), "Open Upgrades", MC.White, 12, Enum.TextXAlignment.Left, true)
+mcActLbl.ZIndex = 5
+
+local mcHitBtn = Instance.new("TextButton")
+mcHitBtn.Name = "PromptClickArea"
+mcHitBtn.Size = UDim2.fromScale(1, 1)
+mcHitBtn.BackgroundTransparency = 1
+mcHitBtn.Text = ""
+mcHitBtn.ZIndex = 8
+mcHitBtn.Parent = mcPromptBox
+
+mcHitBtn.Activated:Connect(function()
+	local pr = activeShownPrompt
+	if pr and pr.Parent then
+		pulsePop(mcPromptBox, 1.08, 0.16)
+		pr:InputHoldBegin()
+		task.delay(0.05, function()
+			if pr and pr.Parent then
+				pr:InputHoldEnd()
+			end
+		end)
+	end
+end)
+
+ProximityPromptService.PromptShown:Connect(function(prompt, inputType)
+	if prompt.Style ~= Enum.ProximityPromptStyle.Custom then return end
+	local adornee = prompt.Parent
+	if adornee and (adornee:IsA("BasePart") or adornee:IsA("Attachment") or adornee:IsA("Model")) then
+		activeShownPrompt = prompt
+		mcPromptBillboard.Adornee = adornee
+		local objTxt = string.upper(prompt.ObjectText ~= "" and prompt.ObjectText or "INTERACT")
+		local actTxt = (prompt.ActionText ~= "" and prompt.ActionText or "Use")
+		local accent = MC.Emerald
+		if string.find(objTxt, "SHREDDER", 1, true) then
+			accent = MC.Gold
+		elseif string.find(objTxt, "SHOP", 1, true) then
+			accent = MC.Gold
+		end
+		mcPromptRim.Color = accent
+		mcObjLbl.Text = objTxt
+		mcObjLbl.TextColor3 = accent
+		mcActLbl.Text = actTxt
+		if inputType == Enum.ProximityPromptInputType.Touch then
+			mcKeyLbl.Text = "TAP"
+		else
+			local kn = prompt.KeyboardKeyCode.Name
+			mcKeyLbl.Text = (#kn <= 3) and kn or "E"
+		end
+		mcPromptBillboard.Enabled = true
+		mcPromptScale.Scale = 0.86
+		TweenService:Create(mcPromptScale, TWEEN_SPRING, {Scale = 1}):Play()
+	end
+end)
+
+ProximityPromptService.PromptHidden:Connect(function(prompt)
+	if activeShownPrompt == prompt then
+		activeShownPrompt = nil
+		mcPromptBillboard.Enabled = false
+		mcPromptBillboard.Adornee = nil
+	end
+end)
 
 local function hookTraderPrompt(inst: Instance)
 	if inst:IsA("ProximityPrompt") and inst.Name == "TraderOpenPrompt" then
+		inst.Style = Enum.ProximityPromptStyle.Custom
 		activeTraderPrompt = inst
 		inst.Triggered:Connect(function()
 			if currentState.phase ~= "MINING" then return end
@@ -1884,7 +2004,6 @@ local function hookTraderPrompt(inst: Instance)
 		end)
 	end
 end
-rebuildShop()
 
 task.spawn(function()
 	local mine = Workspace:WaitForChild("VoxelMine", 15)
