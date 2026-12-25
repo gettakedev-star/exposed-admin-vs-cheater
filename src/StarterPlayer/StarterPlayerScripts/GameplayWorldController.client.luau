@@ -2701,6 +2701,9 @@ local function rebuildSpectatorShellAsync()
 							part.Material = mat
 							if bt == "MagmaRock" then
 								part.Color = Color3.fromRGB(245, 96, 22)
+							elseif def.IsOre and (bt == "Coal" or bt == "Iron" or bt == "Gold" or bt == "Diamond" or bt == "Emerald") then
+								part.MaterialVariant = "ToonyOre" .. bt
+								part.Color = Color3.new(shade, shade, shade)
 							else
 								part.Color = Color3.new(
 									math.clamp(baseCol.R * shade, 0, 1),

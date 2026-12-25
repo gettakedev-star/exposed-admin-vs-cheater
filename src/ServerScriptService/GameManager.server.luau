@@ -6,6 +6,8 @@ local DataStoreService = game:GetService("DataStoreService")
 local RunService = game:GetService("RunService")
 
 local GameConfig = require(ReplicatedStorage.Modules:WaitForChild("GameConfig"))
+local ToonyVisualsService = require(script.Parent:WaitForChild("ToonyVisualsService"))
+ToonyVisualsService.EnsureInstalled()
 local VoxelMineService = require(script.Parent:WaitForChild("VoxelMineService"))
 local BotMinerService = require(script.Parent:WaitForChild("BotMinerService"))
 
@@ -2250,13 +2252,13 @@ local function enforceMapBounds()
 		if hrp and hrp:IsA("BasePart") then
 			local pos = hrp.Position
 			if currentPhase == "INTERMISSION" or currentPhase == "ROUND_END" then
-				if pos.Y < 32 or math.abs(pos.X) > 45 or math.abs(pos.Z) > 45 then
+				if pos.Y < 32 or math.abs(pos.X) > 58 or math.abs(pos.Z) > 58 then
 					teleportPlayer(p, GameConfig.LOBBY_SPAWN)
 				end
 			elseif currentPhase == "MINING" then
 				local role = getPlayerRole(p)
 				if role == "SPECTATOR" or role == "LOBBY" then
-					if pos.Y < 32 or math.abs(pos.X) > 45 or math.abs(pos.Z) > 45 then
+					if pos.Y < 32 or math.abs(pos.X) > 58 or math.abs(pos.Z) > 58 then
 						teleportPlayer(p, GameConfig.LOBBY_SPAWN)
 					end
 				else

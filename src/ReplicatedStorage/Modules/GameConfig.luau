@@ -35,7 +35,7 @@ GameConfig.INVENTORY_MAX_SLOTS = 5 -- Base ores a miner can carry before deposit
 GameConfig.INVENTORY_UPGRADED_SLOTS = 8 -- Expanded slots after buying Bigger Ore Bag for the current round
 GameConfig.MIN_TOTAL_MINERS = 4 -- Bots backfill up to 4 miners so solo & small servers feel alive!
 GameConfig.MAX_ROUND_PLAYERS = 10 -- Max players selected from the Lobby Queue Zone for a single match
-GameConfig.QUEUE_ZONE_CENTER = Vector3.new(1.5, 38.0, 2.0)
+GameConfig.QUEUE_ZONE_CENTER = Vector3.new(0, 38.0, 2.0)
 GameConfig.QUEUE_ZONE_HALF_SIZE = Vector3.new(7.0, 10.0, 7.0) -- 14x14 stud glowing Play Zone pad in Lobby center!
 
 GameConfig.BASE_MINING_RANGE = 14
@@ -55,11 +55,34 @@ GameConfig.ADMIN_RESOURCE_RANGE = GameConfig.XRAY_FADE_BLOCKS_ADMIN * GameConfig
 GameConfig.ADMIN_ATTACK_RANGE = 42
 
 -- World Positions
-GameConfig.LOBBY_SPAWN = Vector3.new(0, 44, 16)
+GameConfig.LOBBY_SPAWN = Vector3.new(0, 41, 28)
 GameConfig.COURT_CENTER = Vector3.new(220, 40, 0)
 GameConfig.COURT_SUSPECT_POS = Vector3.new(220, 43, 0)
 GameConfig.COURT_JUDGE_POS = Vector3.new(220, 49, 29)
 GameConfig.COURT_JURY_POS = Vector3.new(220, 43, 14)
+
+-- Uploaded 16x16 Bare-Bones / Toony Minecraft Pixel Texture Pack (256x256 Nearest-Neighbor Crisp Assets)
+GameConfig.TOONY_TEXTURES = {
+	FlatNormal    = "rbxassetid://129731678112585",
+	MatteRough    = "rbxassetid://82828968549674",
+	Stone         = "rbxassetid://110351157703811",
+	Deepslate     = "rbxassetid://132372014511347",
+	StoneBrick    = "rbxassetid://110855105723200",
+	MossyBrick    = "rbxassetid://90255778128645",
+	Planks        = "rbxassetid://109755089198918",
+	LogBark       = "rbxassetid://121494810821433",
+	GrassTop      = "rbxassetid://108002893580612",
+	GrassSide     = "rbxassetid://104735792839143",
+	Leaves        = "rbxassetid://73009877572671",
+	Plaza         = "rbxassetid://70845250299432",
+	Dirt          = "rbxassetid://82777317102060",
+	GlowLamp      = "rbxassetid://109566984486470",
+	OreCoal       = "rbxassetid://139098495798618",
+	OreIron       = "rbxassetid://96206138145647",
+	OreGold       = "rbxassetid://99348109772147",
+	OreDiamond    = "rbxassetid://90154121019883",
+	OreEmerald    = "rbxassetid://121335753811477",
+}
 
 -- Block Definitions
 GameConfig.BLOCKS = {
