@@ -2233,7 +2233,7 @@ function ToonyVisualsService.InstallCosmeticTools()
 		{Id = "RedstoneDrillPickaxe",   Light = Color3.fromRGB(255, 56, 68),    FX = {c1 = Color3.fromRGB(255, 96, 102), c2 = Color3.fromRGB(186, 22, 32), rate = 6}},
 		{Id = "AmethystGeodePickaxe",   Light = Color3.fromRGB(212, 102, 255),  FX = {c1 = Color3.fromRGB(232, 158, 255), c2 = Color3.fromRGB(142, 48, 228), rate = 6}},
 		{Id = "EmeraldMerchantPickaxe", Light = Color3.fromRGB(64, 248, 128),   FX = {c1 = Color3.fromRGB(152, 255, 184), c2 = Color3.fromRGB(36, 198, 86), rate = 6}},
-		{Id = "XRayScannerPickaxe",     Light = Color3.fromRGB(64, 255, 152),   FX = {c1 = Color3.fromRGB(98, 255, 178), c2 = Color3.fromRGB(48, 216, 255), rate = 7}},
+		{Id = "XRayScannerPickaxe",     Light = Color3.fromRGB(44, 248, 88),    FX = {c1 = Color3.fromRGB(62, 252, 108), c2 = Color3.fromRGB(36, 198, 72), rate = 7}},
 		{Id = "MoltenTribunalPickaxe",  Light = Color3.fromRGB(255, 112, 24),   FX = {c1 = Color3.fromRGB(255, 224, 96), c2 = Color3.fromRGB(255, 76, 18), rate = 8}},
 		{Id = "WardenSculkPickaxe",     Light = Color3.fromRGB(44, 238, 248),   FX = {c1 = Color3.fromRGB(96, 252, 255), c2 = Color3.fromRGB(18, 132, 168), rate = 8}},
 		{Id = "CommandBlockPickaxe",    Light = Color3.fromRGB(72, 246, 255),   FX = {c1 = Color3.fromRGB(255, 186, 72), c2 = Color3.fromRGB(72, 246, 255), rate = 9}},
