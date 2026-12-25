@@ -231,8 +231,9 @@ local function spawnCoinPopup(worldPos: Vector3, text: string, color: Color3)
 	lbl.BackgroundTransparency = 1
 	lbl.Text = text
 	lbl.TextColor3 = color
-	lbl.TextStrokeTransparency = 0.18
-	lbl.Font = Enum.Font.FredokaOne
+	lbl.TextStrokeColor3 = Color3.fromRGB(10, 10, 14)
+	lbl.TextStrokeTransparency = 0.05
+	lbl.Font = Enum.Font.Arcade
 	lbl.TextScaled = true
 	lbl.Parent = bb
 
@@ -1042,14 +1043,12 @@ BlockMineFeedback.OnClientEvent:Connect(function(minerPlayer, gx, gy, gz, hp, ma
 		if broke and storedOre then
 			local def = GameConfig.BLOCKS[displayType]
 			local col = (def and (def.XRayColor or def.FleckColor)) or Color3.fromRGB(255, 220, 85)
-			local prefix = (def and def.IsRare) and "💎 " or "⛏️ "
 			local maxSlots = localPlayer:GetAttribute("OreBagCap") or GameConfig.INVENTORY_MAX_SLOTS or 5
-			spawnCoinPopup(wp, string.format("%s+1 %s (%d/%d)", prefix, tostring(displayType), invCount or 1, maxSlots), col)
+			spawnCoinPopup(wp, string.format("+1 %s [%d/%d]", string.upper(tostring(displayType)), invCount or 1, maxSlots), col)
 		elseif broke and coins and coins > 0 then
 			local def = GameConfig.BLOCKS[displayType]
 			local col = (def and def.FleckColor) or Color3.fromRGB(255, 220, 85)
-			local prefix = (def and def.IsRare) and "💎 " or "+"
-			spawnCoinPopup(wp, prefix .. tostring(coins) .. " Coins", col)
+			spawnCoinPopup(wp, "+" .. tostring(coins) .. " COINS", col)
 		end
 	end
 end)
@@ -1510,7 +1509,7 @@ AdminTelemetrySync.OnClientEvent:Connect(function(data)
 			local bb = Instance.new("BillboardGui")
 			bb.Name = "AdminTelTag"
 			bb.Adornee = marker
-			bb.Size = UDim2.fromOffset(158, 42)
+			bb.Size = UDim2.fromOffset(162, 42)
 			bb.AlwaysOnTop = true
 			bb.MaxDistance = 140
 			bb.Parent = playerGui
@@ -1518,31 +1517,34 @@ AdminTelemetrySync.OnClientEvent:Connect(function(data)
 
 			local bg = Instance.new("Frame")
 			bg.Size = UDim2.fromScale(1, 1)
-			bg.BackgroundColor3 = (a.baitOres > 0 or isReported) and Color3.fromRGB(132, 18, 28) or Color3.fromRGB(14, 18, 28)
-			bg.BackgroundTransparency = 0.14
+			bg.BackgroundColor3 = (a.baitOres > 0 or isReported) and Color3.fromRGB(96, 14, 22) or Color3.fromRGB(16, 12, 24)
+			bg.BackgroundTransparency = 0.08
 			bg.BorderSizePixel = 0
 			bg.Parent = bb
-			local uic = Instance.new("UICorner") uic.CornerRadius = UDim.new(0, 11) uic.Parent = bg
-			local st = Instance.new("UIStroke") st.Color = tCol st.Thickness = 1.8 st.ApplyStrokeMode = Enum.ApplyStrokeMode.Border st.Parent = bg
+			local blkSt = Instance.new("UIStroke") blkSt.Color = Color3.fromRGB(10, 10, 14) blkSt.Thickness = 2 blkSt.LineJoinMode = Enum.LineJoinMode.Miter blkSt.ApplyStrokeMode = Enum.ApplyStrokeMode.Border blkSt.Parent = bg
+			local rimF = Instance.new("Frame") rimF.Size = UDim2.new(1, -4, 1, -4) rimF.Position = UDim2.new(0, 2, 0, 2) rimF.BackgroundTransparency = 1 rimF.Parent = bg
+			local st = Instance.new("UIStroke") st.Color = tCol st.Thickness = 1.8 st.LineJoinMode = Enum.LineJoinMode.Miter st.ApplyStrokeMode = Enum.ApplyStrokeMode.Border st.Parent = rimF
 
 			local nameLbl = Instance.new("TextLabel")
-			nameLbl.Size = UDim2.new(1, -12, 0.50, 0)
-			nameLbl.Position = UDim2.new(0, 6, 0.04, 0)
+			nameLbl.Size = UDim2.new(1, -12, 0.48, 0)
+			nameLbl.Position = UDim2.new(0, 6, 0.05, 0)
 			nameLbl.BackgroundTransparency = 1
 			nameLbl.Text = a.name
-			nameLbl.TextColor3 = Color3.fromRGB(242, 247, 255)
-			nameLbl.Font = Enum.Font.FredokaOne
+			nameLbl.TextColor3 = Color3.fromRGB(248, 248, 252)
+			nameLbl.TextStrokeTransparency = 0.1
+			nameLbl.Font = Enum.Font.Arcade
 			nameLbl.TextScaled = true
 			nameLbl.TextTruncate = Enum.TextTruncate.AtEnd
 			nameLbl.Parent = bg
 
 			local statLbl = Instance.new("TextLabel")
-			statLbl.Size = UDim2.new(1, -12, 0.40, 0)
-			statLbl.Position = UDim2.new(0, 6, 0.55, 0)
+			statLbl.Size = UDim2.new(1, -12, 0.38, 0)
+			statLbl.Position = UDim2.new(0, 6, 0.56, 0)
 			statLbl.BackgroundTransparency = 1
-			statLbl.Text = string.format("💎%d  •  ⚡%.1f  •  🎯%d", a.rareOres, a.peakBpm, a.baitOres)
-			statLbl.TextColor3 = (a.baitOres > 0 or isReported) and Color3.fromRGB(255, 195, 185) or Color3.fromRGB(178, 196, 224)
-			statLbl.Font = Enum.Font.GothamBold
+			statLbl.Text = string.format("RARE:%d | %.1f/s | BAIT:%d", a.rareOres, a.peakBpm, a.baitOres)
+			statLbl.TextColor3 = (a.baitOres > 0 or isReported) and Color3.fromRGB(255, 255, 160) or Color3.fromRGB(182, 192, 214)
+			statLbl.TextStrokeTransparency = 0.15
+			statLbl.Font = Enum.Font.Code
 			statLbl.TextScaled = true
 			statLbl.Parent = bg
 
@@ -1559,7 +1561,7 @@ AdminTelemetrySync.OnClientEvent:Connect(function(data)
 				local flagBb = Instance.new("BillboardGui")
 				flagBb.Name = "AdminReportFlag"
 				flagBb.Adornee = flagAnchor
-				flagBb.Size = UDim2.fromOffset(138, 30)
+				flagBb.Size = UDim2.fromOffset(144, 28)
 				flagBb.AlwaysOnTop = true
 				flagBb.MaxDistance = 180
 				flagBb.Parent = playerGui
@@ -1567,21 +1569,22 @@ AdminTelemetrySync.OnClientEvent:Connect(function(data)
 
 				local flagBg = Instance.new("Frame")
 				flagBg.Size = UDim2.fromScale(1, 1)
-				flagBg.BackgroundColor3 = Color3.fromRGB(192, 22, 34)
-				flagBg.BackgroundTransparency = 0.08
+				flagBg.BackgroundColor3 = Color3.fromRGB(168, 20, 28)
+				flagBg.BackgroundTransparency = 0.06
 				flagBg.BorderSizePixel = 0
 				flagBg.Parent = flagBb
-				local fuc = Instance.new("UICorner") fuc.CornerRadius = UDim.new(0, 15) fuc.Parent = flagBg
-				local fst = Instance.new("UIStroke") fst.Color = Color3.fromRGB(255, 215, 75) fst.Thickness = 2 fst.ApplyStrokeMode = Enum.ApplyStrokeMode.Border fst.Parent = flagBg
+				local fBlk = Instance.new("UIStroke") fBlk.Color = Color3.fromRGB(10, 10, 14) fBlk.Thickness = 2 fBlk.LineJoinMode = Enum.LineJoinMode.Miter fBlk.ApplyStrokeMode = Enum.ApplyStrokeMode.Border fBlk.Parent = flagBg
+				local fRim = Instance.new("Frame") fRim.Size = UDim2.new(1, -4, 1, -4) fRim.Position = UDim2.new(0, 2, 0, 2) fRim.BackgroundTransparency = 1 fRim.Parent = flagBg
+				local fst = Instance.new("UIStroke") fst.Color = Color3.fromRGB(255, 214, 58) fst.Thickness = 2 fst.LineJoinMode = Enum.LineJoinMode.Miter fst.ApplyStrokeMode = Enum.ApplyStrokeMode.Border fst.Parent = fRim
 
 				local flagLbl = Instance.new("TextLabel")
-				flagLbl.Size = UDim2.fromScale(0.90, 0.84)
-				flagLbl.Position = UDim2.fromScale(0.05, 0.08)
+				flagLbl.Size = UDim2.fromScale(0.90, 0.80)
+				flagLbl.Position = UDim2.fromScale(0.05, 0.10)
 				flagLbl.BackgroundTransparency = 1
-				flagLbl.Text = string.format("🚩 REPORTED • %ds", a.reportedLeft or 0)
-				flagLbl.TextColor3 = Color3.new(1, 1, 1)
-				flagLbl.TextStrokeTransparency = 0.18
-				flagLbl.Font = Enum.Font.FredokaOne
+				flagLbl.Text = string.format("[!] REPORTED %dS", a.reportedLeft or 0)
+				flagLbl.TextColor3 = Color3.fromRGB(255, 255, 160)
+				flagLbl.TextStrokeTransparency = 0.08
+				flagLbl.Font = Enum.Font.Arcade
 				flagLbl.TextScaled = true
 				flagLbl.Parent = flagBg
 			end
@@ -1665,17 +1668,26 @@ AdminTelemetrySync.OnClientEvent:Connect(function(data)
 				bb.Parent = playerGui
 				table.insert(adminBillboards, bb)
 
+				local bg = Instance.new("Frame")
+				bg.Size = UDim2.fromScale(1, 1)
+				bg.BackgroundColor3 = Color3.fromRGB(24, 12, 34)
+				bg.BackgroundTransparency = 0.08
+				bg.BorderSizePixel = 0
+				bg.Parent = bb
+				local bBlk = Instance.new("UIStroke") bBlk.Color = Color3.fromRGB(10, 10, 14) bBlk.Thickness = 2 bBlk.LineJoinMode = Enum.LineJoinMode.Miter bBlk.ApplyStrokeMode = Enum.ApplyStrokeMode.Border bBlk.Parent = bg
+				local bRim = Instance.new("Frame") bRim.Size = UDim2.new(1, -4, 1, -4) bRim.Position = UDim2.new(0, 2, 0, 2) bRim.BackgroundTransparency = 1 bRim.Parent = bg
+				local bSt = Instance.new("UIStroke") bSt.Color = Color3.fromRGB(255, 86, 238) bSt.Thickness = 1.8 bSt.LineJoinMode = Enum.LineJoinMode.Miter bSt.ApplyStrokeMode = Enum.ApplyStrokeMode.Border bSt.Parent = bRim
+
 				local lbl = Instance.new("TextLabel")
-				lbl.Size = UDim2.fromScale(1, 1)
-				lbl.BackgroundColor3 = Color3.fromRGB(40, 12, 48)
-				lbl.BackgroundTransparency = 0.18
-				lbl.Text = "⚠️ BAIT VEIN (" .. tostring(vein.count or #positions) .. "x)"
-				lbl.TextColor3 = Color3.fromRGB(255, 130, 250)
-				lbl.TextStrokeTransparency = 0.1
-				lbl.Font = Enum.Font.FredokaOne
+				lbl.Size = UDim2.fromScale(0.90, 0.78)
+				lbl.Position = UDim2.fromScale(0.05, 0.11)
+				lbl.BackgroundTransparency = 1
+				lbl.Text = "BAIT VEIN [" .. tostring(vein.count or #positions) .. "X]"
+				lbl.TextColor3 = Color3.fromRGB(255, 150, 252)
+				lbl.TextStrokeTransparency = 0.08
+				lbl.Font = Enum.Font.Arcade
 				lbl.TextScaled = true
-				lbl.Parent = bb
-				local uic = Instance.new("UICorner") uic.CornerRadius = UDim.new(0, 6) uic.Parent = lbl
+				lbl.Parent = bg
 			end
 		end
 
@@ -1731,35 +1743,38 @@ EmoteBroadcast.OnClientEvent:Connect(function(actorId, emoteId)
 	bg.AnchorPoint = Vector2.new(0.5, 0.5)
 	bg.Position = UDim2.fromScale(0.5, 0.5)
 	bg.Size = UDim2.fromScale(1, 1)
-	bg.BackgroundColor3 = Color3.fromRGB(16, 20, 32)
-	bg.BackgroundTransparency = 0.08
+	bg.BackgroundColor3 = Color3.fromRGB(16, 12, 24)
+	bg.BackgroundTransparency = 0.06
 	bg.BorderSizePixel = 0
 	bg.Parent = bb
-	local uic = Instance.new("UICorner") uic.CornerRadius = UDim.new(0, 23) uic.Parent = bg
-	local st = Instance.new("UIStroke") st.Color = emoteDef.Color st.Thickness = 2.4 st.ApplyStrokeMode = Enum.ApplyStrokeMode.Border st.Parent = bg
+	local blk = Instance.new("UIStroke") blk.Color = Color3.fromRGB(10, 10, 14) blk.Thickness = 2 blk.LineJoinMode = Enum.LineJoinMode.Miter blk.ApplyStrokeMode = Enum.ApplyStrokeMode.Border blk.Parent = bg
+	local rim = Instance.new("Frame") rim.Size = UDim2.new(1, -4, 1, -4) rim.Position = UDim2.new(0, 2, 0, 2) rim.BackgroundTransparency = 1 rim.Parent = bg
+	local st = Instance.new("UIStroke") st.Color = emoteDef.Color st.Thickness = 2 st.LineJoinMode = Enum.LineJoinMode.Miter st.ApplyStrokeMode = Enum.ApplyStrokeMode.Border st.Parent = rim
 	local sc = Instance.new("UIScale") sc.Scale = 0.42 sc.Parent = bg
 
 	local lbl = Instance.new("TextLabel")
-	lbl.Size = UDim2.fromScale(0.88, 0.82)
-	lbl.Position = UDim2.fromScale(0.06, 0.09)
+	lbl.Size = UDim2.fromScale(0.88, 0.78)
+	lbl.Position = UDim2.fromScale(0.06, 0.11)
 	lbl.BackgroundTransparency = 1
-	lbl.Text = emoteDef.Icon .. " " .. emoteDef.Text
+	lbl.Text = emoteDef.Text
 	lbl.TextColor3 = emoteDef.Color
-	lbl.Font = Enum.Font.FredokaOne
+	lbl.TextStrokeTransparency = 0.08
+	lbl.Font = Enum.Font.Arcade
 	lbl.TextScaled = true
 	lbl.Parent = bg
 
-	TweenService:Create(sc, TweenInfo.new(0.28, Enum.EasingStyle.Back, Enum.EasingDirection.Out), {Scale = 1}):Play()
-	TweenService:Create(bb, TweenInfo.new(0.32, Enum.EasingStyle.Quart, Enum.EasingDirection.Out), {
+	TweenService:Create(sc, TweenInfo.new(0.26, Enum.EasingStyle.Back, Enum.EasingDirection.Out), {Scale = 1}):Play()
+	TweenService:Create(bb, TweenInfo.new(0.30, Enum.EasingStyle.Quart, Enum.EasingDirection.Out), {
 		StudsOffset = Vector3.new(0, 3.8, 0),
 	}):Play()
 
 	task.delay(2.5, function()
 		if bg.Parent then
-			TweenService:Create(sc, TweenInfo.new(0.24, Enum.EasingStyle.Quad, Enum.EasingDirection.In), {Scale = 0.72}):Play()
-			TweenService:Create(bg, TweenInfo.new(0.24), {BackgroundTransparency = 1}):Play()
-			TweenService:Create(lbl, TweenInfo.new(0.24), {TextTransparency = 1}):Play()
-			TweenService:Create(st, TweenInfo.new(0.24), {Transparency = 1}):Play()
+			TweenService:Create(sc, TweenInfo.new(0.22, Enum.EasingStyle.Quad, Enum.EasingDirection.In), {Scale = 0.75}):Play()
+			TweenService:Create(bg, TweenInfo.new(0.22), {BackgroundTransparency = 1}):Play()
+			TweenService:Create(lbl, TweenInfo.new(0.22), {TextTransparency = 1, TextStrokeTransparency = 1}):Play()
+			TweenService:Create(st, TweenInfo.new(0.22), {Transparency = 1}):Play()
+			TweenService:Create(blk, TweenInfo.new(0.22), {Transparency = 1}):Play()
 		end
 	end)
 
@@ -1947,22 +1962,24 @@ local sbBg = Instance.new("Frame")
 sbBg.AnchorPoint = Vector2.new(0.5, 0.5)
 sbBg.Position = UDim2.fromScale(0.5, 0.5)
 sbBg.Size = UDim2.fromScale(1, 1)
-sbBg.BackgroundColor3 = Color3.fromRGB(16, 20, 30)
-sbBg.BackgroundTransparency = 0.14
+sbBg.BackgroundColor3 = Color3.fromRGB(16, 12, 24)
+sbBg.BackgroundTransparency = 0.08
 sbBg.BorderSizePixel = 0
 sbBg.Parent = shredderBeaconGui
-local sbCorner = Instance.new("UICorner") sbCorner.CornerRadius = UDim.new(0, 18) sbCorner.Parent = sbBg
-local sbStroke = Instance.new("UIStroke") sbStroke.Color = Color3.fromRGB(255, 206, 48) sbStroke.Thickness = 1.8 sbStroke.ApplyStrokeMode = Enum.ApplyStrokeMode.Border sbStroke.Parent = sbBg
+local sbOuterBlk = Instance.new("UIStroke") sbOuterBlk.Color = Color3.fromRGB(10, 10, 14) sbOuterBlk.Thickness = 2 sbOuterBlk.LineJoinMode = Enum.LineJoinMode.Miter sbOuterBlk.ApplyStrokeMode = Enum.ApplyStrokeMode.Border sbOuterBlk.Parent = sbBg
+local sbInnerRim = Instance.new("Frame") sbInnerRim.Size = UDim2.new(1, -4, 1, -4) sbInnerRim.Position = UDim2.new(0, 2, 0, 2) sbInnerRim.BackgroundTransparency = 1 sbInnerRim.Parent = sbBg
+local sbStroke = Instance.new("UIStroke") sbStroke.Color = Color3.fromRGB(255, 206, 48) sbStroke.Thickness = 2 sbStroke.LineJoinMode = Enum.LineJoinMode.Miter sbStroke.ApplyStrokeMode = Enum.ApplyStrokeMode.Border sbStroke.Parent = sbInnerRim
 local sbScale = Instance.new("UIScale") sbScale.Parent = sbBg
 local wasBeaconBagFull = false
 
 local sbTitle = Instance.new("TextLabel")
-sbTitle.Size = UDim2.new(1, -14, 0.54, 0)
-sbTitle.Position = UDim2.new(0, 7, 0.05, 0)
+sbTitle.Size = UDim2.new(1, -14, 0.50, 0)
+sbTitle.Position = UDim2.new(0, 7, 0.07, 0)
 sbTitle.BackgroundTransparency = 1
-sbTitle.Text = "⚙️ SHREDDER"
+sbTitle.Text = "SHREDDER"
 sbTitle.TextColor3 = Color3.fromRGB(255, 218, 68)
-sbTitle.Font = Enum.Font.FredokaOne
+sbTitle.TextStrokeTransparency = 0.08
+sbTitle.Font = Enum.Font.Arcade
 sbTitle.TextScaled = true
 sbTitle.Parent = sbBg
 
@@ -1971,8 +1988,9 @@ sbDist.Size = UDim2.new(1, -14, 0.36, 0)
 sbDist.Position = UDim2.new(0, 7, 0.58, 0)
 sbDist.BackgroundTransparency = 1
 sbDist.Text = "0m"
-sbDist.TextColor3 = Color3.fromRGB(218, 232, 252)
-sbDist.Font = Enum.Font.GothamBold
+sbDist.TextColor3 = Color3.fromRGB(228, 236, 250)
+sbDist.TextStrokeTransparency = 0.12
+sbDist.Font = Enum.Font.Code
 sbDist.TextScaled = true
 sbDist.Parent = sbBg
 
@@ -2101,23 +2119,21 @@ local function updateShredderESPAndGuide(phase: string?, role: string?, hrp: Bas
 		local bob = bagFull and (math.sin(os.clock() * 5.2) * 0.55) or 0
 		shredderBeaconAnchor.Position = shredPos + Vector3.new(0, 6.0 + bob, 0)
 		if bagFull then
-			shredderBeaconGui.Size = UDim2.fromOffset(168, 44)
-			sbCorner.CornerRadius = UDim.new(0, 22)
-			sbBg.BackgroundColor3 = Color3.fromRGB(24, 19, 10)
+			shredderBeaconGui.Size = UDim2.fromOffset(172, 44)
+			sbBg.BackgroundColor3 = Color3.fromRGB(22, 16, 10)
 			sbStroke.Color = Color3.fromRGB(255, 212, 48):Lerp(Color3.fromRGB(72, 255, 150), pulse)
-			sbStroke.Thickness = 2.4
-			sbTitle.Text = "▼ DEPOSIT ORES"
-			sbTitle.TextColor3 = Color3.fromRGB(115, 255, 172)
-			sbDist.Text = string.format("⚙️ %dm", distMeters)
+			sbStroke.Thickness = 2
+			sbTitle.Text = ">> DEPOSIT <<"
+			sbTitle.TextColor3 = Color3.fromRGB(128, 255, 32)
+			sbDist.Text = string.format("SHREDDER [%dm]", distMeters)
 		else
 			shredderBeaconGui.Size = UDim2.fromOffset(132, 36)
-			sbCorner.CornerRadius = UDim.new(0, 18)
-			sbBg.BackgroundColor3 = Color3.fromRGB(16, 20, 30)
+			sbBg.BackgroundColor3 = Color3.fromRGB(16, 12, 24)
 			sbStroke.Color = Color3.fromRGB(255, 206, 48)
-			sbStroke.Thickness = 1.8
-			sbTitle.Text = "⚙️ SHREDDER"
+			sbStroke.Thickness = 2
+			sbTitle.Text = "SHREDDER"
 			sbTitle.TextColor3 = Color3.fromRGB(255, 218, 68)
-			sbDist.Text = string.format("%dm", distMeters)
+			sbDist.Text = string.format("[%dm]", distMeters)
 		end
 	else
 		wasBeaconBagFull = false
@@ -2156,20 +2172,20 @@ local trialThirdPersonPullOutUntil = 0
 
 local ROLE_INTRO_META: {[string]: {title: string, subtitle: string, color: Color3, sfx: string}} = {
 	ADMIN = {
-		title = "🛡️ ADMIN",
-		subtitle = "WATCH THE MINERS. CATCH THE CHEATER!",
+		title = "ADMIN",
+		subtitle = "WATCH THE MINERS  |  CATCH THE CHEATER!",
 		color = Color3.fromRGB(255, 78, 86),
 		sfx = "RareBell",
 	},
 	CHEATER = {
-		title = "💀 CHEATER",
-		subtitle = "USE CHEATS SECRETLY. REACH THE QUOTA!",
+		title = "CHEATER",
+		subtitle = "USE CHEATS SECRETLY  |  FILL TEAM QUOTA!",
 		color = Color3.fromRGB(205, 105, 255),
 		sfx = "AlertBeep",
 	},
 	DIGGER = {
-		title = "⛏️ DIGGER",
-		subtitle = "MINE ORES, SHRED FOR POINTS & REPORT THE CHEATER!",
+		title = "DIGGER",
+		subtitle = "MINE ORES  |  SHRED FOR TEAM QUOTA  |  REPORT!",
 		color = Color3.fromRGB(65, 225, 255),
 		sfx = "RareBell",
 	},
@@ -2261,18 +2277,17 @@ local function startRoundIntroCutscene(role: string)
 	card.Name = "RoleRevealCard"
 	card.AnchorPoint = Vector2.new(0.5, 0.5)
 	card.Position = UDim2.new(0.5, 0, 0.44, 0)
-	card.Size = UDim2.new(0, 560, 0, 148)
-	card.BackgroundColor3 = Color3.fromRGB(12, 16, 26)
+	card.Size = UDim2.new(0, 548, 0, 146)
+	card.BackgroundColor3 = Color3.fromRGB(16, 12, 24)
 	card.BackgroundTransparency = 1
 	card.BorderSizePixel = 0
 	card.Visible = false
 	card.Parent = sg
-	local cardCorner = Instance.new("UICorner")
-	cardCorner.CornerRadius = UDim.new(0, 18)
-	cardCorner.Parent = card
 	local cardStroke = Instance.new("UIStroke")
 	cardStroke.Color = meta.color
 	cardStroke.Thickness = 3
+	cardStroke.LineJoinMode = Enum.LineJoinMode.Miter
+	cardStroke.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
 	cardStroke.Transparency = 1
 	cardStroke.Parent = card
 	local cardScale = Instance.new("UIScale")
@@ -2280,26 +2295,26 @@ local function startRoundIntroCutscene(role: string)
 	cardScale.Parent = card
 
 	local roleHeader = Instance.new("TextLabel")
-	roleHeader.Size = UDim2.new(1, -24, 0, 22)
+	roleHeader.Size = UDim2.new(1, -24, 0, 20)
 	roleHeader.Position = UDim2.new(0, 12, 0, 12)
 	roleHeader.BackgroundTransparency = 1
-	roleHeader.Text = "YOUR ROLE"
-	roleHeader.TextColor3 = Color3.fromRGB(190, 204, 230)
+	roleHeader.Text = "[ YOUR ROLE ]"
+	roleHeader.TextColor3 = Color3.fromRGB(255, 255, 160)
 	roleHeader.TextTransparency = 1
-	roleHeader.Font = Enum.Font.GothamBold
+	roleHeader.Font = Enum.Font.Arcade
 	roleHeader.TextScaled = true
 	roleHeader.Parent = card
 
 	local roleTitle = Instance.new("TextLabel")
-	roleTitle.Size = UDim2.new(1, -24, 0, 66)
-	roleTitle.Position = UDim2.new(0, 12, 0, 34)
+	roleTitle.Size = UDim2.new(1, -24, 0, 62)
+	roleTitle.Position = UDim2.new(0, 12, 0, 36)
 	roleTitle.BackgroundTransparency = 1
 	roleTitle.Text = meta.title
 	roleTitle.TextColor3 = meta.color
 	roleTitle.TextTransparency = 1
-	roleTitle.TextStrokeColor3 = Color3.fromRGB(8, 10, 16)
+	roleTitle.TextStrokeColor3 = Color3.fromRGB(10, 10, 14)
 	roleTitle.TextStrokeTransparency = 1
-	roleTitle.Font = Enum.Font.FredokaOne
+	roleTitle.Font = Enum.Font.Arcade
 	roleTitle.TextScaled = true
 	roleTitle.Parent = card
 
@@ -2313,14 +2328,14 @@ local function startRoundIntroCutscene(role: string)
 	accentLine.Parent = card
 
 	local roleSub = Instance.new("TextLabel")
-	roleSub.Size = UDim2.new(1, -30, 0, 24)
+	roleSub.Size = UDim2.new(1, -30, 0, 22)
 	roleSub.Position = UDim2.new(0, 15, 0, 114)
 	roleSub.BackgroundTransparency = 1
 	roleSub.Text = meta.subtitle
 	roleSub.TextColor3 = Color3.fromRGB(238, 244, 255)
 	roleSub.TextTransparency = 1
 	roleSub.TextStrokeTransparency = 1
-	roleSub.Font = Enum.Font.GothamBold
+	roleSub.Font = Enum.Font.Code
 	roleSub.TextScaled = true
 	roleSub.Parent = card
 
