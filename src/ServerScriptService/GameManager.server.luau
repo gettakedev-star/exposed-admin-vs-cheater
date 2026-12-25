@@ -2171,14 +2171,149 @@ local function onPlayerConnected(player: Player)
 	broadcastGameState()
 end
 
-local function onPlayerAdded(player: Player)
-	player.CharacterAdded:Connect(function()
-		task.wait(0.2)
-		applyCosmeticTrail(player)
-		if currentPhase == "INTERMISSION" or currentPhase == "ROUND_END" then
-			teleportPlayer(player, GameConfig.LOBBY_SPAWN)
+local BLOCKY_SHIRT_PALETTE = {
+	Color3.fromRGB(48, 156, 192), -- Classic Steve Cyan
+	Color3.fromRGB(88, 162, 68),  -- Classic Alex Sage
+	Color3.fromRGB(64, 112, 206), -- Cobalt Blue
+	Color3.fromRGB(186, 68, 72),  -- Crimson Tunic
+	Color3.fromRGB(204, 148, 52), -- Warm Gold Ochre
+	Color3.fromRGB(132, 82, 186), -- Amethyst Purple
+}
+
+local LAYERED_CLOTHING_TYPES: {[Enum.AccessoryType]: boolean} = {
+	[Enum.AccessoryType.TShirt]     = true,
+	[Enum.AccessoryType.Shirt]      = true,
+	[Enum.AccessoryType.Sweater]    = true,
+	[Enum.AccessoryType.Jacket]     = true,
+	[Enum.AccessoryType.Pants]      = true,
+	[Enum.AccessoryType.Shorts]     = true,
+	[Enum.AccessoryType.DressSkirt] = true,
+	[Enum.AccessoryType.LeftShoe]   = true,
+	[Enum.AccessoryType.RightShoe]  = true,
+}
+
+-- Enforce classic blocky Roblox proportions (zero high-detail 3D Rthro bundles or 3D layered clothing!)
+local function enforceBlockyCharacter(player: Player, char: Model)
+	if not char or not char.Parent then return end
+	if char:GetAttribute("BlockyApplyBusy") then return end
+	char:SetAttribute("BlockyApplyBusy", true)
+
+	local hum = char:FindFirstChildOfClass("Humanoid") or char:WaitForChild("Humanoid", 4)
+	if hum and hum:IsA("Humanoid") and char.Parent then
+		local ok, desc = pcall(function()
+			return hum:GetAppliedDescription()
+		end)
+		if not ok or not desc then
+			desc = Instance.new("HumanoidDescription")
 		end
+
+		local needsApply = (desc.Head ~= 0) or (desc.Torso ~= 0)
+			or (desc.LeftArm ~= 0) or (desc.RightArm ~= 0)
+			or (desc.LeftLeg ~= 0) or (desc.RightLeg ~= 0)
+			or (math.abs(desc.BodyTypeScale) > 0.01)
+			or (math.abs(desc.ProportionScale) > 0.01)
+			or (math.abs(desc.DepthScale - 1) > 0.01)
+			or (math.abs(desc.HeightScale - 1) > 0.01)
+			or (math.abs(desc.WidthScale - 1) > 0.01)
+			or (math.abs(desc.HeadScale - 1) > 0.01)
+
+		-- Reset all 6 body part bundles to 0 (classic blocky 1.0 parts & head, no 3D sculpted meshes!)
+		desc.Head     = 0
+		desc.Torso    = 0
+		desc.LeftArm  = 0
+		desc.RightArm = 0
+		desc.LeftLeg  = 0
+		desc.RightLeg = 0
+
+		-- Force classic square blocky proportions (no Rthro/slender/tall scaling)
+		desc.BodyTypeScale   = 0
+		desc.ProportionScale = 0
+		desc.DepthScale      = 1
+		desc.HeightScale     = 1
+		desc.WidthScale      = 1
+		desc.HeadScale       = 1
+
+		-- Strip 3D Layered Clothing accessories while preserving classic hats, hair & face accessories
+		local removedLayered = false
+		pcall(function()
+			local accList = desc:GetAccessories(true)
+			local kept = {}
+			for _, acc in ipairs(accList) do
+				local isLayered = (acc.IsLayered == true) or (acc.AccessoryType ~= nil and LAYERED_CLOTHING_TYPES[acc.AccessoryType] == true)
+				if isLayered then
+					removedLayered = true
+				else
+					table.insert(kept, acc)
+				end
+			end
+			if removedLayered then
+				desc:SetAccessories(kept, true)
+			end
+		end)
+
+		-- If stripping 3D layered clothes left a player without a classic 2D Shirt/Pants, apply crisp blocky miner colors!
+		if removedLayered then
+			needsApply = true
+			local shirtCol = BLOCKY_SHIRT_PALETTE[(math.abs(player.UserId) % #BLOCKY_SHIRT_PALETTE) + 1]
+			if desc.Shirt == 0 then
+				desc.TorsoColor    = shirtCol
+				desc.LeftArmColor  = shirtCol
+				desc.RightArmColor = shirtCol
+			end
+			if desc.Pants == 0 then
+				local pantsCol = Color3.fromRGB(48, 58, 92)
+				desc.LeftLegColor  = pantsCol
+				desc.RightLegColor = pantsCol
+			end
+		end
+
+		if needsApply then
+			pcall(function()
+				hum:ApplyDescription(desc)
+			end)
+		end
+
+		-- Clean up any residual 3D CharacterMesh, WrapLayer, WrapTarget, or PBR SurfaceAppearance on body limbs
+		if char.Parent then
+			for _, d in ipairs(char:GetDescendants()) do
+				if d:IsA("CharacterMesh") or d:IsA("WrapLayer") or d:IsA("WrapTarget") then
+					d:Destroy()
+				elseif d:IsA("SurfaceAppearance") and d.Parent and d.Parent.Parent == char then
+					d:Destroy()
+				elseif d:IsA("BasePart") and d.Parent == char and d.Name ~= "HumanoidRootPart" then
+					d.Material = Enum.Material.SmoothPlastic
+				end
+			end
+		end
+	end
+
+	if char.Parent then
+		char:SetAttribute("BlockyApplyBusy", nil)
+		char:SetAttribute("BlockyApplied", true)
+	end
+end
+
+local function onPlayerAdded(player: Player)
+	local function handleCharacter(char: Model)
+		task.spawn(function()
+			enforceBlockyCharacter(player, char)
+			applyCosmeticTrail(player)
+			if currentPhase == "INTERMISSION" or currentPhase == "ROUND_END" then
+				teleportPlayer(player, GameConfig.LOBBY_SPAWN)
+			end
+		end)
+	end
+
+	player.CharacterAdded:Connect(handleCharacter)
+	player.CharacterAppearanceLoaded:Connect(function(char)
+		task.spawn(function()
+			enforceBlockyCharacter(player, char)
+			applyCosmeticTrail(player)
+		end)
 	end)
+	if player.Character then
+		handleCharacter(player.Character)
+	end
 
 	-- Wait for Player.Presence == Connected before entering active gameplay
 	local ok, presence = pcall(function() return player.Presence end)

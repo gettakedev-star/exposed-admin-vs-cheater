@@ -861,7 +861,17 @@ function VoxelMineService.GenerateMine()
 	decorFolder.Name = "MineArchitecture"
 	decorFolder.Parent = mineFolder
 
-	-- 0) Sealed 6-Wall Dark Subterranean Basalt Outer Vault (blocks 100% of outdoor sky/sunlight even during Admin Vanish Noclip Flight!)
+	-- 0) Remove any legacy stale MineWall/MineFloor/MineCeiling barriers that could block the expanded 62x36x62 shaft!
+	local staleBarriers = Workspace:FindFirstChild("MapSafetyBarriers")
+	if staleBarriers then
+		for _, ch in ipairs(staleBarriers:GetChildren()) do
+			if string.sub(ch.Name, 1, 4) == "Mine" then
+				ch:Destroy()
+			end
+		end
+	end
+
+	-- 0b) Sealed 6-Wall Dark Subterranean Basalt Outer Vault (blocks 100% of outdoor sky/sunlight even during Admin Vanish Noclip Flight!)
 	local vaultMin = GameConfig.MINE_ORIGIN
 	local vaultSize = Vector3.new(GX * BS, GY * BS, GZ * BS)
 	local vaultCenter = vaultMin + vaultSize * 0.5

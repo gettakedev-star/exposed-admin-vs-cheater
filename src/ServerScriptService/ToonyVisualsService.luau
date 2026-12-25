@@ -124,8 +124,8 @@ function ToonyVisualsService.ConfigureLighting()
 	keptCC.Saturation = -0.06
 	keptCC.TintColor = Color3.fromRGB(255, 252, 248)
 
-	-- 2. Grounded, pleasant Bare-Bones daylight with the square Minecraft Sun framed cleanly above the Lobby horizon!
-	Lighting.Brightness = 1.05
+	-- 2. Bright, crisp Bare-Bones daylight (Brightness = 2.1) with the square Minecraft Sun framed cleanly above the Lobby horizon!
+	Lighting.Brightness = 2.1
 	Lighting.ExposureCompensation = -0.24
 	Lighting.EnvironmentDiffuseScale = 0.36
 	Lighting.EnvironmentSpecularScale = 0.18
@@ -587,7 +587,21 @@ local function refitQueueModels(queueBoard: Model?, queueZone: Model?, plazaTopY
 	end
 end
 
+function ToonyVisualsService.PurgeStaleSafetyBarriers()
+	-- Remove legacy hardcoded small-mine / small-lobby invisible walls from MapSafetyBarriers
+	-- (Mine bounds are enforced dynamically by VoxelMineService's 6-wall Outer Vault + Bedrock shell;
+	--  Lobby perimeter bounds are enforced by IslandTerrain.SafetyBarrier_1..4 at +-52.2!)
+	local msb = Workspace:FindFirstChild("MapSafetyBarriers")
+	if not msb then return end
+	for _, child in ipairs(msb:GetChildren()) do
+		if child.Name ~= "CourtLavaFloor" then
+			child:Destroy()
+		end
+	end
+end
+
 function ToonyVisualsService.RebuildLobby()
+	ToonyVisualsService.PurgeStaleSafetyBarriers()
 	local lobby = Workspace:FindFirstChild("Lobby")
 	if not lobby then
 		lobby = Instance.new("Folder")
@@ -1192,6 +1206,7 @@ end
 function ToonyVisualsService.EnsureInstalled()
 	ToonyVisualsService.InstallMaterials()
 	ToonyVisualsService.InstallOreTemplates()
+	ToonyVisualsService.PurgeStaleSafetyBarriers()
 	local lobby = Workspace:FindFirstChild("Lobby")
 	if not lobby or lobby:GetAttribute("ToonyVillageVersion") ~= LOBBY_VERSION then
 		ToonyVisualsService.RebuildLobby()
