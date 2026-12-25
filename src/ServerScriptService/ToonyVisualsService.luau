@@ -2126,6 +2126,142 @@ function ToonyVisualsService.InstallCosmeticTools()
 		toolsFolder.Parent = assets
 	end
 
+	local blenderVault = assets:FindFirstChild("BlenderMeshes")
+
+	local function buildBlenderMeshTool(
+		subFolderName: string,
+		toolId: string,
+		gripCF: CFrame,
+		handleSize: Vector3,
+		isPickaxe: boolean,
+		lightCol: Color3?,
+		particlePreset: {c1: Color3, c2: Color3, rate: number}?
+	): boolean
+		local catFolder = blenderVault and blenderVault:FindFirstChild(subFolderName)
+		local tpl = catFolder and catFolder:FindFirstChild(toolId)
+		local srcBody = tpl and tpl:FindFirstChild("Body")
+		if not (tpl and srcBody and srcBody:IsA("BasePart")) then
+			return false
+		end
+
+		local old = toolsFolder:FindFirstChild(toolId)
+		if old then old:Destroy() end
+
+		local tool = Instance.new("Tool")
+		tool.Name = toolId
+		tool.RequiresHandle = true
+		tool.CanBeDropped = false
+		tool.Grip = gripCF
+		if isPickaxe then
+			tool:SetAttribute("IsPickaxe", true)
+		end
+
+		local handle = Instance.new("Part")
+		handle.Name = "Handle"
+		handle.Size = handleSize
+		handle.Transparency = 1
+		handle.CanCollide = false
+		handle.CanQuery = false
+		handle.CanTouch = false
+		handle.Massless = true
+		handle.CastShadow = false
+		handle:SetAttribute("OrigTrans", 1)
+		handle.CFrame = CFrame.new(0, 0, 0)
+		handle.Parent = tool
+
+		local function attachMeshPart(srcPart: BasePart, partName: string): BasePart
+			local m = srcPart:Clone()
+			m.Name = partName
+			m.Anchored = false
+			m.CanCollide = false
+			m.CanQuery = false
+			m.CanTouch = false
+			m.Massless = true
+			m:SetAttribute("OrigTrans", m.Transparency)
+			local relCF = srcPart.CFrame
+			m.CFrame = handle.CFrame * relCF
+			m.Parent = tool
+			local w = Instance.new("Weld")
+			w.Part0 = handle
+			w.Part1 = m
+			w.C0 = relCF
+			w.Parent = m
+			return m
+		end
+
+		local bodyClone = attachMeshPart(srcBody, "Body")
+		local srcGlow = tpl:FindFirstChild("Glow")
+		local fxHost: BasePart = bodyClone
+		if srcGlow and srcGlow:IsA("BasePart") then
+			fxHost = attachMeshPart(srcGlow, "Glow")
+		end
+
+		if lightCol then
+			local pl = Instance.new("PointLight")
+			pl.Color = lightCol
+			pl.Brightness = 0.85
+			pl.Range = isPickaxe and 8 or 10
+			pl.Shadows = false
+			pl.Parent = fxHost
+		end
+
+		if particlePreset then
+			local em = Instance.new("ParticleEmitter")
+			em.Name = "WeaponFX"
+			em.Color = ColorSequence.new(particlePreset.c1, particlePreset.c2)
+			em.LightEmission = 1
+			em.Size = NumberSequence.new({NumberSequenceKeypoint.new(0, 0.16), NumberSequenceKeypoint.new(1, 0)})
+			em.Transparency = NumberSequence.new({NumberSequenceKeypoint.new(0, 0.12), NumberSequenceKeypoint.new(1, 1)})
+			em.Lifetime = NumberRange.new(0.45, 0.85)
+			em.Rate = particlePreset.rate
+			em.Speed = NumberRange.new(1.2, 2.8)
+			em.SpreadAngle = Vector2.new(35, 35)
+			em.Parent = fxHost
+		end
+
+		tool.Parent = toolsFolder
+		return true
+	end
+
+	-- Install all 12 Blender 3D Pickaxes (5 upgraded progression tiers + 7 custom cosmetic skins!)
+	local BLENDER_PICKAXES = {
+		{Id = "WoodPickaxe",            Light = nil,                            FX = nil},
+		{Id = "StonePickaxe",           Light = nil,                            FX = nil},
+		{Id = "IronPickaxe",            Light = nil,                            FX = nil},
+		{Id = "GoldPickaxe",            Light = Color3.fromRGB(255, 212, 82),   FX = nil},
+		{Id = "DiamondPickaxe",         Light = Color3.fromRGB(72, 244, 255),   FX = nil},
+		{Id = "RedstoneDrillPickaxe",   Light = Color3.fromRGB(255, 56, 68),    FX = {c1 = Color3.fromRGB(255, 96, 102), c2 = Color3.fromRGB(186, 22, 32), rate = 6}},
+		{Id = "AmethystGeodePickaxe",   Light = Color3.fromRGB(212, 102, 255),  FX = {c1 = Color3.fromRGB(232, 158, 255), c2 = Color3.fromRGB(142, 48, 228), rate = 6}},
+		{Id = "EmeraldMerchantPickaxe", Light = Color3.fromRGB(64, 248, 128),   FX = {c1 = Color3.fromRGB(152, 255, 184), c2 = Color3.fromRGB(36, 198, 86), rate = 6}},
+		{Id = "XRayScannerPickaxe",     Light = Color3.fromRGB(64, 255, 152),   FX = {c1 = Color3.fromRGB(98, 255, 178), c2 = Color3.fromRGB(48, 216, 255), rate = 7}},
+		{Id = "MoltenTribunalPickaxe",  Light = Color3.fromRGB(255, 112, 24),   FX = {c1 = Color3.fromRGB(255, 224, 96), c2 = Color3.fromRGB(255, 76, 18), rate = 8}},
+		{Id = "WardenSculkPickaxe",     Light = Color3.fromRGB(44, 238, 248),   FX = {c1 = Color3.fromRGB(96, 252, 255), c2 = Color3.fromRGB(18, 132, 168), rate = 8}},
+		{Id = "CommandBlockPickaxe",    Light = Color3.fromRGB(72, 246, 255),   FX = {c1 = Color3.fromRGB(255, 186, 72), c2 = Color3.fromRGB(72, 246, 255), rate = 9}},
+	}
+	for _, pSpec in ipairs(BLENDER_PICKAXES) do
+		buildBlenderMeshTool("Pickaxes", pSpec.Id, CFrame.new(0, -1.0, 0), Vector3.new(0.32, 2.60, 0.32), true, pSpec.Light, pSpec.FX)
+	end
+
+	-- Install all 7 Upgraded Blender 3D Admin Ban Hammers (with automatic fallback if BlenderMeshes is absent)
+	local BLENDER_HAMMERS = {
+		{Id = "BanHammer",              Light = Color3.fromRGB(255, 62, 74),    FX = nil},
+		{Id = "CyberBanHammer",         Light = Color3.fromRGB(224, 68, 255),   FX = nil},
+		{Id = "GavelOfJustice",         Light = Color3.fromRGB(255, 216, 96),   FX = nil},
+		{Id = "GlitchBreaker",          Light = Color3.fromRGB(78, 255, 142),   FX = {c1 = Color3.fromRGB(88, 255, 146), c2 = Color3.fromRGB(198, 78, 255), rate = 7}},
+		{Id = "MagmaExecutioner",       Light = Color3.fromRGB(255, 112, 28),   FX = {c1 = Color3.fromRGB(255, 224, 96), c2 = Color3.fromRGB(255, 82, 18), rate = 8}},
+		{Id = "EmeraldSovereignHammer", Light = Color3.fromRGB(64, 248, 126),   FX = {c1 = Color3.fromRGB(148, 255, 182), c2 = Color3.fromRGB(36, 198, 86), rate = 7}},
+		{Id = "VoidScytheHammer",       Light = Color3.fromRGB(255, 62, 78),    FX = {c1 = Color3.fromRGB(255, 96, 108), c2 = Color3.fromRGB(255, 178, 58), rate = 9}},
+	}
+	local allHammersFromBlender = true
+	for _, hSpec in ipairs(BLENDER_HAMMERS) do
+		if not buildBlenderMeshTool("Hammers", hSpec.Id, CFrame.new(0, -1.2, 0), Vector3.new(0.40, 3.20, 0.40), false, hSpec.Light, hSpec.FX) then
+			allHammersFromBlender = false
+		end
+	end
+	if allHammersFromBlender then
+		return
+	end
+
 	local function buildHammerTool(
 		toolId: string,
 		haftCol: Color3,
@@ -2349,6 +2485,37 @@ function ToonyVisualsService.BuildCosmeticHatAccessory(hatId: string): Accessory
 	handle.CastShadow = false
 	handle:SetAttribute("OrigTrans", 1)
 	handle.Parent = acc
+
+	-- Prefer sculpted Blender 3D Hat MeshParts from ReplicatedStorage.Assets.BlenderMeshes.Hats!
+	local assetsFolder = ReplicatedStorage:FindFirstChild("Assets")
+	local blenderVault = assetsFolder and assetsFolder:FindFirstChild("BlenderMeshes")
+	local hatsVault = blenderVault and blenderVault:FindFirstChild("Hats")
+	local hatTpl = hatsVault and hatsVault:FindFirstChild(hatId)
+	local tplBody = hatTpl and hatTpl:FindFirstChild("Body")
+	if hatTpl and tplBody and tplBody:IsA("BasePart") then
+		for _, partName in ipairs({"Body", "Glow"}) do
+			local srcP = hatTpl:FindFirstChild(partName)
+			if srcP and srcP:IsA("BasePart") then
+				local m = srcP:Clone()
+				m.Name = partName
+				m.Anchored = false
+				m.CanCollide = false
+				m.CanQuery = false
+				m.CanTouch = false
+				m.Massless = true
+				m:SetAttribute("OrigTrans", m.Transparency)
+				local relCF = srcP.CFrame
+				m.CFrame = handle.CFrame * relCF
+				m.Parent = handle
+				local w = Instance.new("Weld")
+				w.Part0 = handle
+				w.Part1 = m
+				w.C0 = relCF
+				w.Parent = m
+			end
+		end
+		return acc
+	end
 
 	local function hp(name: string, sz: Vector3, relCF: CFrame, col: Color3, mat: Enum.Material, trans: number?): Part
 		local p = Instance.new("Part")

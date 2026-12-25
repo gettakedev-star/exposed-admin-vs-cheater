@@ -59,6 +59,7 @@ type PlayerProfile = {
 	EquippedTrail: string,
 	EquippedHammer: string,
 	EquippedHat: string,
+	EquippedPickaxeSkin: string,
 	RoleTokens: {[string]: number},
 	ActiveGuaranteedRole: string,
 	GuaranteedRoleActivatedAt: number,
@@ -168,6 +169,7 @@ local function defaultProfile(): PlayerProfile
 		EquippedTrail = "",
 		EquippedHammer = "BanHammer",
 		EquippedHat = "",
+		EquippedPickaxeSkin = "",
 		RoleTokens = {
 			ADMIN = 0,
 			CHEATER = 0,
@@ -205,6 +207,7 @@ local function syncProfile(player: Player)
 		EquippedTrail = prof.EquippedTrail,
 		EquippedHammer = prof.EquippedHammer,
 		EquippedHat = prof.EquippedHat or "",
+		EquippedPickaxeSkin = prof.EquippedPickaxeSkin or "",
 		RoleTokens = {
 			ADMIN = math.max(0, math.floor((prof.RoleTokens and prof.RoleTokens.ADMIN) or 0)),
 			CHEATER = math.max(0, math.floor((prof.RoleTokens and prof.RoleTokens.CHEATER) or 0)),
@@ -382,6 +385,9 @@ local function loadProfile(player: Player)
 			if type(saved.EquippedHat) == "string" and (saved.EquippedHat == "" or prof.Owned[saved.EquippedHat]) then
 				prof.EquippedHat = saved.EquippedHat
 			end
+			if type(saved.EquippedPickaxeSkin) == "string" and (saved.EquippedPickaxeSkin == "" or prof.Owned[saved.EquippedPickaxeSkin]) then
+				prof.EquippedPickaxeSkin = saved.EquippedPickaxeSkin
+			end
 			if type(saved.RoleTokens) == "table" then
 				prof.RoleTokens.ADMIN = math.max(0, math.floor(tonumber(saved.RoleTokens.ADMIN) or 0))
 				prof.RoleTokens.CHEATER = math.max(0, math.floor(tonumber(saved.RoleTokens.CHEATER) or 0))
@@ -413,6 +419,7 @@ local function saveProfile(player: Player)
 			EquippedTrail = prof.EquippedTrail,
 			EquippedHammer = prof.EquippedHammer,
 			EquippedHat = prof.EquippedHat or "",
+			EquippedPickaxeSkin = prof.EquippedPickaxeSkin or "",
 			RoleTokens = prof.RoleTokens,
 			ActiveGuaranteedRole = prof.ActiveGuaranteedRole or "",
 		}, {player.UserId})
@@ -1914,8 +1921,10 @@ local function startRound(selectedPlayers: {Player}?)
 			}
 			playerToActorId[p] = aid
 			if isCheat then cheaterActorIds[aid] = true end
-			-- Every miner starts every round with a fresh WoodPickaxe (upgrades are match-local at the Central Room Trader!)
-			giveTool(p, "WoodPickaxe", true)
+			-- Every miner starts every round with WoodPickaxe mining power (visually showing their custom Blender 3D PickaxeSkin if equipped!)
+			local startVisualPick = (prof.EquippedPickaxeSkin and prof.EquippedPickaxeSkin ~= "" and prof.Owned[prof.EquippedPickaxeSkin])
+				and prof.EquippedPickaxeSkin or "WoodPickaxe"
+			giveTool(p, startVisualPick, true)
 			local hum = p.Character and p.Character:FindFirstChildOfClass("Humanoid")
 			if hum then hum.WalkSpeed = GameConfig.BASE_WALKSPEED end
 			teleportPlayer(p, sp, shredCenter, 0.45)
@@ -2398,7 +2407,10 @@ ShopActionRequest.OnServerEvent:Connect(function(player, action, itemId)
 				end
 			end
 			clearTools(player)
-			giveTool(player, upg.Id, true)
+			local curProf = profiles[player]
+			local visPick = (curProf and curProf.EquippedPickaxeSkin and curProf.EquippedPickaxeSkin ~= "" and curProf.Owned[curProf.EquippedPickaxeSkin])
+				and curProf.EquippedPickaxeSkin or upg.Id
+			giveTool(player, visPick, true)
 		elseif upg.SpeedBonus then
 			local hum = char and char:FindFirstChildOfClass("Humanoid")
 			if hum and not act.cheats.SpeedReach then
@@ -2423,6 +2435,36 @@ ShopActionRequest.OnServerEvent:Connect(function(player, action, itemId)
 	local prof = profiles[player]
 	if not prof then return end
 
+	local function refreshWeaponCosmeticPreview(targetPlayer: Player, category: string)
+		local pProf = profiles[targetPlayer]
+		if not pProf then return end
+		if currentPhase == "INTERMISSION" then
+			if category == "PickaxeSkin" then
+				clearTools(targetPlayer)
+				if pProf.EquippedPickaxeSkin and pProf.EquippedPickaxeSkin ~= "" and pProf.Owned[pProf.EquippedPickaxeSkin] then
+					giveTool(targetPlayer, pProf.EquippedPickaxeSkin, true)
+				end
+			elseif category == "Hammer" then
+				clearTools(targetPlayer)
+				giveTool(targetPlayer, pProf.EquippedHammer or "BanHammer", true)
+			end
+		elseif currentPhase == "MINING" then
+			if targetPlayer == adminPlayer and category == "Hammer" then
+				clearTools(targetPlayer)
+				giveTool(targetPlayer, pProf.EquippedHammer or "BanHammer", true)
+			elseif category == "PickaxeSkin" then
+				local aid = playerToActorId[targetPlayer]
+				local act = aid and actors[aid]
+				if act and act.alive then
+					clearTools(targetPlayer)
+					local visPick = (pProf.EquippedPickaxeSkin and pProf.EquippedPickaxeSkin ~= "" and pProf.Owned[pProf.EquippedPickaxeSkin])
+						and pProf.EquippedPickaxeSkin or act.roundPickaxe
+					giveTool(targetPlayer, visPick, true)
+				end
+			end
+		end
+	end
+
 	local function equipCosmeticItem(item)
 		if item.Category == "Trail" then
 			prof.EquippedTrail = item.Id
@@ -2430,8 +2472,11 @@ ShopActionRequest.OnServerEvent:Connect(function(player, action, itemId)
 			prof.EquippedHammer = item.Id
 		elseif item.Category == "Hat" then
 			prof.EquippedHat = item.Id
+		elseif item.Category == "PickaxeSkin" then
+			prof.EquippedPickaxeSkin = item.Id
 		end
 		applyCosmeticTrail(player)
+		refreshWeaponCosmeticPreview(player, item.Category)
 	end
 
 	local function openCosmeticCase(caseId: string): boolean
@@ -2575,8 +2620,10 @@ ShopActionRequest.OnServerEvent:Connect(function(player, action, itemId)
 			end
 			if item.Category == "Trail" then pProf.EquippedTrail = item.Id
 			elseif item.Category == "Hammer" then pProf.EquippedHammer = item.Id
-			elseif item.Category == "Hat" then pProf.EquippedHat = item.Id end
+			elseif item.Category == "Hat" then pProf.EquippedHat = item.Id
+			elseif item.Category == "PickaxeSkin" then pProf.EquippedPickaxeSkin = item.Id end
 			applyCosmeticTrail(targetPlayer)
+			refreshWeaponCosmeticPreview(targetPlayer, item.Category)
 			PlaySFX:FireClient(targetPlayer, "RareBell")
 			syncProfile(targetPlayer)
 			task.spawn(saveProfile, targetPlayer)
@@ -2609,8 +2656,11 @@ ShopActionRequest.OnServerEvent:Connect(function(player, action, itemId)
 			prof.EquippedHat = (prof.EquippedHat == item.Id) and "" or item.Id
 		elseif item.Category == "Hammer" then
 			prof.EquippedHammer = item.Id
+		elseif item.Category == "PickaxeSkin" then
+			prof.EquippedPickaxeSkin = (prof.EquippedPickaxeSkin == item.Id) and "" or item.Id
 		end
 		applyCosmeticTrail(player)
+		refreshWeaponCosmeticPreview(player, item.Category)
 		PlaySFX:FireClient(player, "UiClick")
 		syncProfile(player)
 		task.spawn(saveProfile, player)
@@ -2788,7 +2838,8 @@ MarketplaceService.ProcessReceipt = function(receiptInfo)
 				end
 				if item.Category == "Trail" then prof.EquippedTrail = item.Id
 				elseif item.Category == "Hammer" then prof.EquippedHammer = item.Id
-				elseif item.Category == "Hat" then prof.EquippedHat = item.Id end
+				elseif item.Category == "Hat" then prof.EquippedHat = item.Id
+				elseif item.Category == "PickaxeSkin" then prof.EquippedPickaxeSkin = item.Id end
 				applyCosmeticTrail(player)
 				PlaySFX:FireClient(player, "RareBell")
 				AdminAlert:FireClient(player, {kind = "UPGRADE", text = "UNLOCKED ROBUX ITEM: " .. item.Name .. "!"})

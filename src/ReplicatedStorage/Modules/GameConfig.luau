@@ -241,7 +241,16 @@ GameConfig.SHOP_ITEMS = {
 	{Id = "AdminCrown",     Name = "Supreme Judge Crown", Category = "Hat", Rarity = "MYTHIC",    Source = "CASE",  Price = 0,   Color = Color3.fromRGB(255, 196, 42),  CaseName = "Tribunal Case", Desc = "Royal gold & ruby Tribunal crown"},
 	{Id = "VoidWardenHelm", Name = "Warden Deep Crown",   Category = "Hat", Rarity = "LEGENDARY", Source = "ROBUX", Price = 0,   RobuxPrice = 79, ProductKey = "Cosmetic_VoidWardenHelm", Color = Color3.fromRGB(38, 222, 236), Desc = "Deep-Dark sculk horns & core"},
 
-	-- 3. CUSTOM 3D ADMIN BAN HAMMERS
+	-- 3. CUSTOM BLENDER 3D PICKAXE SKINS (Works in 3rd-person & 1st-person mining ViewModel while keeping match pickaxe tier power!)
+	{Id = "RedstoneDrillPickaxe",   Name = "Redstone Overclock",    Category = "PickaxeSkin", Rarity = "RARE",      Source = "COINS", Price = 450, Color = Color3.fromRGB(244, 52, 64),   Desc = "Blender 3D piston & glowing redstone pick"},
+	{Id = "AmethystGeodePickaxe",   Name = "Crystal Geode Pick",    Category = "PickaxeSkin", Rarity = "EPIC",      Source = "COINS", Price = 650, Color = Color3.fromRGB(198, 88, 255),  Desc = "Blender 3D bursting amethyst crystal pick"},
+	{Id = "EmeraldMerchantPickaxe", Name = "Villager Emerald Pick", Category = "PickaxeSkin", Rarity = "EPIC",      Source = "CASE",  Price = 0,   Color = Color3.fromRGB(52, 238, 114),  CaseName = "Hacker Case",   Desc = "Blender 3D faceted emerald & gold pick"},
+	{Id = "XRayScannerPickaxe",     Name = "X-Ray Laser Pick",      Category = "PickaxeSkin", Rarity = "LEGENDARY", Source = "CASE",  Price = 0,   Color = Color3.fromRGB(64, 255, 152),  CaseName = "Hacker Case",   Desc = "Blender 3D holographic X-Ray laser pick"},
+	{Id = "MoltenTribunalPickaxe",  Name = "Lava Tribunal Pick",    Category = "PickaxeSkin", Rarity = "LEGENDARY", Source = "CASE",  Price = 0,   Color = Color3.fromRGB(255, 108, 24),  CaseName = "Tribunal Case", Desc = "Blender 3D obsidian & molten lava pick"},
+	{Id = "WardenSculkPickaxe",     Name = "Warden Sculk Reaper",   Category = "PickaxeSkin", Rarity = "LEGENDARY", Source = "ROBUX", Price = 0,   RobuxPrice = 89,  ProductKey = "Cosmetic_WardenSculkPickaxe",  Color = Color3.fromRGB(44, 238, 248), Desc = "Blender 3D Deep-Dark bone & sculk pick"},
+	{Id = "CommandBlockPickaxe",    Name = "OP Command Pickaxe",    Category = "PickaxeSkin", Rarity = "MYTHIC",    Source = "ROBUX", Price = 0,   RobuxPrice = 119, ProductKey = "Cosmetic_CommandBlockPickaxe", Color = Color3.fromRGB(255, 156, 64), Desc = "Blender 3D Command-Block energy pick"},
+
+	-- 4. CUSTOM BLENDER 3D ADMIN BAN HAMMERS
 	{Id = "BanHammer",              Name = "Classic Hammer",     Category = "Hammer", Rarity = "COMMON",    Source = "FREE",  Price = 0,   Color = Color3.fromRGB(225, 55, 65),  Desc = "Standard issue Admin Ban Hammer"},
 	{Id = "CyberBanHammer",         Name = "Cyber Hammer",       Category = "Hammer", Rarity = "RARE",      Source = "COINS", Price = 750, Color = Color3.fromRGB(220, 50, 255), Desc = "Neon cyan & magenta warhammer"},
 	{Id = "GavelOfJustice",         Name = "Supreme Gold Gavel", Category = "Hammer", Rarity = "RARE",      Source = "CASE",  Price = 0,   Color = Color3.fromRGB(255, 206, 54), CaseName = "Tribunal Case", Desc = "High Judge oak & solid-gold gavel"},
@@ -285,14 +294,16 @@ GameConfig.COSMETIC_CASES = {
 		DuplicateCoins = 350,
 		ProductKey = "Case_Hacker",
 		Color = Color3.fromRGB(70, 245, 130),
-		Desc = "X-Ray Goggles, Diamond Helm, Glitch Horns & 404 Glitch Mallet!",
+		Desc = "Emerald Pick, X-Ray Laser Pick, Goggles, Diamond Helm & 404 Mallet!",
 		Drops = {
-			{ItemId = "RedstoneSparkTrail", Weight = 30},
-			{ItemId = "XRayVisor",          Weight = 28},
-			{ItemId = "DiamondHelmet",      Weight = 18},
-			{ItemId = "EmeraldTradeAura",   Weight = 12},
-			{ItemId = "GlitchHorns",        Weight = 8},
-			{ItemId = "GlitchBreaker",      Weight = 4},
+			{ItemId = "RedstoneSparkTrail",     Weight = 24},
+			{ItemId = "XRayVisor",              Weight = 22},
+			{ItemId = "DiamondHelmet",          Weight = 16},
+			{ItemId = "EmeraldTradeAura",       Weight = 12},
+			{ItemId = "EmeraldMerchantPickaxe", Weight = 12},
+			{ItemId = "GlitchHorns",            Weight = 7},
+			{ItemId = "XRayScannerPickaxe",     Weight = 4},
+			{ItemId = "GlitchBreaker",          Weight = 3},
 		},
 	},
 	{
@@ -303,14 +314,15 @@ GameConfig.COSMETIC_CASES = {
 		DuplicateCoins = 750,
 		ProductKey = "Case_Tribunal",
 		Color = Color3.fromRGB(255, 198, 48),
-		Desc = "Innocent Halo, Gold Gavel, Lava Embers, Lava Hammer & Admin Crown!",
+		Desc = "Lava Tribunal Pick, Gold Gavel, Halo, Lava Hammer & Admin Crown!",
 		Drops = {
-			{ItemId = "SuspectHalo",      Weight = 32},
-			{ItemId = "GavelOfJustice",   Weight = 26},
-			{ItemId = "BaitDiamondAura",  Weight = 20},
-			{ItemId = "LavaAbyssAura",    Weight = 12},
-			{ItemId = "MagmaExecutioner", Weight = 6},
-			{ItemId = "AdminCrown",       Weight = 4},
+			{ItemId = "SuspectHalo",           Weight = 28},
+			{ItemId = "GavelOfJustice",        Weight = 22},
+			{ItemId = "BaitDiamondAura",       Weight = 18},
+			{ItemId = "LavaAbyssAura",         Weight = 12},
+			{ItemId = "MoltenTribunalPickaxe", Weight = 9},
+			{ItemId = "MagmaExecutioner",      Weight = 7},
+			{ItemId = "AdminCrown",            Weight = 4},
 		},
 	},
 }
@@ -326,6 +338,8 @@ GameConfig.ROBUX_PRODUCTS = {
 	Cosmetic_CommandBlockAura       = {ProductId = 0, RobuxPrice = 89,  Kind = "COSMETIC", TargetId = "CommandBlockAura",       Name = "OP Command Aura"},
 	Cosmetic_EmeraldSovereignHammer = {ProductId = 0, RobuxPrice = 99,  Kind = "COSMETIC", TargetId = "EmeraldSovereignHammer", Name = "Villager Sovereign Hammer"},
 	Cosmetic_VoidScytheHammer       = {ProductId = 0, RobuxPrice = 129, Kind = "COSMETIC", TargetId = "VoidScytheHammer",       Name = "Admin Banisher 9000"},
+	Cosmetic_WardenSculkPickaxe     = {ProductId = 0, RobuxPrice = 89,  Kind = "COSMETIC", TargetId = "WardenSculkPickaxe",     Name = "Warden Sculk Reaper Pick"},
+	Cosmetic_CommandBlockPickaxe    = {ProductId = 0, RobuxPrice = 119, Kind = "COSMETIC", TargetId = "CommandBlockPickaxe",    Name = "OP Command Pickaxe"},
 }
 
 -- Match-Local Mine Trader Upgrades (Bought with Match Gold inside the Central Room; RESET every round!)

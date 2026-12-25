@@ -772,6 +772,7 @@ local currentProfile: any = {
 	EquippedTrail = "",
 	EquippedHammer = "BanHammer",
 	EquippedHat = "",
+	EquippedPickaxeSkin = "",
 	RoleTokens = {ADMIN = 0, CHEATER = 0},
 	ActiveGuaranteedRole = "",
 	RolePref = "AUTO",
@@ -1839,6 +1840,20 @@ local oddsFooterNote = pixelLabel(caseOddsModal, "OddsFooter", UDim2.new(1, -28,
 	"Probabilities sum to 100.0% and update dynamically as you collect items.", MC.Muted, 11, Enum.TextXAlignment.Center, true)
 oddsFooterNote.ZIndex = 32
 
+local CATEGORY_SPRITES: {[string]: string} = {
+	PickaxeSkin = "PICKAXE",
+	Hat         = "CROWN",
+	Hammer      = "PICKAXE",
+	Trail       = "EMERALD",
+}
+
+local CATEGORY_LABELS: {[string]: string} = {
+	PickaxeSkin = "PICKAXE",
+	Hat         = "HAT",
+	Hammer      = "HAMMER",
+	Trail       = "AURA",
+}
+
 local function openCaseOddsModal(caseId: string)
 	local caseDef = GameConfig.GetCosmeticCase(caseId)
 	if not caseDef then return end
@@ -1878,7 +1893,7 @@ local function openCaseOddsModal(caseId: string)
 			item and string.upper(item.Name) or entry.ItemId, rarCol, 12, Enum.TextXAlignment.Left)
 		nm.ZIndex = 34
 
-		local metaTxt = string.format("[%s %s]%s", rar, item and string.upper(item.Category) or "ITEM", entry.Owned and " - OWNED" or "")
+		local metaTxt = string.format("[%s %s]%s", rar, (item and (CATEGORY_LABELS[item.Category] or string.upper(item.Category))) or "ITEM", entry.Owned and " - OWNED" or "")
 		local sub = pixelLabel(row, "Meta", UDim2.new(0.62, -18, 0, 14), UDim2.new(0, 16, 0, 21),
 			metaTxt, entry.Owned and MC.Emerald or MC.Muted, 10, Enum.TextXAlignment.Left, true)
 		sub.ZIndex = 34
@@ -1960,12 +1975,6 @@ spinDoneBtn.Activated:Connect(function()
 	caseSpinModal.Visible = false
 	AudioHelper.Play2D("UiClick", 0.55)
 end)
-
-local CATEGORY_SPRITES: {[string]: string} = {
-	Hat    = "CROWN",
-	Hammer = "PICKAXE",
-	Trail  = "EMERALD",
-}
 
 local function playCaseSpinAnimation(payload)
 	local caseDef = GameConfig.GetCosmeticCase(tostring(payload.caseId or ""))
@@ -2077,7 +2086,7 @@ local function playCaseSpinAnimation(payload)
 
 		spinHeaderLbl.Text = wonRar .. " DROP UNLOCKED!"
 		spinHeaderLbl.TextColor3 = wonRarCol
-		spinResultLbl.Text = string.upper(wonItem.Name) .. "  [" .. string.upper(wonItem.Category) .. "]"
+		spinResultLbl.Text = string.upper(wonItem.Name) .. "  [" .. (CATEGORY_LABELS[wonItem.Category] or string.upper(wonItem.Category)) .. "]"
 		spinResultLbl.TextColor3 = wonItem.Color
 
 		if payload.isDuplicate and (tonumber(payload.bonusCoins) or 0) > 0 then
@@ -2108,6 +2117,7 @@ local function buildCosmeticCard(parent: Instance, item: any, layoutOrd: number)
 	local equipped = (currentProfile.EquippedTrail == item.Id)
 		or (currentProfile.EquippedHammer == item.Id)
 		or (currentProfile.EquippedHat == item.Id)
+		or (currentProfile.EquippedPickaxeSkin == item.Id)
 
 	local card, cardSt = makeRecessedSlot(parent, "Card_" .. item.Id, UDim2.new(), UDim2.new())
 	card.LayoutOrder = layoutOrd
@@ -2135,7 +2145,7 @@ local function buildCosmeticCard(parent: Instance, item: any, layoutOrd: number)
 	end
 
 	local rarBadge = pixelLabel(card, "Rarity", UDim2.new(1, -32, 0, 14), UDim2.new(0, 26, 0, 17),
-		rar .. " " .. string.upper(item.Category), rarCol, 10, Enum.TextXAlignment.Left, true)
+		rar .. " " .. (CATEGORY_LABELS[item.Category] or string.upper(item.Category)), rarCol, 10, Enum.TextXAlignment.Left, true)
 	rarBadge.ZIndex = 19
 
 	local title = pixelLabel(card, "ItemName", UDim2.new(1, -14, 0, 22), UDim2.new(0, 7, 0, 35),
@@ -2463,11 +2473,12 @@ rebuildShop = function()
 		end
 
 	else
-		-- LOCKER & COINS TAB: Organized by Category (3D Hats, Admin Ban Hammers, Trails & Auras)
+		-- LOCKER & COINS TAB: Organized by Category (Blender 3D Pickaxe Skins, 3D Hats, Admin Ban Hammers, Trails & Auras)
 		local sections = {
-			{Cat = "Hat",    Title = "3D BLOCKY HATS & CROWNS (AUTO-HIDDEN IN 1ST PERSON)", Col = MC.Gold},
-			{Cat = "Hammer", Title = "ADMIN BAN HAMMERS (3D WEAPON SKINS)",                 Col = MC.Admin},
-			{Cat = "Trail",  Title = "TRAILS & PARTICLE AURAS",                             Col = MC.Digger},
+			{Cat = "PickaxeSkin", Title = "CUSTOM 3D PICKAXE SKINS (BLENDER)",                   Col = MC.Diamond},
+			{Cat = "Hat",         Title = "3D BLOCKY HATS & CROWNS (AUTO-HIDDEN IN 1ST PERSON)", Col = MC.Gold},
+			{Cat = "Hammer",      Title = "ADMIN BAN HAMMERS (3D WEAPON SKINS)",                 Col = MC.Admin},
+			{Cat = "Trail",       Title = "TRAILS & PARTICLE AURAS",                             Col = MC.Digger},
 		}
 		for sIdx, sec in ipairs(sections) do
 			local sHdr = pixelLabel(shopScroll, "Sec_" .. sec.Cat, UDim2.new(1, -8, 0, 20), UDim2.new(),

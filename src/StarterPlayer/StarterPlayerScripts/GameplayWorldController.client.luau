@@ -3010,6 +3010,16 @@ local function buildPickaxeViewModel(toolTemplate: Tool, char: Model?)
 
 	for _, d in ipairs(toolTemplate:GetDescendants()) do
 		if d:IsA("BasePart") then
+			if d == srcHandle and d.Transparency >= 0.99 then
+				continue
+			end
+			local srcWeld = d:FindFirstChildOfClass("Weld")
+			local rawRel: CFrame
+			if srcWeld and srcWeld.Part0 == srcHandle then
+				rawRel = CFrame.new(0, 0.68, 0) * srcWeld.C0 * srcWeld.C1:Inverse()
+			else
+				rawRel = gripLocalCF:ToObjectSpace(d.CFrame)
+			end
 			local clone = d:Clone()
 			for _, sub in ipairs(clone:GetChildren()) do
 				if sub:IsA("JointInstance") or sub:IsA("WeldConstraint") or sub:IsA("Script") or sub:IsA("LocalScript") or sub:IsA("TouchTransmitter") then
@@ -3024,7 +3034,6 @@ local function buildPickaxeViewModel(toolTemplate: Tool, char: Model?)
 			clone.Massless = true
 			clone.LocalTransparencyModifier = 0
 			clone.Size = d.Size * VM_SCALE
-			local rawRel = gripLocalCF:ToObjectSpace(d.CFrame)
 			local scaledRel = CFrame.new(rawRel.Position * VM_SCALE) * rawRel.Rotation
 			clone.Parent = model
 			table.insert(vmParts, {part = clone, rel = scaledRel})
@@ -3942,8 +3951,16 @@ RunService.RenderStepped:Connect(function(dt)
 		swingPendingClick = false
 	end
 	local canMine = (phase == "MINING" and (role == "CHEATER" or role == "DIGGER") and hrp ~= nil and not cutsceneActive and not uiModalOpen)
-	local showFirstPersonPickaxe = (forceFirstPerson and not uiModalOpen and hrp ~= nil)
-	updateFirstPersonPickaxeViewModel(dt, showFirstPersonPickaxe, char, hum, hrp, canMine)
+	local camNow = Workspace.CurrentCamera
+	local headPart = char and char:FindFirstChild("Head")
+	local isZoomedFirstPersonHoldingPick = (not forceFirstPerson)
+		and camNow ~= nil
+		and headPart ~= nil
+		and headPart:IsA("BasePart")
+		and (camNow.CFrame.Position - headPart.Position).Magnitude < 1.25
+		and char:FindFirstChildWhichIsA("Tool") ~= nil
+	local showFirstPersonPickaxe = ((forceFirstPerson or isZoomedFirstPersonHoldingPick) and not uiModalOpen and hrp ~= nil)
+	updateFirstPersonPickaxeViewModel(dt, showFirstPersonPickaxe, char, hum, hrp, canMine or isZoomedFirstPersonHoldingPick)
 
 	-- Keep Camera FOV smoothly matched to user Settings (when not in intro cutscene)
 	if not cutsceneActive then
