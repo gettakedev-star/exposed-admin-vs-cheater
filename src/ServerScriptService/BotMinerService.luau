@@ -292,7 +292,7 @@ function BotMinerService.SpawnBots(count: number, needBotCheater: boolean, spawn
 						end
 						local dmg = usedFastMine and 5.5 or 2.0
 						local res = VoxelMineService.DamageBlock(tx, ty, tz, dmg)
-						if res and res.broke and onBotMineCallback then
+						if res and onBotMineCallback then
 							onBotMineCallback(bot, res, usedFastMine)
 						end
 						-- Also clear head-height block above if mining horizontally so bot tunnel is 2-high
@@ -307,7 +307,7 @@ function BotMinerService.SpawnBots(count: number, needBotCheater: boolean, spawn
 						local alt = VoxelMineService.FindAdjacentSolid(gx, gy, gz, preferDir)
 						if alt then
 							local res = VoxelMineService.DamageBlock(alt.gx, alt.gy, alt.gz, usedFastMine and 5.5 or 2.0)
-							if res and res.broke and onBotMineCallback then
+							if res and onBotMineCallback then
 								onBotMineCallback(bot, res, usedFastMine)
 							end
 						else
@@ -392,5 +392,4 @@ function BotMinerService.CastBotJuryVotes(suspectId: string, evidence: any, cast
 end
 
 return BotMinerService
-
 

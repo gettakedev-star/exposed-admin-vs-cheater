@@ -10,7 +10,7 @@ GameConfig.MINE_ORIGIN = Vector3.new(-124, -156, -124)
 
 -- Round Timings & Win Conditions
 GameConfig.INTERMISSION_TIME = 12
-GameConfig.ROUND_TIME = 180
+GameConfig.ROUND_TIME = 600 -- 10 minute round limit
 GameConfig.TRIAL_TIME = 18
 GameConfig.ROUND_END_TIME = 7
 GameConfig.ADMIN_MAX_STRIKES = 2
@@ -23,8 +23,8 @@ GameConfig.BAIT_VEIN_MIN = 4
 GameConfig.BAIT_VEIN_MAX = 6
 
 -- Shared Team Quotas (Separate for Diggers vs Cheaters, dynamically scaled by active player counts & hidden from Admin!)
-GameConfig.CHEATER_QUOTA_PER_HUMAN = 2000
-GameConfig.CHEATER_QUOTA_PER_BOT = 1500
+GameConfig.CHEATER_QUOTA_PER_HUMAN = 1000
+GameConfig.CHEATER_QUOTA_PER_BOT = 750
 GameConfig.DIGGER_QUOTA_PER_HUMAN = 800
 GameConfig.DIGGER_QUOTA_PER_BOT = 420
 -- Legacy fallback constants
@@ -33,7 +33,8 @@ GameConfig.DIGGER_QUOTA = GameConfig.DIGGER_QUOTA_PER_HUMAN
 GameConfig.DIGGER_QUOTA_BONUS = 200
 GameConfig.INVENTORY_MAX_SLOTS = 5 -- Base ores a miner can carry before depositing at the Shredder
 GameConfig.INVENTORY_UPGRADED_SLOTS = 8 -- Expanded slots after buying Bigger Ore Bag for the current round
-GameConfig.MIN_TOTAL_MINERS = 4 -- Bots backfill up to 4 miners so solo & small servers feel alive!
+GameConfig.MIN_TOTAL_MINERS = 0 -- No bots: matches run exclusively with real players
+GameConfig.MIN_PLAYERS_TO_START = 3 -- Minimum 3 players in the Lobby Play Zone to start a round
 GameConfig.MAX_ROUND_PLAYERS = 10 -- Max players selected from the Lobby Queue Zone for a single match
 GameConfig.QUEUE_ZONE_CENTER = Vector3.new(0, 38.0, 2.0)
 GameConfig.QUEUE_ZONE_HALF_SIZE = Vector3.new(7.0, 10.0, 7.0) -- 14x14 stud glowing Play Zone pad in Lobby center!
@@ -207,13 +208,124 @@ GameConfig.BLOCKS = {
 	},
 }
 
--- Persistent Lobby Shop Catalog (Cosmetics & Admin Ban Hammers ONLY — Pickaxe upgrades are match-local at the Mine Trader!)
+-- Rarity Palette for Shop Cosmetics & Cases
+GameConfig.RARITY_COLORS = {
+	COMMON    = Color3.fromRGB(168, 174, 188),
+	UNCOMMON  = Color3.fromRGB(68, 232, 116),
+	RARE      = Color3.fromRGB(58, 234, 255),
+	EPIC      = Color3.fromRGB(198, 92, 255),
+	LEGENDARY = Color3.fromRGB(255, 202, 48),
+	MYTHIC    = Color3.fromRGB(255, 72, 82),
+}
+
+-- Persistent Lobby Shop Catalog (Trails/Auras, 3D Blocky Hats & Custom 3D Admin Ban Hammers!)
+-- Source: "FREE" | "COINS" | "CASE" | "ROBUX"
 GameConfig.SHOP_ITEMS = {
-	{Id = "CyanTrail",      Name = "Diamond Aura",     Category = "Trail",  Price = 200, Color = Color3.fromRGB(48, 238, 255)},
-	{Id = "GoldTrail",      Name = "Royal Gold Trail", Category = "Trail",  Price = 400, Color = Color3.fromRGB(255, 206, 56)},
-	{Id = "HackerTrail",    Name = "Matrix Neon",      Category = "Trail",  Price = 650, Color = Color3.fromRGB(70, 255, 110)},
-	{Id = "BanHammer",      Name = "Classic Hammer",   Category = "Hammer", Price = 0,   Color = Color3.fromRGB(225, 55, 65)},
-	{Id = "CyberBanHammer", Name = "Cyber Hammer",     Category = "Hammer", Price = 750, Color = Color3.fromRGB(220, 50, 255)},
+	-- 1. TRAILS & PARTICLE AURAS
+	{Id = "CyanTrail",          Name = "Diamond Aura",        Category = "Trail",  Rarity = "UNCOMMON",  Source = "COINS", Price = 200,  Color = Color3.fromRGB(48, 238, 255),  Desc = "Clean diamond-cyan light ribbon"},
+	{Id = "GoldTrail",          Name = "Royal Gold Trail",    Category = "Trail",  Rarity = "RARE",      Source = "COINS", Price = 400,  Color = Color3.fromRGB(255, 206, 56),  Desc = "Gleaming golden bullion trail"},
+	{Id = "HackerTrail",        Name = "Matrix Neon",         Category = "Trail",  Rarity = "EPIC",      Source = "COINS", Price = 650,  Color = Color3.fromRGB(70, 255, 110),  ParticleKind = "MatrixBits",     Desc = "Hacker neon ribbon + glitch pixels"},
+	{Id = "RedstoneSparkTrail", Name = "Redstone Circuit",    Category = "Trail",  Rarity = "UNCOMMON",  Source = "CASE",  Price = 0,    Color = Color3.fromRGB(242, 48, 58),   ParticleKind = "RedstoneSparks", CaseName = "Hacker Case",   Desc = "Powered redstone dust & sparks"},
+	{Id = "EmeraldTradeAura",   Name = "Emerald Trader Aura", Category = "Trail",  Rarity = "RARE",      Source = "CASE",  Price = 0,    Color = Color3.fromRGB(46, 232, 102),  ParticleKind = "EmeraldGems",    CaseName = "Hacker Case",   Desc = "Villager emerald gems & aura"},
+	{Id = "BaitDiamondAura",    Name = "Bait Mirage Aura",    Category = "Trail",  Rarity = "EPIC",      Source = "CASE",  Price = 0,    Color = Color3.fromRGB(64, 240, 255),  SecondaryColor = Color3.fromRGB(192, 84, 255), ParticleKind = "DiamondGlint", CaseName = "Tribunal Case", Desc = "Cyan-violet Admin bait shimmer"},
+	{Id = "LavaAbyssAura",      Name = "Court Lava Embers",   Category = "Trail",  Rarity = "LEGENDARY", Source = "CASE",  Price = 0,    Color = Color3.fromRGB(255, 106, 24),  SecondaryColor = Color3.fromRGB(255, 214, 68), ParticleKind = "LavaEmbers",   CaseName = "Tribunal Case", Desc = "Molten Tribunal pit embers"},
+	{Id = "XRayPhantomAura",    Name = "Ghost X-Ray Shroud",  Category = "Trail",  Rarity = "EPIC",      Source = "ROBUX", Price = 0,    RobuxPrice = 69,  ProductKey = "Cosmetic_XRayPhantomAura",  Color = Color3.fromRGB(92, 246, 255),  SecondaryColor = Color3.fromRGB(168, 76, 255), ParticleKind = "XRayCubes",    Desc = "Phantom wireframe X-Ray cubes"},
+	{Id = "CommandBlockAura",   Name = "OP Command Aura",     Category = "Trail",  Rarity = "MYTHIC",    Source = "ROBUX", Price = 0,    RobuxPrice = 89,  ProductKey = "Cosmetic_CommandBlockAura", Color = Color3.fromRGB(255, 158, 56),  SecondaryColor = Color3.fromRGB(72, 244, 255), ParticleKind = "CommandRunes", Desc = "Server OP command-block aura"},
+
+	-- 2. 3D BLOCKY HATS & HEADGEAR (Auto-hidden in 1st-person mining so vision stays 100% clear!)
+	{Id = "MinerHardhat",   Name = "Digger Hardhat",      Category = "Hat", Rarity = "UNCOMMON",  Source = "COINS", Price = 300, Color = Color3.fromRGB(255, 204, 46),  Desc = "Blocky gold helmet + mini lamp"},
+	{Id = "XRayVisor",      Name = "X-Ray Goggles",       Category = "Hat", Rarity = "UNCOMMON",  Source = "CASE",  Price = 0,   Color = Color3.fromRGB(64, 255, 156),  CaseName = "Hacker Case",   Desc = "Glowing dual-lens X-Ray visor"},
+	{Id = "DiamondHelmet",  Name = "Diamond Voxel Helm",  Category = "Hat", Rarity = "RARE",      Source = "CASE",  Price = 0,   Color = Color3.fromRGB(58, 238, 255),  CaseName = "Hacker Case",   Desc = "Iconic blocky diamond armor helm"},
+	{Id = "SuspectHalo",    Name = "Innocent Halo",       Category = "Hat", Rarity = "RARE",      Source = "CASE",  Price = 0,   Color = Color3.fromRGB(255, 228, 92),  CaseName = "Tribunal Case", Desc = "'Totally innocent!' floating halo"},
+	{Id = "GlitchHorns",    Name = "Exploit Glitch Horns",Category = "Hat", Rarity = "EPIC",      Source = "CASE",  Price = 0,   Color = Color3.fromRGB(196, 78, 255),  CaseName = "Hacker Case",   Desc = "Obsidian & neon-violet hacker horns"},
+	{Id = "AdminCrown",     Name = "Supreme Judge Crown", Category = "Hat", Rarity = "MYTHIC",    Source = "CASE",  Price = 0,   Color = Color3.fromRGB(255, 196, 42),  CaseName = "Tribunal Case", Desc = "Royal gold & ruby Tribunal crown"},
+	{Id = "VoidWardenHelm", Name = "Warden Deep Crown",   Category = "Hat", Rarity = "LEGENDARY", Source = "ROBUX", Price = 0,   RobuxPrice = 79, ProductKey = "Cosmetic_VoidWardenHelm", Color = Color3.fromRGB(38, 222, 236), Desc = "Deep-Dark sculk horns & core"},
+
+	-- 3. CUSTOM 3D ADMIN BAN HAMMERS
+	{Id = "BanHammer",              Name = "Classic Hammer",     Category = "Hammer", Rarity = "COMMON",    Source = "FREE",  Price = 0,   Color = Color3.fromRGB(225, 55, 65),  Desc = "Standard issue Admin Ban Hammer"},
+	{Id = "CyberBanHammer",         Name = "Cyber Hammer",       Category = "Hammer", Rarity = "RARE",      Source = "COINS", Price = 750, Color = Color3.fromRGB(220, 50, 255), Desc = "Neon cyan & magenta warhammer"},
+	{Id = "GavelOfJustice",         Name = "Supreme Gold Gavel", Category = "Hammer", Rarity = "RARE",      Source = "CASE",  Price = 0,   Color = Color3.fromRGB(255, 206, 54), CaseName = "Tribunal Case", Desc = "High Judge oak & solid-gold gavel"},
+	{Id = "GlitchBreaker",          Name = "404 Glitch Mallet",  Category = "Hammer", Rarity = "LEGENDARY", Source = "CASE",  Price = 0,   Color = Color3.fromRGB(76, 255, 132), CaseName = "Hacker Case",   Desc = "Matrix exploit-crusher warhammer"},
+	{Id = "MagmaExecutioner",       Name = "Lava Executioner",   Category = "Hammer", Rarity = "LEGENDARY", Source = "CASE",  Price = 0,   Color = Color3.fromRGB(255, 98, 24),  CaseName = "Tribunal Case", Desc = "Forged in the Courtroom Lava Pit"},
+	{Id = "EmeraldSovereignHammer", Name = "Villager Sovereign", Category = "Hammer", Rarity = "LEGENDARY", Source = "ROBUX", Price = 0,   RobuxPrice = 99,  ProductKey = "Cosmetic_EmeraldSovereignHammer", Color = Color3.fromRGB(48, 236, 108), Desc = "Faceted emerald & gold warhammer"},
+	{Id = "VoidScytheHammer",       Name = "Admin Banisher 9000",Category = "Hammer", Rarity = "MYTHIC",    Source = "ROBUX", Price = 0,   RobuxPrice = 129, ProductKey = "Cosmetic_VoidScytheHammer",       Color = Color3.fromRGB(255, 58, 72),  Desc = "OP command-core Admin Warhammer"},
+}
+
+-- 100% Guaranteed Next-Round Role Passes (Developer Products — repeatable, saved in profile until consumed in a match!)
+GameConfig.ROLE_PASSES = {
+	{
+		Id = "GuaranteedAdmin",
+		Role = "ADMIN",
+		Name = "100% Admin Pass",
+		RobuxPrice = 39,
+		ProductKey = "Role_GuaranteedAdmin",
+		Color = Color3.fromRGB(255, 76, 82),
+		Sprite = "CROWN",
+		Desc = "100% guaranteed ADMIN next round! Token stays saved until used.",
+	},
+	{
+		Id = "GuaranteedCheater",
+		Role = "CHEATER",
+		Name = "100% Cheater Pass",
+		RobuxPrice = 35,
+		ProductKey = "Role_GuaranteedCheater",
+		Color = Color3.fromRGB(198, 86, 255),
+		Sprite = "SKULL",
+		Desc = "100% guaranteed CHEATER next round! Token stays saved until used.",
+	},
+}
+
+-- Themed Cosmetic Cases / Crates (Purchasable with Robux OR earned Coins; Base weights sum to exact 100%!)
+GameConfig.COSMETIC_CASES = {
+	{
+		Id = "HackerCase",
+		Name = "Hacker & Miner Case",
+		RobuxPrice = 49,
+		CoinPrice = 550,
+		DuplicateCoins = 350,
+		ProductKey = "Case_Hacker",
+		Color = Color3.fromRGB(70, 245, 130),
+		Desc = "X-Ray Goggles, Diamond Helm, Glitch Horns & 404 Glitch Mallet!",
+		Drops = {
+			{ItemId = "RedstoneSparkTrail", Weight = 30},
+			{ItemId = "XRayVisor",          Weight = 28},
+			{ItemId = "DiamondHelmet",      Weight = 18},
+			{ItemId = "EmeraldTradeAura",   Weight = 12},
+			{ItemId = "GlitchHorns",        Weight = 8},
+			{ItemId = "GlitchBreaker",      Weight = 4},
+		},
+	},
+	{
+		Id = "TribunalCase",
+		Name = "Supreme Tribunal Case",
+		RobuxPrice = 99,
+		CoinPrice = 1100,
+		DuplicateCoins = 750,
+		ProductKey = "Case_Tribunal",
+		Color = Color3.fromRGB(255, 198, 48),
+		Desc = "Innocent Halo, Gold Gavel, Lava Embers, Lava Hammer & Admin Crown!",
+		Drops = {
+			{ItemId = "SuspectHalo",      Weight = 32},
+			{ItemId = "GavelOfJustice",   Weight = 26},
+			{ItemId = "BaitDiamondAura",  Weight = 20},
+			{ItemId = "LavaAbyssAura",    Weight = 12},
+			{ItemId = "MagmaExecutioner", Weight = 6},
+			{ItemId = "AdminCrown",       Weight = 4},
+		},
+	},
+}
+
+-- Centralized Roblox Developer Product Registry (Replace ProductId = 0 with live Creator Hub Developer Product IDs!)
+GameConfig.ROBUX_PRODUCTS = {
+	Role_GuaranteedAdmin            = {ProductId = 0, RobuxPrice = 39,  Kind = "ROLE",     TargetId = "ADMIN",                  Name = "100% Admin Pass"},
+	Role_GuaranteedCheater          = {ProductId = 0, RobuxPrice = 35,  Kind = "ROLE",     TargetId = "CHEATER",                Name = "100% Cheater Pass"},
+	Case_Hacker                     = {ProductId = 0, RobuxPrice = 49,  Kind = "CASE",     TargetId = "HackerCase",             Name = "Hacker & Miner Case"},
+	Case_Tribunal                   = {ProductId = 0, RobuxPrice = 99,  Kind = "CASE",     TargetId = "TribunalCase",           Name = "Supreme Tribunal Case"},
+	Cosmetic_XRayPhantomAura        = {ProductId = 0, RobuxPrice = 69,  Kind = "COSMETIC", TargetId = "XRayPhantomAura",        Name = "Ghost X-Ray Shroud"},
+	Cosmetic_VoidWardenHelm         = {ProductId = 0, RobuxPrice = 79,  Kind = "COSMETIC", TargetId = "VoidWardenHelm",         Name = "Warden Deep Crown"},
+	Cosmetic_CommandBlockAura       = {ProductId = 0, RobuxPrice = 89,  Kind = "COSMETIC", TargetId = "CommandBlockAura",       Name = "OP Command Aura"},
+	Cosmetic_EmeraldSovereignHammer = {ProductId = 0, RobuxPrice = 99,  Kind = "COSMETIC", TargetId = "EmeraldSovereignHammer", Name = "Villager Sovereign Hammer"},
+	Cosmetic_VoidScytheHammer       = {ProductId = 0, RobuxPrice = 129, Kind = "COSMETIC", TargetId = "VoidScytheHammer",       Name = "Admin Banisher 9000"},
 }
 
 -- Match-Local Mine Trader Upgrades (Bought with Match Gold inside the Central Room; RESET every round!)
@@ -312,6 +424,60 @@ function GameConfig.GetShopItem(itemId: string)
 	return nil
 end
 
+function GameConfig.GetCosmeticCase(caseId: string)
+	for _, c in ipairs(GameConfig.COSMETIC_CASES) do
+		if c.Id == caseId then
+			return c
+		end
+	end
+	return nil
+end
+
+function GameConfig.GetProductByRobuxId(productId: number)
+	if type(productId) ~= "number" or productId <= 0 then
+		return nil, nil
+	end
+	for key, prod in pairs(GameConfig.ROBUX_PRODUCTS) do
+		if prod.ProductId == productId then
+			return key, prod
+		end
+	end
+	return nil, nil
+end
+
+-- Computes up-to-date numerical % odds summing to 100% (prioritizes unowned items so players never get 0-value rolls!)
+function GameConfig.ComputeCaseOdds(caseId: string, ownedMap: {[string]: boolean}?)
+	local caseDef = GameConfig.GetCosmeticCase(caseId)
+	if not caseDef then
+		return {}, true
+	end
+	local owned = ownedMap or {}
+	local unownedWeight = 0
+	local totalWeight = 0
+	for _, d in ipairs(caseDef.Drops) do
+		totalWeight += d.Weight
+		if not owned[d.ItemId] then
+			unownedWeight += d.Weight
+		end
+	end
+	local allOwned = (unownedWeight <= 0)
+	local denom = allOwned and math.max(1, totalWeight) or unownedWeight
+	local out = {}
+	for _, d in ipairs(caseDef.Drops) do
+		local isOwned = (owned[d.ItemId] == true)
+		local activeWeight = (allOwned or not isOwned) and d.Weight or 0
+		local pct = (activeWeight / denom) * 100
+		table.insert(out, {
+			ItemId = d.ItemId,
+			BaseWeight = d.Weight,
+			ActiveWeight = activeWeight,
+			Percent = pct,
+			Owned = isOwned,
+		})
+	end
+	return out, allOwned
+end
+
 function GameConfig.GetRoundUpgrade(upgradeId: string)
 	for _, upg in ipairs(GameConfig.ROUND_UPGRADES) do
 		if upg.Id == upgradeId then
@@ -328,11 +494,8 @@ function GameConfig.GetPickaxePower(pickaxeId: string?): number
 	return 1.0
 end
 
-function GameConfig.GetCheaterCount(totalMiners: number): number
-	if totalMiners >= 6 then
-		return 2
-	end
-	return 1
+function GameConfig.GetCheaterCount(_totalMiners: number): number
+	return 1 -- Strictly 1 Cheater and 1 Admin per round; all remaining players are Diggers
 end
 
 function GameConfig.ComputeDiggerTeamQuota(humanDiggers: number, botDiggers: number): number

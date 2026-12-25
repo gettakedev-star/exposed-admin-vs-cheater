@@ -834,12 +834,13 @@ function VoxelMineService.GenerateMine()
 		end
 	end
 
-	scatterZonedVeins("Coal",    215, 11, GY - 2, 3, 5, allowCoal)
-	scatterZonedVeins("Iron",    190, 4,  GY - 3, 2, 4, allowIron)
-	scatterZonedVeins("Gold",    52,  3,  20,     2, 3, allowGoldBuried)
-	scatterZonedVeins("Gold",    18,  3,  13,     1, 2, allowGoldDeepCave)
-	scatterZonedVeins("Diamond", 15,  2,  11,     1, 3, allowDiamondBuried)
-	scatterZonedVeins("Emerald", 8,   2,  10,     1, 2, allowEmeraldBuried)
+	-- +20% ore spawn rate across all ore tiers
+	scatterZonedVeins("Coal",    258, 11, GY - 2, 3, 5, allowCoal)
+	scatterZonedVeins("Iron",    228, 4,  GY - 3, 2, 4, allowIron)
+	scatterZonedVeins("Gold",    62,  3,  20,     2, 3, allowGoldBuried)
+	scatterZonedVeins("Gold",    22,  3,  13,     1, 2, allowGoldDeepCave)
+	scatterZonedVeins("Diamond", 18,  2,  11,     1, 3, allowDiamondBuried)
+	scatterZonedVeins("Emerald", 10,  2,  10,     1, 2, allowEmeraldBuried)
 
 	-- 5. Instantiate ONLY surface-exposed voxel blocks (fast & lag-free; buried Diamonds stay hidden until mined into!)
 	local created = 0

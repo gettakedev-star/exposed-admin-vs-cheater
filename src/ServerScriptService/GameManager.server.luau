@@ -4,6 +4,8 @@ local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local Workspace = game:GetService("Workspace")
 local DataStoreService = game:GetService("DataStoreService")
 local RunService = game:GetService("RunService")
+local MarketplaceService = game:GetService("MarketplaceService")
+local PolicyService = game:GetService("PolicyService")
 
 local GameConfig = require(ReplicatedStorage.Modules:WaitForChild("GameConfig"))
 local ToonyVisualsService = require(script.Parent:WaitForChild("ToonyVisualsService"))
@@ -33,11 +35,22 @@ local ProfileSync          = Remotes:WaitForChild("ProfileSync")
 local RolePrefRequest      = Remotes:WaitForChild("RolePrefRequest")
 local PlaySFX              = Remotes:WaitForChild("PlaySFX")
 
--- DataStore (uses Player.UserId key; gracefully falls back in unpublished local Studio places)
+local CaseRollResult = Remotes:FindFirstChild("CaseRollResult")
+if not CaseRollResult then
+	CaseRollResult = Instance.new("RemoteEvent")
+	CaseRollResult.Name = "CaseRollResult"
+	CaseRollResult.Parent = Remotes
+end
+
+-- DataStores (uses Player.UserId key with RTBF userIds metadata; gracefully falls back in unpublished local Studio places)
 local profileStore = nil
+local receiptStore = nil
 pcall(function()
 	profileStore = DataStoreService:GetDataStore("ExposedGameProfiles_v1")
+	receiptStore = DataStoreService:GetDataStore("ExposedPurchaseReceipts_v1")
 end)
+local processedReceiptsCache: {[string]: boolean} = {}
+local paidRandomRestricted: {[Player]: boolean} = {}
 
 type PlayerProfile = {
 	Coins: number,
@@ -45,6 +58,10 @@ type PlayerProfile = {
 	Owned: {[string]: boolean},
 	EquippedTrail: string,
 	EquippedHammer: string,
+	EquippedHat: string,
+	RoleTokens: {[string]: number},
+	ActiveGuaranteedRole: string,
+	GuaranteedRoleActivatedAt: number,
 }
 
 type Actor = {
@@ -134,6 +151,7 @@ local trialSuspectId: string? = nil
 local trialVotes: {[string]: string} = {} -- voterKey -> "GUILTY" | "INNOCENT"
 local trialTriggered = false
 local trialResolved = false
+local trialFinished = false
 local roundWinner: string? = nil -- "ADMIN_TEAM" | "CHEATER"
 local roundWinReason = ""
 
@@ -149,6 +167,13 @@ local function defaultProfile(): PlayerProfile
 		},
 		EquippedTrail = "",
 		EquippedHammer = "BanHammer",
+		EquippedHat = "",
+		RoleTokens = {
+			ADMIN = 0,
+			CHEATER = 0,
+		},
+		ActiveGuaranteedRole = "",
+		GuaranteedRoleActivatedAt = 0,
 	}
 end
 
@@ -179,25 +204,100 @@ local function syncProfile(player: Player)
 		Owned = prof.Owned,
 		EquippedTrail = prof.EquippedTrail,
 		EquippedHammer = prof.EquippedHammer,
+		EquippedHat = prof.EquippedHat or "",
+		RoleTokens = {
+			ADMIN = math.max(0, math.floor((prof.RoleTokens and prof.RoleTokens.ADMIN) or 0)),
+			CHEATER = math.max(0, math.floor((prof.RoleTokens and prof.RoleTokens.CHEATER) or 0)),
+		},
+		ActiveGuaranteedRole = prof.ActiveGuaranteedRole or "",
 		RolePref = rolePrefs[player] or "AUTO",
+		PaidRandomRestricted = (paidRandomRestricted[player] == true),
+		IsStudio = RunService:IsStudio(),
 	})
+end
+
+local PARTICLE_PRESETS: {[string]: {c1: Color3, c2: Color3, rate: number, size0: number, speed: NumberRange}} = {
+	MatrixBits     = {c1 = Color3.fromRGB(90, 255, 130),  c2 = Color3.fromRGB(26, 168, 72),   rate = 12, size0 = 0.24, speed = NumberRange.new(1.5, 3.4)},
+	RedstoneSparks = {c1 = Color3.fromRGB(255, 92, 98),   c2 = Color3.fromRGB(178, 18, 28),   rate = 14, size0 = 0.22, speed = NumberRange.new(1.8, 3.8)},
+	EmeraldGems    = {c1 = Color3.fromRGB(142, 255, 178), c2 = Color3.fromRGB(36, 198, 86),   rate = 11, size0 = 0.28, speed = NumberRange.new(1.2, 2.8)},
+	DiamondGlint   = {c1 = Color3.fromRGB(110, 248, 255), c2 = Color3.fromRGB(196, 88, 255),  rate = 14, size0 = 0.26, speed = NumberRange.new(1.5, 3.2)},
+	LavaEmbers     = {c1 = Color3.fromRGB(255, 228, 92),  c2 = Color3.fromRGB(255, 76, 18),   rate = 16, size0 = 0.28, speed = NumberRange.new(2.4, 4.8)},
+	XRayCubes      = {c1 = Color3.fromRGB(96, 252, 255),  c2 = Color3.fromRGB(172, 78, 255),  rate = 15, size0 = 0.30, speed = NumberRange.new(1.4, 3.0)},
+	CommandRunes   = {c1 = Color3.fromRGB(255, 184, 68),  c2 = Color3.fromRGB(72, 246, 255),  rate = 18, size0 = 0.32, speed = NumberRange.new(1.8, 3.8)},
+}
+
+local function applyCosmeticHat(player: Player)
+	local prof = profiles[player]
+	local char = player.Character
+	if not prof or not char then return end
+	local head = char:FindFirstChild("Head")
+	if not head or not head:IsA("BasePart") then return end
+
+	for _, c in char:GetChildren() do
+		if c.Name == "EquippedCustomHat" then
+			c:Destroy()
+		end
+	end
+
+	local hatId = prof.EquippedHat or ""
+	if hatId == "" or not prof.Owned[hatId] then return end
+
+	local acc = ToonyVisualsService.BuildCosmeticHatAccessory(hatId)
+	if not acc then return end
+	local handle = acc:FindFirstChild("Handle")
+	if not handle or not handle:IsA("BasePart") then
+		acc:Destroy()
+		return
+	end
+
+	handle.CFrame = head.CFrame
+	acc.Parent = char
+	-- Remove any auto-weld created by Humanoid and lock Handle 1:1 to Head center via C0/C1 Weld!
+	for _, ch in ipairs(handle:GetChildren()) do
+		if ch:IsA("Weld") or ch:IsA("WeldConstraint") then
+			if ch.Part0 == head or ch.Part1 == head then
+				ch:Destroy()
+			end
+		end
+	end
+	local w = Instance.new("Weld")
+	w.Name = "AccessoryWeld"
+	w.Part0 = head
+	w.Part1 = handle
+	w.C0 = CFrame.identity
+	w.C1 = CFrame.identity
+	w.Parent = handle
+
+	if char:GetAttribute("AdminVanished") == true then
+		for _, d in acc:GetDescendants() do
+			if d:IsA("BasePart") then
+				d.Transparency = 1
+			elseif d:IsA("ParticleEmitter") or d:IsA("PointLight") then
+				d.Enabled = false
+			end
+		end
+	end
 end
 
 local function applyCosmeticTrail(player: Player)
 	local prof = profiles[player]
 	local char = player.Character
 	if not prof or not char then return end
+	applyCosmeticHat(player)
+
 	local hrp = char:FindFirstChild("HumanoidRootPart")
 	if not hrp then return end
 
 	for _, c in hrp:GetChildren() do
-		if c.Name == "CosmeticTrail" or c.Name == "TrailAtt0" or c.Name == "TrailAtt1" then
+		if c.Name == "CosmeticTrail" or c.Name == "CosmeticParticles" or c.Name == "TrailAtt0" or c.Name == "TrailAtt1" then
 			c:Destroy()
 		end
 	end
 	if prof.EquippedTrail == "" then return end
 	local item = GameConfig.GetShopItem(prof.EquippedTrail)
 	if not item then return end
+
+	local isVanished = (char:GetAttribute("AdminVanished") == true)
 
 	local a0 = Instance.new("Attachment")
 	a0.Name = "TrailAtt0"
@@ -213,14 +313,51 @@ local function applyCosmeticTrail(player: Player)
 	tr.Name = "CosmeticTrail"
 	tr.Attachment0 = a0
 	tr.Attachment1 = a1
-	tr.Lifetime = 0.45
-	tr.LightEmission = 0.8
-	tr.Color = ColorSequence.new(item.Color)
-	tr.Transparency = NumberSequence.new({NumberSequenceKeypoint.new(0, 0.15), NumberSequenceKeypoint.new(1, 1)})
+	tr.Lifetime = 0.48
+	tr.LightEmission = 0.85
+	tr.Color = item.SecondaryColor
+		and ColorSequence.new(item.Color, item.SecondaryColor)
+		or ColorSequence.new(item.Color)
+	tr.Transparency = NumberSequence.new({NumberSequenceKeypoint.new(0, 0.14), NumberSequenceKeypoint.new(1, 1)})
+	tr.Enabled = not isVanished
 	tr.Parent = hrp
+
+	local pSpec = item.ParticleKind and PARTICLE_PRESETS[item.ParticleKind]
+	if pSpec then
+		local pe = Instance.new("ParticleEmitter")
+		pe.Name = "CosmeticParticles"
+		pe.Color = ColorSequence.new(pSpec.c1, pSpec.c2)
+		pe.LightEmission = 0.9
+		pe.Size = NumberSequence.new({
+			NumberSequenceKeypoint.new(0, pSpec.size0),
+			NumberSequenceKeypoint.new(0.7, pSpec.size0 * 0.65),
+			NumberSequenceKeypoint.new(1, 0),
+		})
+		pe.Transparency = NumberSequence.new({
+			NumberSequenceKeypoint.new(0, 0.12),
+			NumberSequenceKeypoint.new(0.75, 0.35),
+			NumberSequenceKeypoint.new(1, 1),
+		})
+		pe.Lifetime = NumberRange.new(0.75, 1.35)
+		pe.Rate = pSpec.rate
+		pe.Speed = pSpec.speed
+		pe.SpreadAngle = Vector2.new(180, 180)
+		pe.Enabled = not isVanished
+		pe.Parent = hrp
+	end
 end
 
 local function loadProfile(player: Player)
+	-- Query per-user PolicyService regulations for paid random items (lootboxes/cases)
+	local restricted = false
+	local polOk, polInfo = pcall(function()
+		return PolicyService:GetPolicyInfoForPlayerAsync(player)
+	end)
+	if polOk and type(polInfo) == "table" and polInfo.ArePaidRandomItemsRestricted == true then
+		restricted = true
+	end
+	paidRandomRestricted[player] = restricted
+
 	local prof = defaultProfile()
 	if profileStore then
 		local ok, saved = pcall(function()
@@ -242,6 +379,20 @@ local function loadProfile(player: Player)
 			if type(saved.EquippedHammer) == "string" and prof.Owned[saved.EquippedHammer] then
 				prof.EquippedHammer = saved.EquippedHammer
 			end
+			if type(saved.EquippedHat) == "string" and (saved.EquippedHat == "" or prof.Owned[saved.EquippedHat]) then
+				prof.EquippedHat = saved.EquippedHat
+			end
+			if type(saved.RoleTokens) == "table" then
+				prof.RoleTokens.ADMIN = math.max(0, math.floor(tonumber(saved.RoleTokens.ADMIN) or 0))
+				prof.RoleTokens.CHEATER = math.max(0, math.floor(tonumber(saved.RoleTokens.CHEATER) or 0))
+			end
+			if saved.ActiveGuaranteedRole == "ADMIN" and prof.RoleTokens.ADMIN > 0 then
+				prof.ActiveGuaranteedRole = "ADMIN"
+				prof.GuaranteedRoleActivatedAt = os.clock()
+			elseif saved.ActiveGuaranteedRole == "CHEATER" and prof.RoleTokens.CHEATER > 0 then
+				prof.ActiveGuaranteedRole = "CHEATER"
+				prof.GuaranteedRoleActivatedAt = os.clock()
+			end
 		end
 	end
 	profiles[player] = prof
@@ -261,7 +412,10 @@ local function saveProfile(player: Player)
 			Owned = prof.Owned,
 			EquippedTrail = prof.EquippedTrail,
 			EquippedHammer = prof.EquippedHammer,
-		})
+			EquippedHat = prof.EquippedHat or "",
+			RoleTokens = prof.RoleTokens,
+			ActiveGuaranteedRole = prof.ActiveGuaranteedRole or "",
+		}, {player.UserId})
 	end)
 end
 
@@ -303,7 +457,8 @@ local function setCharacterVanished(player: Player, vanished: boolean)
 			if desc.Name == "HumanoidRootPart" then
 				desc.Transparency = 1
 			else
-				desc.Transparency = vanished and 1 or 0
+				local origT = desc:GetAttribute("OrigTrans")
+				desc.Transparency = vanished and 1 or (type(origT) == "number" and origT or 0)
 			end
 			if vanished then
 				desc.CanCollide = false
@@ -312,6 +467,8 @@ local function setCharacterVanished(player: Player, vanished: boolean)
 			end
 		elseif desc:IsA("Decal") or desc:IsA("Texture") then
 			desc.Transparency = vanished and 1 or 0
+		elseif desc:IsA("Trail") or desc:IsA("ParticleEmitter") or desc:IsA("PointLight") then
+			desc.Enabled = not vanished
 		end
 	end
 end
@@ -487,8 +644,10 @@ local function updateLobbyQueueVisuals()
 	local lobbyFolder = Workspace:FindFirstChild("Lobby")
 	if not lobbyFolder then return end
 
+	local minP = GameConfig.MIN_PLAYERS_TO_START or 3
 	local maxP = GameConfig.MAX_ROUND_PLAYERS or 10
 	local count = #queuedPlayers
+	local hasEnough = (count >= minP)
 	local isFull = (count >= maxP)
 	local isIntermission = (currentPhase == "INTERMISSION")
 
@@ -497,8 +656,10 @@ local function updateLobbyQueueVisuals()
 		accentCol = Color3.fromRGB(214, 152, 54)
 	elseif isFull then
 		accentCol = Color3.fromRGB(206, 74, 78)
-	elseif count > 0 and phaseTimer <= 4 then
+	elseif hasEnough and phaseTimer <= 4 then
 		accentCol = Color3.fromRGB(72, 184, 212)
+	elseif count > 0 and not hasEnough then
+		accentCol = Color3.fromRGB(224, 174, 58)
 	end
 
 	-- 1. Update 3D QueueBoard 10-Player Roster Screen
@@ -531,8 +692,11 @@ local function updateLobbyQueueVisuals()
 					statusLbl.Text = "ROUND FINISHED — RESETTING LOBBY QUEUE..."
 					statusLbl.TextColor3 = Color3.fromRGB(255, 215, 95)
 				elseif count == 0 then
-					statusLbl.Text = "STEP INTO THE GREEN PLAY ZONE TO JOIN NEXT ROUND!"
+					statusLbl.Text = string.format("STEP INTO THE GREEN PLAY ZONE! NEED AT LEAST %d PLAYERS TO START!", minP)
 					statusLbl.TextColor3 = Color3.fromRGB(210, 234, 248)
+				elseif not hasEnough then
+					statusLbl.Text = string.format("WAITING FOR PLAYERS (%d/%d) — NEED %d MORE TO START!", count, minP, minP - count)
+					statusLbl.TextColor3 = Color3.fromRGB(255, 212, 92)
 				elseif isFull then
 					statusLbl.Text = string.format("QUEUE FULL (%d/%d)! STARTING IN %ds...", count, maxP, math.max(1, math.ceil(phaseTimer)))
 					statusLbl.TextColor3 = Color3.fromRGB(255, 118, 122)
@@ -564,11 +728,9 @@ local function updateLobbyQueueVisuals()
 								nameLbl.TextColor3 = Color3.new(1, 1, 1)
 							end
 							if roleTag and roleTag:IsA("TextLabel") then
-								local pref = rolePrefs[p] or "AUTO"
-								local meta = ROLE_PREF_BADGES[pref] or ROLE_PREF_BADGES.AUTO
 								roleTag.Visible = true
-								roleTag.Text = meta.text
-								roleTag.TextColor3 = meta.col
+								roleTag.Text = "[?] RANDOM"
+								roleTag.TextColor3 = Color3.fromRGB(165, 228, 255)
 							end
 						else
 							slot.BackgroundColor3 = Color3.fromRGB(20, 25, 38)
@@ -609,10 +771,10 @@ local function updateLobbyQueueVisuals()
 				fSub.Text = "MATCH IN PROGRESS\nWAIT FOR NEXT ROUND"
 			elseif isFull then
 				fSub.Text = string.format("QUEUE FULL (%d / %d)\nSTARTING IN %ds", count, maxP, math.max(1, math.ceil(phaseTimer)))
-			elseif count > 0 then
+			elseif hasEnough then
 				fSub.Text = string.format("STARTING IN %ds!\n%d / %d PLAYERS READY", math.max(1, math.ceil(phaseTimer)), count, maxP)
 			else
-				fSub.Text = string.format("STEP IN TO JOIN NEXT ROUND\n0 / %d PLAYERS", maxP)
+				fSub.Text = string.format("NEED %d+ PLAYERS TO START\n%d / %d READY (MAX %d)", minP, count, minP, maxP)
 			end
 		end
 	end
@@ -647,9 +809,13 @@ local function refreshLobbyQueue(allowJoin: boolean): boolean
 					table.insert(queuedPlayers, p)
 					changed = true
 					PlaySFX:FireClient(p, "OreCollect")
+					local minP = GameConfig.MIN_PLAYERS_TO_START or 3
+					local joinMsg = (#queuedPlayers < minP)
+						and string.format("✅ JOINED QUEUE (%d/%d) — Need %d more to start!", #queuedPlayers, minP, minP - #queuedPlayers)
+						or string.format("✅ JOINED NEXT ROUND QUEUE (%d/%d)!", #queuedPlayers, maxP)
 					AdminAlert:FireClient(p, {
 						kind = "QUEUE",
-						text = string.format("✅ JOINED NEXT ROUND QUEUE (%d/%d)!", #queuedPlayers, maxP),
+						text = joinMsg,
 					})
 				elseif (not lastQueueFullToast[p]) or (now - lastQueueFullToast[p]) >= 3.5 then
 					lastQueueFullToast[p] = now
@@ -740,6 +906,7 @@ local function broadcastGameState()
 			rolePref = rolePrefs[p] or "AUTO",
 			inQueue = isPlayerQueued(p),
 			queueCount = #queuedPlayers,
+			minRoundPlayers = GameConfig.MIN_PLAYERS_TO_START or 3,
 			maxRoundPlayers = GameConfig.MAX_ROUND_PLAYERS or 10,
 		})
 	end
@@ -1280,11 +1447,14 @@ local function runTrialPhase(suspectId: string)
 	local suspect = actors[suspectId]
 	if not suspect or not suspect.alive then return end
 
+	-- Preserve remaining mining round timer so the round resumes cleanly if not won during trial!
+	local savedMiningTimer = math.max(5, phaseTimer)
 	currentPhase = "TRIAL"
 	phaseTimer = GameConfig.TRIAL_TIME
 	trialSuspectId = suspectId
 	table.clear(trialVotes)
 	trialResolved = false
+	trialFinished = false
 	roundBanner = "TRIAL IN SESSION: " .. suspect.name .. " IS IN THE CAGE!"
 
 	-- Freeze bots & prepare Courtroom
@@ -1439,21 +1609,31 @@ local function runTrialPhase(suspectId: string)
 				pushTrialSync(string.format("EXPOSED! %s WAS A CHEATER! (%d LEFT)", suspect.name, remainingCheaters))
 			end
 		else
-			adminStrikes -= 1
-			roundBanner = "FALSE BAN! " .. suspect.name .. " WAS INNOCENT! (Strikes left: " .. adminStrikes .. ")"
-			pushTrialSync("FALSE BAN! " .. suspect.name .. " WAS INNOCENT!")
+			adminStrikes = math.max(0, adminStrikes - 1)
+			roundBanner = string.format("FALSE BAN! %s WAS INNOCENT! (Attempts left: %d/%d)", suspect.name, adminStrikes, GameConfig.ADMIN_MAX_STRIKES)
+			pushTrialSync(string.format("FALSE BAN! %s WAS INNOCENT! (%d/%d LEFT)", suspect.name, adminStrikes, GameConfig.ADMIN_MAX_STRIKES))
 			PlaySFX:FireAllClients("MetalClang")
 			if adminStrikes <= 0 then
 				roundWinner = "CHEATER"
-				roundWinReason = "Admin ran out of Strikes from false bans and was DEMOTED!"
+				roundWinReason = string.format("Admin failed to ban the Cheater within %d attempts!", GameConfig.ADMIN_MAX_STRIKES)
 			end
 		end
 		broadcastGameState()
 		task.wait(3.2)
 	else
-		roundBanner = "VERDICT: SPARED! " .. suspect.name .. " RETURNS TO THE MINE!"
-		pushTrialSync("VERDICT: INNOCENT! SPARED!")
-		PlaySFX:FireAllClients("RareBell")
+		-- Suspect was acquitted (NOT excluded): consumes 1 of Admin's 2 ban attempts!
+		adminStrikes = math.max(0, adminStrikes - 1)
+		if adminStrikes <= 0 then
+			roundWinner = "CHEATER"
+			roundWinReason = string.format("Admin failed to ban the Cheater within %d attempts!", GameConfig.ADMIN_MAX_STRIKES)
+			roundBanner = string.format("VERDICT: SPARED! Admin ran out of ban attempts (0/%d)! CHEATER WINS!", GameConfig.ADMIN_MAX_STRIKES)
+			pushTrialSync(string.format("SPARED! OUT OF ATTEMPTS (0/%d) — CHEATER WINS!", GameConfig.ADMIN_MAX_STRIKES))
+			PlaySFX:FireAllClients("MetalClang")
+		else
+			roundBanner = string.format("VERDICT: SPARED! %s RETURNS TO THE MINE! (Attempts left: %d/%d)", suspect.name, adminStrikes, GameConfig.ADMIN_MAX_STRIKES)
+			pushTrialSync(string.format("VERDICT: INNOCENT! SPARED! (%d/%d ATTEMPTS LEFT)", adminStrikes, GameConfig.ADMIN_MAX_STRIKES))
+			PlaySFX:FireAllClients("RareBell")
+		end
 		broadcastGameState()
 		task.wait(2.8)
 	end
@@ -1466,19 +1646,24 @@ local function runTrialPhase(suspectId: string)
 	trialSuspectId = nil
 
 	if not roundWinner then
+		-- Restore mining timer BEFORE switching back to MINING so main loop never sees phaseTimer <= 0!
+		phaseTimer = savedMiningTimer
 		currentPhase = "MINING"
-		roundBanner = "BACK TO THE MINE! Catch the Cheater!"
-		local spawns = VoxelMineService.GetCavernSpawns()
+		roundBanner = string.format("BACK TO THE MINE! Catch the Cheater! (Admin attempts left: %d/%d)", adminStrikes, GameConfig.ADMIN_MAX_STRIKES)
+		local startSpawns = VoxelMineService.GetStartZoneSpawns()
+		local spawns = (#startSpawns > 0) and startSpawns or VoxelMineService.GetCavernSpawns()
 		local idx = 0
 		for id, act in pairs(actors) do
 			if act.alive then
 				idx += 1
-				local returnPos = act.minePos or spawns[((idx - 1) % #spawns) + 1]
+				local mp = act.minePos
+				local validMinePos = mp ~= nil and mp.Y < 5 and math.abs(mp.X) < 92 and math.abs(mp.Z) < 92
+				local returnPos = validMinePos and mp or spawns[((idx - 1) % #spawns) + 1]
 				if act.isBot then
 					BotMinerService.TeleportBot(id, CFrame.new(returnPos))
 				elseif act.player then
 					setCharacterFrozen(act.player, false)
-					teleportPlayer(act.player, returnPos)
+					teleportPlayer(act.player, returnPos, nil, 0.35)
 				end
 			elseif not act.isBot and act.player then
 				-- Banned player returns to Lobby as Spectator
@@ -1489,12 +1674,13 @@ local function runTrialPhase(suspectId: string)
 		if adminPlayer and adminPlayer.Parent then
 			local aSpawn = VoxelMineService.GetAdminSpawn()
 			adminLivePos = aSpawn
-			teleportPlayer(adminPlayer, aSpawn)
+			teleportPlayer(adminPlayer, aSpawn, nil, 0.35)
 		end
 		BotMinerService.SetAllFrozen(false)
 		syncAdminTelemetryAndXRay()
 		broadcastGameState()
 	end
+	trialFinished = true
 end
 
 -- ============================================================
@@ -1523,7 +1709,8 @@ local function startRound(selectedPlayers: {Player}?)
 	trialTriggered = false
 	trialSuspectId = nil
 
-	-- Gather ONLY queued players from the Lobby Play Zone (capped at MAX_ROUND_PLAYERS = 10!)
+	-- Gather ONLY queued players from the Lobby Play Zone (MIN_PLAYERS_TO_START = 3, MAX_ROUND_PLAYERS = 10)
+	local minP = GameConfig.MIN_PLAYERS_TO_START or 3
 	local maxP = GameConfig.MAX_ROUND_PLAYERS or 10
 	local pool = {}
 	local sourceList = selectedPlayers or queuedPlayers
@@ -1533,7 +1720,8 @@ local function startRound(selectedPlayers: {Player}?)
 		end
 	end
 	table.clear(queuedPlayers)
-	if #pool == 0 then
+	BotMinerService.ClearBots()
+	if #pool < minP then
 		updateLobbyQueueVisuals()
 		return false
 	end
@@ -1566,60 +1754,109 @@ local function startRound(selectedPlayers: {Player}?)
 		end)
 	end
 
-	-- Helper to pick a player by rolePref while excluding already-assigned players
-	local function pickPlayer(preferredRole: string, excluded: {[Player]: boolean}): Player?
-		local preferred = {}
-		local fallback = {}
-		for _, p in ipairs(pool) do
-			if not excluded[p] then
-				if rolePrefs[p] == preferredRole then
-					table.insert(preferred, p)
-				else
-					table.insert(fallback, p)
-				end
+	-- Random role assignment with 100% Paid Role Pass Priority:
+	-- 1) Players holding an armed 100% ADMIN or 100% CHEATER Pass get priority (FIFO; extra buyers keep their token saved for next round!).
+	-- 2) Remaining slots are assigned purely randomly (1 Admin, 1-2 Cheaters scaled by pool, rest Diggers)!
+	local shuffled = table.clone(pool)
+	for i = #shuffled, 2, -1 do
+		local j = math.random(1, i)
+		shuffled[i], shuffled[j] = shuffled[j], shuffled[i]
+	end
+
+	local guaranteedAdmins: {Player} = {}
+	local guaranteedCheaters: {Player} = {}
+	local hasCheaterGuarantee: {[Player]: boolean} = {}
+	for _, p in ipairs(pool) do
+		local pr = profiles[p]
+		if pr then
+			if pr.ActiveGuaranteedRole == "ADMIN" and (pr.RoleTokens.ADMIN or 0) > 0 then
+				table.insert(guaranteedAdmins, p)
+			elseif pr.ActiveGuaranteedRole == "CHEATER" and (pr.RoleTokens.CHEATER or 0) > 0 then
+				table.insert(guaranteedCheaters, p)
+				hasCheaterGuarantee[p] = true
 			end
 		end
-		if #preferred > 0 then
-			return preferred[math.random(1, #preferred)]
-		elseif #fallback > 0 then
-			return fallback[math.random(1, #fallback)]
+	end
+	table.sort(guaranteedAdmins, function(a, b)
+		return ((profiles[a] and profiles[a].GuaranteedRoleActivatedAt) or 0) < ((profiles[b] and profiles[b].GuaranteedRoleActivatedAt) or 0)
+	end)
+	table.sort(guaranteedCheaters, function(a, b)
+		return ((profiles[a] and profiles[a].GuaranteedRoleActivatedAt) or 0) < ((profiles[b] and profiles[b].GuaranteedRoleActivatedAt) or 0)
+	end)
+
+	local function consumeRoleToken(p: Player, roleKey: string)
+		local pr = profiles[p]
+		if not pr or not pr.RoleTokens then return end
+		pr.RoleTokens[roleKey] = math.max(0, (pr.RoleTokens[roleKey] or 0) - 1)
+		if pr.RoleTokens[roleKey] <= 0 and pr.ActiveGuaranteedRole == roleKey then
+			pr.ActiveGuaranteedRole = ""
 		end
-		return nil
+		syncProfile(p)
+		task.spawn(saveProfile, p)
 	end
 
 	local humanCheatersMap: {[Player]: boolean} = {}
 	local chosenHumanCheaterCount = 0
+	local excluded: {[Player]: boolean} = {}
 
-	if #pool == 1 then
-		-- Solo / Studio Testing Mode: honor player's Role Preference Pad!
-		local solo = pool[1]
-		local pref = rolePrefs[solo] or "AUTO"
-		if pref == "CHEATER" then
-			humanCheatersMap[solo] = true
-			chosenHumanCheaterCount = 1
-		elseif pref == "DIGGER" then
-			-- Solo plays Digger alongside 3 bots (1 is secret Cheater Bot!)
-		else
-			-- AUTO or ADMIN -> Solo plays the signature ADMIN role hunting 4 bots (1 is secret Cheater Bot)!
-			adminPlayer = solo
+	-- 1. Pick 1 Admin (100% Admin Pass holder first, else random player not holding 100% Cheater Pass)
+	if #guaranteedAdmins > 0 then
+		adminPlayer = guaranteedAdmins[1]
+		excluded[adminPlayer] = true
+		consumeRoleToken(adminPlayer, "ADMIN")
+		AdminAlert:FireClient(adminPlayer, {kind = "UPGRADE", text = "100% ADMIN PASS ACTIVATED! You are the Admin this round!"})
+		for idx = 2, #guaranteedAdmins do
+			AdminAlert:FireClient(guaranteedAdmins[idx], {
+				kind = "INFO",
+				text = "Another player activated 100% Admin slightly earlier — your 100% Admin Pass is SAVED for next round!",
+			})
 		end
+	elseif #pool == 1 and #guaranteedCheaters > 0 then
+		-- Solo testing with 100% Cheater Pass armed -> leave adminPlayer nil so solo plays Cheater!
+		adminPlayer = nil
 	else
-		-- Multiplayer: pick 1 Admin first, then 1 or 2 Cheaters (scaled by total miners!), rest Diggers
-		local excluded: {[Player]: boolean} = {}
-		adminPlayer = pickPlayer("ADMIN", excluded)
+		for _, p in ipairs(shuffled) do
+			if not hasCheaterGuarantee[p] then
+				adminPlayer = p
+				break
+			end
+		end
+		if not adminPlayer then
+			adminPlayer = shuffled[1]
+		end
 		if adminPlayer then
 			excluded[adminPlayer] = true
 		end
-		local projectedMiners = math.max(GameConfig.MIN_TOTAL_MINERS, #pool - (adminPlayer and 1 or 0))
-		local desiredCheaters = GameConfig.GetCheaterCount(projectedMiners)
-		local maxHumanCheaters = math.min(desiredCheaters, math.max(1, #pool - (adminPlayer and 1 or 0)))
-		for _ = 1, maxHumanCheaters do
-			local ch = pickPlayer("CHEATER", excluded)
-			if ch then
-				humanCheatersMap[ch] = true
-				excluded[ch] = true
+	end
+
+	-- 2. Pick Cheater(s) (100% Cheater Pass holders first, then random fill!)
+	local remainingPlayers = math.max(0, #pool - (adminPlayer and 1 or 0))
+	local desiredCheaters = GameConfig.GetCheaterCount(math.max(1, remainingPlayers))
+	local maxHumanCheaters = math.min(desiredCheaters, remainingPlayers)
+
+	for _, cp in ipairs(guaranteedCheaters) do
+		if not excluded[cp] then
+			if chosenHumanCheaterCount < maxHumanCheaters then
+				humanCheatersMap[cp] = true
+				excluded[cp] = true
 				chosenHumanCheaterCount += 1
+				consumeRoleToken(cp, "CHEATER")
+				AdminAlert:FireClient(cp, {kind = "BAIT_PLACED", text = "100% CHEATER PASS ACTIVATED! You are the secret Cheater!"})
+			else
+				AdminAlert:FireClient(cp, {
+					kind = "INFO",
+					text = "Cheater slots full this round — your 100% Cheater Pass is SAVED for next round!",
+				})
 			end
+		end
+	end
+
+	for _, p in ipairs(shuffled) do
+		if chosenHumanCheaterCount >= maxHumanCheaters then break end
+		if not excluded[p] then
+			humanCheatersMap[p] = true
+			excluded[p] = true
+			chosenHumanCheaterCount += 1
 		end
 	end
 
@@ -1685,79 +1922,10 @@ local function startRound(selectedPlayers: {Player}?)
 		end
 	end
 
-	-- Backfill with NPC Bot Miners up to MIN_TOTAL_MINERS (4) — also spawning in the Central Starting Zone!
-	local humanMiners = 0
-	for _ in pairs(actors) do humanMiners += 1 end
-	local botsNeeded = math.max(0, GameConfig.MIN_TOTAL_MINERS - humanMiners)
-	local needBotCheater = (chosenHumanCheaterCount == 0)
+	-- Bots removed: matches run exclusively with real players (min 3 players)!
+	BotMinerService.ClearBots()
 
-	if botsNeeded > 0 then
-		local botSpawns = {}
-		for i = 1, botsNeeded do
-			spawnIdx += 1
-			local sp = spawns[((spawnIdx - 1) % #spawns) + 1]
-			table.insert(botSpawns, sp - Vector3.new(0, 1.7, 0))
-		end
-		local spawnedBots = BotMinerService.SpawnBots(botsNeeded, needBotCheater, botSpawns,
-			function(bot, res, usedFast)
-				local act = actors[bot.Id]
-				if act and act.alive and currentPhase == "MINING" then
-					recordBreakAndTelemetry(act, res, usedFast)
-					PlaySFX:FireAllClients("RockBreak", res.worldPos)
-					if res.gx and res.gy and res.gz then
-						BlockMineFeedback:FireAllClients(nil, res.gx, res.gy, res.gz, 0, res.maxHp, true, res.displayType, 0, false, 0, res.worldPos, Vector3.new(0, 1, 0), usedFast == true)
-					end
-				end
-			end,
-			function(bot, pos)
-				local act = actors[bot.Id]
-				if act then
-					recordTrailPoint(act, pos)
-					act.minePos = pos
-				end
-			end,
-			function(bot)
-				local act = actors[bot.Id]
-				return (act and act.inventory) and #act.inventory or 0
-			end,
-			function(bot)
-				local act = actors[bot.Id]
-				if act and act.alive and currentPhase == "MINING" then
-					depositActorInventory(act)
-				end
-			end
-		)
-
-		for botId, bot in pairs(spawnedBots) do
-			actors[botId] = {
-				id = botId,
-				name = bot.DisplayName,
-				isBot = true,
-				player = nil,
-				role = bot.IsCheater and "CHEATER" or "DIGGER",
-				alive = true,
-				coins = 0,
-				roundGold = 0,
-				roundPickaxe = "WoodPickaxe",
-				roundUpgrades = {},
-				maxInventory = GameConfig.INVENTORY_MAX_SLOTS,
-				inventory = {},
-				oresMined = 0,
-				rareOres = 0,
-				baitOres = 0,
-				reports = 0,
-				reportedUntil = 0,
-				breakTimes = {},
-				peakBpm = 0,
-				trail = {bot.Root.Position},
-				cheats = {XRay = bot.IsCheater, FastMine = false, SpeedReach = false},
-				minePos = bot.Root.Position,
-			}
-			if bot.IsCheater then cheaterActorIds[botId] = true end
-		end
-	end
-
-	-- Compute Dynamic Shared Team Quotas based on exact count of human & bot Diggers vs Cheaters!
+	-- Compute Dynamic Shared Team Quotas based on exact count of Diggers vs Cheaters!
 	local humanDiggers, botDiggers = 0, 0
 	local humanCheaters, botCheaters = 0, 0
 	for _, act in pairs(actors) do
@@ -1794,6 +1962,7 @@ local function endRound()
 	currentPhase = "ROUND_END"
 	phaseTimer = GameConfig.ROUND_END_TIME
 	adminLivePos = nil
+	TrialUpdate:FireAllClients({active = false})
 	BotMinerService.ClearBots()
 
 	if not roundWinner then
@@ -2029,6 +2198,10 @@ AdminActionRequest.OnServerEvent:Connect(function(player, action, payload)
 		end
 
 	elseif (action == "HAMMER_ATTACK" or action == "START_TRIAL") and currentPhase == "MINING" and not trialTriggered then
+		if adminStrikes <= 0 then
+			AdminAlert:FireClient(player, {kind = "INFO", text = "No ban attempts remaining!"})
+			return
+		end
 		local now = os.clock()
 		if (now - lastTrialEndTime) < GameConfig.TRIAL_COOLDOWN then
 			AdminAlert:FireClient(player, {kind = "INFO", text = "Ban Hammer on cooldown (" .. math.ceil((lastTrialEndTime + GameConfig.TRIAL_COOLDOWN) - now) .. "s)!"})
@@ -2246,67 +2419,408 @@ ShopActionRequest.OnServerEvent:Connect(function(player, action, itemId)
 		return
 	end
 
-	-- 2. Persistent Lobby Cosmetics & Ban Hammers Shop (NO Pickaxe upgrades!)
+	-- 2. Persistent Lobby Shop: Cosmetics, 100% Role Passes, Cases & Robux Monetization!
 	local prof = profiles[player]
-	local item = GameConfig.GetShopItem(tostring(itemId))
-	if not prof or not item then return end
+	if not prof then return end
+
+	local function equipCosmeticItem(item)
+		if item.Category == "Trail" then
+			prof.EquippedTrail = item.Id
+		elseif item.Category == "Hammer" then
+			prof.EquippedHammer = item.Id
+		elseif item.Category == "Hat" then
+			prof.EquippedHat = item.Id
+		end
+		applyCosmeticTrail(player)
+	end
+
+	local function openCosmeticCase(caseId: string): boolean
+		local caseDef = GameConfig.GetCosmeticCase(caseId)
+		if not caseDef then return false end
+
+		local oddsList, allOwned = GameConfig.ComputeCaseOdds(caseId, prof.Owned)
+		if #oddsList == 0 then return false end
+
+		local totalW = 0
+		for _, entry in ipairs(oddsList) do
+			totalW += entry.ActiveWeight
+		end
+		local roll = math.random() * math.max(0.0001, totalW)
+		local accum = 0
+		local wonItemId = oddsList[1].ItemId
+		for _, entry in ipairs(oddsList) do
+			if entry.ActiveWeight > 0 then
+				accum += entry.ActiveWeight
+				if roll <= accum then
+					wonItemId = entry.ItemId
+					break
+				end
+			end
+		end
+
+		local wasAlreadyOwned = (prof.Owned[wonItemId] == true)
+		local bonusCoins = 0
+		if wasAlreadyOwned or allOwned then
+			bonusCoins = caseDef.DuplicateCoins or 350
+			prof.Coins += bonusCoins
+		else
+			prof.Owned[wonItemId] = true
+		end
+
+		-- Build 28-slot visual spin reel landing deterministically on index 24!
+		local reel = {}
+		local winIndex = 24
+		local dropCount = #caseDef.Drops
+		for idx = 1, 28 do
+			if idx == winIndex then
+				reel[idx] = wonItemId
+			else
+				local pick = caseDef.Drops[math.random(1, dropCount)]
+				reel[idx] = pick.ItemId
+			end
+		end
+
+		syncProfile(player)
+		task.spawn(saveProfile, player)
+		CaseRollResult:FireClient(player, {
+			caseId = caseId,
+			wonItemId = wonItemId,
+			isDuplicate = wasAlreadyOwned,
+			bonusCoins = bonusCoins,
+			reel = reel,
+			winIndex = winIndex,
+		})
+		return true
+	end
+
+	local function grantPurchasedRobuxKey(targetPlayer: Player, productKey: string): boolean
+		local pProf = profiles[targetPlayer]
+		local prod = GameConfig.ROBUX_PRODUCTS[productKey]
+		if not pProf or not prod then return false end
+
+		if prod.Kind == "ROLE" then
+			local roleKey = prod.TargetId -- "ADMIN" | "CHEATER"
+			pProf.RoleTokens = pProf.RoleTokens or {ADMIN = 0, CHEATER = 0}
+			pProf.RoleTokens[roleKey] = (pProf.RoleTokens[roleKey] or 0) + 1
+			pProf.ActiveGuaranteedRole = roleKey
+			pProf.GuaranteedRoleActivatedAt = os.clock()
+			PlaySFX:FireClient(targetPlayer, "RareBell")
+			AdminAlert:FireClient(targetPlayer, {
+				kind = (roleKey == "ADMIN") and "UPGRADE" or "BAIT_PLACED",
+				text = string.format("PURCHASED %s! Active for your next round (Tokens: %dx)", prod.Name, pProf.RoleTokens[roleKey]),
+			})
+			syncProfile(targetPlayer)
+			updateLobbyQueueVisuals()
+			broadcastGameState()
+			task.spawn(saveProfile, targetPlayer)
+			return true
+
+		elseif prod.Kind == "CASE" then
+			if paidRandomRestricted[targetPlayer] == true then
+				pProf.Coins += 1200
+				syncProfile(targetPlayer)
+				task.spawn(saveProfile, targetPlayer)
+				return true
+			end
+			if targetPlayer == player then
+				return openCosmeticCase(prod.TargetId)
+			end
+			local cDef = GameConfig.GetCosmeticCase(prod.TargetId)
+			if not cDef then return false end
+			local oList, allOwn = GameConfig.ComputeCaseOdds(prod.TargetId, pProf.Owned)
+			local tW = 0
+			for _, e in ipairs(oList) do tW += e.ActiveWeight end
+			local r = math.random() * math.max(0.0001, tW)
+			local acc = 0
+			local wId = oList[1] and oList[1].ItemId or "CyanTrail"
+			for _, e in ipairs(oList) do
+				if e.ActiveWeight > 0 then
+					acc += e.ActiveWeight
+					if r <= acc then wId = e.ItemId break end
+				end
+			end
+			local dup = (pProf.Owned[wId] == true)
+			local bCoins = 0
+			if dup or allOwn then
+				bCoins = cDef.DuplicateCoins or 350
+				pProf.Coins += bCoins
+			else
+				pProf.Owned[wId] = true
+			end
+			local reel = {}
+			for idx = 1, 28 do
+				reel[idx] = (idx == 24) and wId or cDef.Drops[math.random(1, #cDef.Drops)].ItemId
+			end
+			syncProfile(targetPlayer)
+			task.spawn(saveProfile, targetPlayer)
+			CaseRollResult:FireClient(targetPlayer, {
+				caseId = prod.TargetId,
+				wonItemId = wId,
+				isDuplicate = dup,
+				bonusCoins = bCoins,
+				reel = reel,
+				winIndex = 24,
+			})
+			return true
+
+		elseif prod.Kind == "COSMETIC" then
+			local item = GameConfig.GetShopItem(prod.TargetId)
+			if not item then return false end
+			if pProf.Owned[item.Id] then
+				pProf.Coins += 800
+				AdminAlert:FireClient(targetPlayer, {kind = "UPGRADE", text = "Already owned " .. item.Name .. " -> +800 Bonus Coins!"})
+			else
+				pProf.Owned[item.Id] = true
+				AdminAlert:FireClient(targetPlayer, {kind = "UPGRADE", text = "UNLOCKED ROBUX ITEM: " .. item.Name .. "!"})
+			end
+			if item.Category == "Trail" then pProf.EquippedTrail = item.Id
+			elseif item.Category == "Hammer" then pProf.EquippedHammer = item.Id
+			elseif item.Category == "Hat" then pProf.EquippedHat = item.Id end
+			applyCosmeticTrail(targetPlayer)
+			PlaySFX:FireClient(targetPlayer, "RareBell")
+			syncProfile(targetPlayer)
+			task.spawn(saveProfile, targetPlayer)
+			return true
+		end
+		return false
+	end
 
 	if action == "BUY" then
+		local item = GameConfig.GetShopItem(tostring(itemId))
+		if not item or item.Source ~= "COINS" then return end
 		if prof.Owned[item.Id] then return end
-		if prof.Coins < item.Price then return end
+		if prof.Coins < item.Price then
+			PlaySFX:FireClient(player, "MetalClang")
+			return
+		end
 		prof.Coins -= item.Price
 		prof.Owned[item.Id] = true
-		if item.Category == "Trail" then prof.EquippedTrail = item.Id
-		elseif item.Category == "Hammer" then prof.EquippedHammer = item.Id end
-		applyCosmeticTrail(player)
+		equipCosmeticItem(item)
 		PlaySFX:FireClient(player, "OreCollect")
 		syncProfile(player)
+		task.spawn(saveProfile, player)
+
 	elseif action == "EQUIP" then
-		if not prof.Owned[item.Id] then return end
+		local item = GameConfig.GetShopItem(tostring(itemId))
+		if not item or not prof.Owned[item.Id] then return end
 		if item.Category == "Trail" then
 			prof.EquippedTrail = (prof.EquippedTrail == item.Id) and "" or item.Id
-		elseif item.Category == "Hammer" then prof.EquippedHammer = item.Id end
+		elseif item.Category == "Hat" then
+			prof.EquippedHat = (prof.EquippedHat == item.Id) and "" or item.Id
+		elseif item.Category == "Hammer" then
+			prof.EquippedHammer = item.Id
+		end
 		applyCosmeticTrail(player)
 		PlaySFX:FireClient(player, "UiClick")
 		syncProfile(player)
-	end
-end)
+		task.spawn(saveProfile, player)
 
-RolePrefRequest.OnServerEvent:Connect(function(player, pref)
-	if pref == "AUTO" or pref == "ADMIN" or pref == "CHEATER" or pref == "DIGGER" then
-		rolePrefs[player] = pref
+	elseif action == "BUY_CASE_COINS" then
+		local caseDef = GameConfig.GetCosmeticCase(tostring(itemId))
+		if not caseDef then return end
+		if prof.Coins < caseDef.CoinPrice then
+			AdminAlert:FireClient(player, {
+				kind = "INFO",
+				text = string.format("Need %d Coins to open %s!", caseDef.CoinPrice, caseDef.Name),
+			})
+			PlaySFX:FireClient(player, "MetalClang")
+			return
+		end
+		prof.Coins -= caseDef.CoinPrice
+		PlaySFX:FireClient(player, "OreCollect")
+		openCosmeticCase(caseDef.Id)
+
+	elseif action == "TOGGLE_ROLE_PASS" then
+		local roleKey = tostring(itemId)
+		if roleKey ~= "ADMIN" and roleKey ~= "CHEATER" then return end
+		local tokens = (prof.RoleTokens and prof.RoleTokens[roleKey]) or 0
+		if tokens <= 0 then return end
+		if prof.ActiveGuaranteedRole == roleKey then
+			prof.ActiveGuaranteedRole = ""
+			AdminAlert:FireClient(player, {kind = "INFO", text = "100% " .. roleKey .. " Pass saved on hold."})
+		else
+			prof.ActiveGuaranteedRole = roleKey
+			prof.GuaranteedRoleActivatedAt = os.clock()
+			AdminAlert:FireClient(player, {kind = "UPGRADE", text = "100% " .. roleKey .. " Pass ARMED for next round!"})
+		end
 		PlaySFX:FireClient(player, "UiClick")
 		syncProfile(player)
 		updateLobbyQueueVisuals()
 		broadcastGameState()
+		task.spawn(saveProfile, player)
+
+	elseif action == "PROMPT_ROBUX" then
+		local productKey = tostring(itemId)
+		local prod = GameConfig.ROBUX_PRODUCTS[productKey]
+		if not prod then return end
+		if prod.Kind == "CASE" and paidRandomRestricted[player] == true then
+			AdminAlert:FireClient(player, {
+				kind = "INFO",
+				text = "Paid random crates are restricted in your region. Open with earned Coins instead!",
+			})
+			PlaySFX:FireClient(player, "MetalClang")
+			return
+		end
+		if prod.Kind == "COSMETIC" and prof.Owned[prod.TargetId] then
+			AdminAlert:FireClient(player, {kind = "INFO", text = "You already own " .. prod.Name .. "!"})
+			return
+		end
+		if prod.ProductId and prod.ProductId > 0 then
+			pcall(function()
+				MarketplaceService:PromptProductPurchase(player, prod.ProductId)
+			end)
+		else
+			AdminAlert:FireClient(player, {
+				kind = "INFO",
+				text = "Developer Product ID not set yet in GameConfig.ROBUX_PRODUCTS." .. productKey,
+			})
+			PlaySFX:FireClient(player, "MetalClang")
+		end
+
+	elseif action == "STUDIO_TEST_ROBUX" then
+		if not RunService:IsStudio() then return end
+		local productKey = tostring(itemId)
+		local prod = GameConfig.ROBUX_PRODUCTS[productKey]
+		if not prod then return end
+		if prod.Kind == "CASE" and paidRandomRestricted[player] == true then
+			AdminAlert:FireClient(player, {kind = "INFO", text = "Paid random items restricted for your policy profile!"})
+			return
+		end
+		grantPurchasedRobuxKey(player, productKey)
 	end
 end)
 
--- Connect Lobby Role Preference Pads (walk onto a pad to set preference!)
-local lobby = Workspace:FindFirstChild("Lobby")
-local rolePads = lobby and lobby:FindFirstChild("RolePads")
-if rolePads then
-	local padCooldown: {[Player]: number} = {}
-	for _, pad in rolePads:GetChildren() do
-		if pad:IsA("BasePart") then
-			local prefName = pad:GetAttribute("RolePref") or pad.Name
-			pad.Touched:Connect(function(hit)
-				local char = hit.Parent
-				local p = char and Players:GetPlayerFromCharacter(char)
-				if not p then return end
-				local now = os.clock()
-				if padCooldown[p] and (now - padCooldown[p]) < 0.8 then return end
-				padCooldown[p] = now
-				if rolePrefs[p] ~= prefName then
-					rolePrefs[p] = prefName
-					PlaySFX:FireClient(p, "UiClick")
-					syncProfile(p)
-					updateLobbyQueueVisuals()
-					broadcastGameState()
-				end
-			end)
+-- ============================================================
+-- ROBLOX MARKETPLACESERVICE.PROCESSRECEIPT (Idempotent Robux Handler!)
+-- ============================================================
+MarketplaceService.ProcessReceipt = function(receiptInfo)
+	local player = Players:GetPlayerByUserId(receiptInfo.PlayerId)
+	if not player then
+		return Enum.ProductPurchaseDecision.NotProcessedYet
+	end
+	local prof = profiles[player]
+	if not prof then
+		return Enum.ProductPurchaseDecision.NotProcessedYet
+	end
+
+	local receiptKey = string.format("%d_%s", receiptInfo.PlayerId, tostring(receiptInfo.PurchaseId))
+	if processedReceiptsCache[receiptKey] then
+		return Enum.ProductPurchaseDecision.PurchaseGranted
+	end
+	if receiptStore then
+		local okRead, alreadyDone = pcall(function()
+			return receiptStore:GetAsync(receiptKey)
+		end)
+		if okRead and alreadyDone == true then
+			processedReceiptsCache[receiptKey] = true
+			return Enum.ProductPurchaseDecision.PurchaseGranted
 		end
 	end
+
+	local productKey, prod = GameConfig.GetProductByRobuxId(receiptInfo.ProductId)
+	if not productKey or not prod then
+		return Enum.ProductPurchaseDecision.NotProcessedYet
+	end
+
+	local grantOk = pcall(function()
+		if prod.Kind == "ROLE" then
+			local roleKey = prod.TargetId
+			prof.RoleTokens = prof.RoleTokens or {ADMIN = 0, CHEATER = 0}
+			prof.RoleTokens[roleKey] = (prof.RoleTokens[roleKey] or 0) + 1
+			prof.ActiveGuaranteedRole = roleKey
+			prof.GuaranteedRoleActivatedAt = os.clock()
+			PlaySFX:FireClient(player, "RareBell")
+			AdminAlert:FireClient(player, {
+				kind = (roleKey == "ADMIN") and "UPGRADE" or "BAIT_PLACED",
+				text = string.format("PURCHASED %s! Active for next round (%dx)", prod.Name, prof.RoleTokens[roleKey]),
+			})
+			syncProfile(player)
+			updateLobbyQueueVisuals()
+			broadcastGameState()
+		elseif prod.Kind == "CASE" then
+			local caseDef = GameConfig.GetCosmeticCase(prod.TargetId)
+			if caseDef then
+				if paidRandomRestricted[player] == true then
+					prof.Coins += 1200
+				else
+					local oddsList, allOwned = GameConfig.ComputeCaseOdds(caseDef.Id, prof.Owned)
+					local totalW = 0
+					for _, e in ipairs(oddsList) do totalW += e.ActiveWeight end
+					local roll = math.random() * math.max(0.0001, totalW)
+					local accum = 0
+					local wonItemId = oddsList[1].ItemId
+					for _, e in ipairs(oddsList) do
+						if e.ActiveWeight > 0 then
+							accum += e.ActiveWeight
+							if roll <= accum then wonItemId = e.ItemId break end
+						end
+					end
+					local wasOwned = (prof.Owned[wonItemId] == true)
+					local bonusCoins = 0
+					if wasOwned or allOwned then
+						bonusCoins = caseDef.DuplicateCoins or 350
+						prof.Coins += bonusCoins
+					else
+						prof.Owned[wonItemId] = true
+					end
+					local reel = {}
+					for idx = 1, 28 do
+						reel[idx] = (idx == 24) and wonItemId or caseDef.Drops[math.random(1, #caseDef.Drops)].ItemId
+					end
+					CaseRollResult:FireClient(player, {
+						caseId = caseDef.Id,
+						wonItemId = wonItemId,
+						isDuplicate = wasOwned,
+						bonusCoins = bonusCoins,
+						reel = reel,
+						winIndex = 24,
+					})
+				end
+				syncProfile(player)
+			end
+		elseif prod.Kind == "COSMETIC" then
+			local item = GameConfig.GetShopItem(prod.TargetId)
+			if item then
+				if prof.Owned[item.Id] then
+					prof.Coins += 800
+				else
+					prof.Owned[item.Id] = true
+				end
+				if item.Category == "Trail" then prof.EquippedTrail = item.Id
+				elseif item.Category == "Hammer" then prof.EquippedHammer = item.Id
+				elseif item.Category == "Hat" then prof.EquippedHat = item.Id end
+				applyCosmeticTrail(player)
+				PlaySFX:FireClient(player, "RareBell")
+				AdminAlert:FireClient(player, {kind = "UPGRADE", text = "UNLOCKED ROBUX ITEM: " .. item.Name .. "!"})
+				syncProfile(player)
+			end
+		end
+	end)
+
+	if not grantOk then
+		return Enum.ProductPurchaseDecision.NotProcessedYet
+	end
+
+	saveProfile(player)
+	processedReceiptsCache[receiptKey] = true
+	if receiptStore then
+		pcall(function()
+			receiptStore:SetAsync(receiptKey, true, {receiptInfo.PlayerId})
+		end)
+	end
+	return Enum.ProductPurchaseDecision.PurchaseGranted
+end
+
+-- Role selection is disabled: roles are assigned purely randomly at round start (1 Admin, 1 Cheater, rest Diggers)
+RolePrefRequest.OnServerEvent:Connect(function(_player, _pref)
+	-- Intentionally ignored
+end)
+
+-- Remove any legacy RolePads folder in Lobby if present
+local lobby = Workspace:FindFirstChild("Lobby")
+local legacyRolePads = lobby and lobby:FindFirstChild("RolePads")
+if legacyRolePads then
+	legacyRolePads:Destroy()
 end
 
 -- ============================================================
@@ -2490,6 +3004,7 @@ Players.PlayerRemoving:Connect(function(player)
 	readyPlayers[player] = nil
 	profiles[player] = nil
 	rolePrefs[player] = nil
+	paidRandomRestricted[player] = nil
 	lastQueueFullToast[player] = nil
 	for i = #queuedPlayers, 1, -1 do
 		if queuedPlayers[i] == player then
@@ -2501,13 +3016,13 @@ Players.PlayerRemoving:Connect(function(player)
 	if aid and actors[aid] then
 		local act = actors[aid]
 		act.alive = false
-		if act.role == "CHEATER" and currentPhase == "MINING" and getAliveCheaterCount() <= 0 then
+		if act.role == "CHEATER" and (currentPhase == "MINING" or currentPhase == "TRIAL") and getAliveCheaterCount() <= 0 then
 			roundWinner = "ADMIN_TEAM"
 			roundWinReason = act.name .. " Combat-Logged (Auto-Banned)!"
 		end
 	end
 	playerToActorId[player] = nil
-	if player == adminPlayer and currentPhase == "MINING" then
+	if player == adminPlayer and (currentPhase == "MINING" or currentPhase == "TRIAL") then
 		roundWinner = "CHEATER"
 		roundWinReason = "Admin left the server!"
 	end
@@ -2572,12 +3087,13 @@ end
 -- ============================================================
 task.spawn(function()
 	while true do
-		-- 1. INTERMISSION (Wait for >= 1 player inside the Lobby Queue Zone, up to MAX_ROUND_PLAYERS = 10!)
+		-- 1. INTERMISSION (Wait for >= MIN_PLAYERS_TO_START = 3 players inside the Lobby Queue Zone, up to MAX_ROUND_PLAYERS = 10!)
 		currentPhase = "INTERMISSION"
 		phaseTimer = GameConfig.INTERMISSION_TIME
 		table.clear(queuedPlayers)
+		local minP = GameConfig.MIN_PLAYERS_TO_START or 3
 		local maxP = GameConfig.MAX_ROUND_PLAYERS or 10
-		roundBanner = string.format("Step into the GREEN PLAY ZONE to join next round! (0/%d)", maxP)
+		roundBanner = string.format("Step into the GREEN PLAY ZONE! Need at least %d players (0/%d)", minP, minP)
 		updateLobbyQueueVisuals()
 		broadcastGameState()
 
@@ -2588,12 +3104,16 @@ task.spawn(function()
 			local changed = refreshLobbyQueue(true)
 			local qCount = #queuedPlayers
 
-			if qCount == 0 then
+			if qCount < minP then
 				if phaseTimer ~= GameConfig.INTERMISSION_TIME then
 					phaseTimer = GameConfig.INTERMISSION_TIME
 					changed = true
 				end
-				roundBanner = string.format("Step into the GREEN PLAY ZONE to join next round! (0/%d)", maxP)
+				if qCount == 0 then
+					roundBanner = string.format("Step into the GREEN PLAY ZONE! Need at least %d players (0/%d)", minP, minP)
+				else
+					roundBanner = string.format("Waiting for players in GREEN PLAY ZONE: %d/%d (need %d more!)", qCount, minP, minP - qCount)
+				end
 			else
 				phaseTimer -= 0.25
 				roundBanner = string.format("NEXT ROUND IN %ds! (%d/%d in Play Zone)", math.max(1, math.ceil(phaseTimer)), qCount, maxP)
@@ -2606,7 +3126,7 @@ task.spawn(function()
 				broadcastGameState()
 			end
 
-			if qCount > 0 and phaseTimer <= 0 then
+			if qCount >= minP and phaseTimer <= 0 then
 				break
 			end
 		end
@@ -2638,8 +3158,8 @@ task.spawn(function()
 				end
 			else
 				enforceMapBounds()
-				-- Waiting while runTrialPhase finishes
-				if roundWinner ~= nil and trialResolved then
+				-- Wait until runTrialPhase completes its verdict & closes Courtroom UI
+				if roundWinner ~= nil and trialFinished then
 					break
 				end
 			end
@@ -2656,5 +3176,4 @@ task.spawn(function()
 		end
 	end
 end)
-
 

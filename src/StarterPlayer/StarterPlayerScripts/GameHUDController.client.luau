@@ -10,6 +10,7 @@ local StarterGui = game:GetService("StarterGui")
 local TweenService = game:GetService("TweenService")
 local ProximityPromptService = game:GetService("ProximityPromptService")
 local Lighting = game:GetService("Lighting")
+local MarketplaceService = game:GetService("MarketplaceService")
 
 -- Hide default Roblox Backpack/Tool hotbar (tools are auto-equipped cleanly)
 task.spawn(function()
@@ -43,6 +44,7 @@ local ShopActionRequest    = Remotes:WaitForChild("ShopActionRequest")
 local ProfileSync          = Remotes:WaitForChild("ProfileSync")
 local RolePrefRequest      = Remotes:WaitForChild("RolePrefRequest")
 local PlaySFX              = Remotes:WaitForChild("PlaySFX")
+local CaseRollResult       = Remotes:WaitForChild("CaseRollResult")
 
 local InputsFolder = ReplicatedStorage:WaitForChild("Inputs")
 local playCtx    = InputsFolder:WaitForChild("PlayContext")
@@ -769,7 +771,12 @@ local currentProfile: any = {
 	Owned = {BanHammer = true},
 	EquippedTrail = "",
 	EquippedHammer = "BanHammer",
+	EquippedHat = "",
+	RoleTokens = {ADMIN = 0, CHEATER = 0},
+	ActiveGuaranteedRole = "",
 	RolePref = "AUTO",
+	PaidRandomRestricted = false,
+	IsStudio = RunService:IsStudio(),
 }
 local latestTelemetryById = {}
 local trailsEnabled = true
@@ -1016,7 +1023,6 @@ local function getAlertTargetY(): number
 end
 
 local function showAlert(text: string, rimColor: Color3?)
-	-- Strip unsupported decorative emojis so Arcade pixel font stays 100% crisp ASCII
 	local clean = string.gsub(text, "[^\32-\126]", "")
 	clean = string.gsub(clean, "^%s+", "")
 	if clean == "" then clean = text end
@@ -1079,12 +1085,10 @@ matchGearBar.BackgroundTransparency = 1
 matchGearBar.Visible = false
 matchGearBar.Parent = quotaFrame
 
--- Recessed Gold Slot
 local goldSlot = makeRecessedSlot(matchGearBar, "GoldSlot", UDim2.new(0, 96, 1, 0), UDim2.new(0, 0, 0, 0))
 drawPixelSprite(goldSlot, "EmeraldGoldIcon", "COIN", UDim2.new(0, 15, 0, 15), UDim2.new(0, 6, 0.5, -7))
 local goldChip = pixelLabel(goldSlot, "GoldChip", UDim2.new(1, -28, 1, -4), UDim2.new(0, 25, 0, 2), "0", MC.Gold, 13, Enum.TextXAlignment.Left)
 
--- Recessed Pickaxe Tier Slot (with live color-tinted pixel pickaxe head!)
 local pickSlot = makeRecessedSlot(matchGearBar, "PickSlot", UDim2.new(0, 102, 1, 0), UDim2.new(0, 102, 0, 0))
 local _, pickSpriteHeadParts = drawPixelSprite(pickSlot, "PickSprite", "PICKAXE", UDim2.new(0, 15, 0, 15), UDim2.new(0, 6, 0.5, -7), PICKAXE_COLORS.WoodPickaxe)
 local pickChip = pixelLabel(pickSlot, "PickChip", UDim2.new(1, -28, 1, -4), UDim2.new(0, 25, 0, 2), "WOOD", PICKAXE_COLORS.WoodPickaxe, 12, Enum.TextXAlignment.Left)
@@ -1137,7 +1141,6 @@ for i = 1, MAX_INV_SLOTS do
 	nameLbl.ZIndex = 5
 	nameLbl.Visible = false
 
-	-- Classic bottom-right Minecraft item stack count!
 	local valLbl = pixelLabel(slot, "OreVal", UDim2.new(1, -5, 0, 12), UDim2.new(0, 2, 1, -14), "", MC.White, 11, Enum.TextXAlignment.Right)
 	valLbl.ZIndex = 5
 	valLbl.Visible = false
@@ -1263,7 +1266,7 @@ heartsHeader.BackgroundTransparency = 1
 heartsHeader.ZIndex = 4
 heartsHeader.Parent = adminContent
 
-local strikesTitle = pixelLabel(heartsHeader, "StrikesTitle", UDim2.new(0, 106, 1, 0), UDim2.new(0, 0, 0, 0), "ADMIN LIVES", MC.Admin, 13, Enum.TextXAlignment.Left)
+local strikesTitle = pixelLabel(heartsHeader, "StrikesTitle", UDim2.new(0, 114, 1, 0), UDim2.new(0, 0, 0, 0), "BAN ATTEMPTS", MC.Admin, 12, Enum.TextXAlignment.Left)
 strikesTitle.ZIndex = 4
 
 local heartContainer = Instance.new("Frame")
@@ -1380,7 +1383,6 @@ local function createAbilitySlot(id: string, title: string, keyHint: string, acc
 	btn.Visible = false
 	btn.Parent = hbContent
 
-	-- Recessed Minecraft Hotbar Bevel Inside
 	local topSh = Instance.new("Frame")
 	topSh.Size = UDim2.new(1, 0, 0, 2)
 	topSh.BackgroundColor3 = MC.SlotSh
@@ -1404,7 +1406,6 @@ local function createAbilitySlot(id: string, title: string, keyHint: string, acc
 	rightHi.BorderSizePixel = 0
 	rightHi.Parent = btn
 
-	-- Classic Minecraft Thick White/Accent Selector Rim around the Slot!
 	local selSt = miterStroke(btn, accent, 2, 0.25)
 	local sc = ensureScale(btn)
 
@@ -1544,9 +1545,9 @@ createAbilitySlot("Trails",     "TRAILS",   "T",   MC.Emerald,                  
 createAbilitySlot("Report",     "REPORT",   "R",   Color3.fromRGB(255, 128, 46),    "Report",     1, doDiggerReport)
 
 -- ============================================================
--- 5. BOTTOM-CENTER LOBBY DOCK: MINECRAFT QUEUE PLAQUE & STONE ROLE BUTTONS WITH PIXEL ICONS
+-- 5. BOTTOM-CENTER LOBBY DOCK: MINECRAFT QUEUE PLAQUE (Roles are assigned randomly at round start!)
 -- ============================================================
-local queueBox, queuePillStroke = makeTooltipBox(gui, "QueueStatusPill", UDim2.new(0, 476, 0, 28), UDim2.new(0.5, 0, 1, -68), MC.Emerald)
+local queueBox, queuePillStroke = makeTooltipBox(gui, "QueueStatusPill", UDim2.new(0, 476, 0, 32), UDim2.new(0.5, 0, 1, -18), MC.Emerald)
 queueBox.AnchorPoint = Vector2.new(0.5, 1)
 queueBox.Visible = false
 local queueStatusLbl = pixelLabel(queueBox, "QueueText", UDim2.new(1, -16, 1, -6), UDim2.new(0, 8, 0, 3), "STEP INTO PLAY ZONE [0/10]", MC.White, 13)
@@ -1554,57 +1555,9 @@ queueStatusLbl.ZIndex = 4
 
 local lobbyBar = makeStonePanel(gui, "LobbyRoleBar", UDim2.new(0, 476, 0, 48), UDim2.new(0.5, 0, 1, -12))
 lobbyBar.AnchorPoint = Vector2.new(0.5, 1)
-
-local lobbyContent = Instance.new("Frame")
-lobbyContent.Name = "ButtonsContainer"
-lobbyContent.Size = UDim2.fromScale(1, 1)
-lobbyContent.BackgroundTransparency = 1
-lobbyContent.ZIndex = 3
-lobbyContent.Parent = lobbyBar
-
-local lobbyPad = Instance.new("UIPadding")
-lobbyPad.PaddingLeft = UDim.new(0, 8)
-lobbyPad.PaddingRight = UDim.new(0, 8)
-lobbyPad.PaddingTop = UDim.new(0, 6)
-lobbyPad.PaddingBottom = UDim.new(0, 7)
-lobbyPad.Parent = lobbyContent
-
-local lobbyRow = Instance.new("UIListLayout")
-lobbyRow.FillDirection = Enum.FillDirection.Horizontal
-lobbyRow.SortOrder = Enum.SortOrder.LayoutOrder
-lobbyRow.HorizontalAlignment = Enum.HorizontalAlignment.Center
-lobbyRow.VerticalAlignment = Enum.VerticalAlignment.Center
-lobbyRow.Padding = UDim.new(0, 6)
-lobbyRow.Parent = lobbyContent
+lobbyBar.Visible = false
 
 local rolePrefBtns: {[string]: {Btn: TextButton, Lbl: TextLabel, Stroke: UIStroke, SetTheme: (string, Color3?) -> (), ActiveTheme: string}} = {}
-local prefDefs: {{Id: string, Label: string, Theme: string, Sprite: string, Tint: Color3?}} = {
-	{Id = "AUTO",    Label = "AUTO",    Theme = "STONE",    Sprite = "DICE"},
-	{Id = "ADMIN",   Label = "ADMIN",   Theme = "REDSTONE", Sprite = "CROWN"},
-	{Id = "CHEATER", Label = "CHEATER", Theme = "AMETHYST", Sprite = "SKULL"},
-	{Id = "DIGGER",  Label = "DIGGER",  Theme = "DIAMOND",  Sprite = "PICKAXE", Tint = MC.Digger},
-}
-for i, pd in ipairs(prefDefs) do
-	local btn, lbl, st, setTheme = makeMcButton(lobbyContent, "Pref_" .. pd.Id, UDim2.new(0, 110, 0, 34), UDim2.new(), pd.Label, "DARK", 13)
-	btn.LayoutOrder = i
-	local iconHolder = drawPixelSprite(btn, "RoleSprite", pd.Sprite, UDim2.new(0, 16, 0, 16), UDim2.new(0, 8, 0.5, -8), pd.Tint)
-	iconHolder.ZIndex = btn.ZIndex + 3
-	lbl.Size = UDim2.new(1, -32, 1, -8)
-	lbl.Position = UDim2.new(0, 27, 0, 3)
-	btn.MouseButton1Down:Connect(function()
-		iconHolder.Position = UDim2.new(0, 8, 0.5, -6)
-	end)
-	btn.MouseButton1Up:Connect(function()
-		iconHolder.Position = UDim2.new(0, 8, 0.5, -8)
-	end)
-	btn.MouseLeave:Connect(function()
-		iconHolder.Position = UDim2.new(0, 8, 0.5, -8)
-	end)
-	rolePrefBtns[pd.Id] = {Btn = btn, Lbl = lbl, Stroke = st, SetTheme = setTheme, ActiveTheme = pd.Theme}
-	btn.Activated:Connect(function()
-		RolePrefRequest:FireServer(pd.Id)
-	end)
-end
 
 -- ============================================================
 -- 6. SUPREME COURTROOM: MINECRAFT BAN TRIAL PANEL + NOTCHED VOTE BAR
@@ -1668,27 +1621,90 @@ modalCursorUnlock.Visible = false
 modalCursorUnlock.ZIndex = 14
 modalCursorUnlock.Parent = gui
 
--- 7A. Lobby Cosmetics Chest Window
-local shopModal = makeStonePanel(gui, "ShopModal", UDim2.new(0, 540, 0, 366), UDim2.new(0.5, 0, 0.5, 0),
+-- 7A. Lobby Shop, Cases & Donate Window (4 Tabs: ROLES & VIP | CASES | ROBUX SHOP | LOCKER & COINS)
+local shopModal = makeStonePanel(gui, "ShopModal", UDim2.new(0, 656, 0, 500), UDim2.new(0.5, 0, 0.5, 0),
 	MC.WinBg, MC.WinHi, MC.WinSh)
 shopModal.AnchorPoint = Vector2.new(0.5, 0.5)
+shopModal.Active = true
 shopModal.Visible = false
 shopModal.ZIndex = 16
 local shopScale = ensureScale(shopModal)
+local shopCloseBtn = makeMcButton(shopModal, "CloseShop", UDim2.new(0, 34, 0, 34), UDim2.new(1, -48, 0, 12), "X", "REDSTONE", 16)
+shopCloseBtn.ZIndex = 17
+local rebuildShop: () -> ()
+local closeShopSubOverlays: () -> ()
 
-local shopHeaderWell = makeRecessedSlot(shopModal, "HeaderWell", UDim2.new(1, -64, 0, 34), UDim2.new(0, 14, 0, 12))
+do
+local shopHeaderWell = makeRecessedSlot(shopModal, "HeaderWell", UDim2.new(0, 392, 0, 34), UDim2.new(0, 14, 0, 12))
 shopHeaderWell.ZIndex = 17
 local shopIcon = drawPixelSprite(shopHeaderWell, "ChestHdrIcon", "CHEST", UDim2.new(0, 18, 0, 18), UDim2.new(0, 10, 0.5, -9))
 shopIcon.ZIndex = 18
-local shopHdr = pixelLabel(shopHeaderWell, "Title", UDim2.new(1, -38, 1, -6), UDim2.new(0, 34, 0, 3), "COSMETIC TRAILS & HAMMERS", MC.Gold, 16, Enum.TextXAlignment.Left)
+for _, px in ipairs(shopIcon:GetChildren()) do
+	if px:IsA("GuiObject") then px.ZIndex = 19 end
+end
+local shopHdr = pixelLabel(shopHeaderWell, "Title", UDim2.new(1, -38, 1, -6), UDim2.new(0, 34, 0, 3), "SHOP, CASES & DONATE", MC.Gold, 15, Enum.TextXAlignment.Left)
 shopHdr.ZIndex = 18
 
-local shopCloseBtn = makeMcButton(shopModal, "CloseShop", UDim2.new(0, 34, 0, 34), UDim2.new(1, -48, 0, 12), "X", "REDSTONE", 16)
-shopCloseBtn.ZIndex = 17
+local shopCoinsWell = makeRecessedSlot(shopModal, "ShopCoinsWell", UDim2.new(0, 180, 0, 34), UDim2.new(1, -234, 0, 12))
+shopCoinsWell.ZIndex = 17
+local shopCoinSprite = drawPixelSprite(shopCoinsWell, "ShopCoinIcon", "COIN", UDim2.new(0, 16, 0, 16), UDim2.new(0, 9, 0.5, -8))
+shopCoinSprite.ZIndex = 18
+for _, px in ipairs(shopCoinSprite:GetChildren()) do
+	if px:IsA("GuiObject") then px.ZIndex = 19 end
+end
+local shopCoinsLbl = pixelLabel(shopCoinsWell, "CoinsText", UDim2.new(1, -32, 1, -6), UDim2.new(0, 29, 0, 3), "120 COINS", MC.Gold, 13, Enum.TextXAlignment.Left)
+shopCoinsLbl.ZIndex = 18
+
+-- Category Tabs Bar
+local activeShopTab = "DONATE" -- "DONATE" | "CASES" | "ROBUX" | "LOCKER"
+local shopTabRow = Instance.new("Frame")
+shopTabRow.Name = "ShopTabRow"
+shopTabRow.Size = UDim2.new(1, -28, 0, 34)
+shopTabRow.Position = UDim2.new(0, 14, 0, 52)
+shopTabRow.BackgroundTransparency = 1
+shopTabRow.ZIndex = 17
+shopTabRow.Parent = shopModal
+
+local shopTabLayout = Instance.new("UIListLayout")
+shopTabLayout.FillDirection = Enum.FillDirection.Horizontal
+shopTabLayout.SortOrder = Enum.SortOrder.LayoutOrder
+shopTabLayout.Padding = UDim.new(0, 6)
+shopTabLayout.Parent = shopTabRow
+
+local SHOP_TABS = {
+	{Id = "DONATE", Label = "100% ROLES",   Theme = "REDSTONE", Sprite = "CROWN"},
+	{Id = "CASES",  Label = "CASES",        Theme = "GOLD",     Sprite = "CHEST"},
+	{Id = "ROBUX",  Label = "ROBUX ITEMS",  Theme = "EMERALD",  Sprite = "EMERALD"},
+	{Id = "LOCKER", Label = "COINS & GEAR", Theme = "DIAMOND",  Sprite = "COIN"},
+}
+local shopTabBtns: {[string]: {Btn: TextButton, Lbl: TextLabel, Stroke: UIStroke, SetTheme: (string, Color3?) -> (), ActiveTheme: string}} = {}
+
+for idx, td in ipairs(SHOP_TABS) do
+	local tBtn, tLbl, tSt, setTTheme = makeMcButton(shopTabRow, "Tab_" .. td.Id, UDim2.new(0, 152, 0, 34), UDim2.new(), td.Label, "DARK", 12)
+	tBtn.LayoutOrder = idx
+	tBtn.ZIndex = 18
+	tLbl.ZIndex = 20
+	tLbl.Size = UDim2.new(1, -30, 1, -8)
+	tLbl.Position = UDim2.new(0, 25, 0, 3)
+	local sp = drawPixelSprite(tBtn, "TabSprite", td.Sprite, UDim2.new(0, 15, 0, 15), UDim2.new(0, 7, 0.5, -7))
+	sp.ZIndex = 20
+	for _, px in ipairs(sp:GetChildren()) do
+		if px:IsA("GuiObject") then px.ZIndex = 21 end
+	end
+	shopTabBtns[td.Id] = {Btn = tBtn, Lbl = tLbl, Stroke = tSt, SetTheme = setTTheme, ActiveTheme = td.Theme}
+	tBtn.Activated:Connect(function()
+		if activeShopTab ~= td.Id then
+			activeShopTab = td.Id
+			AudioHelper.Play2D("UiClick", 0.55)
+			rebuildShop()
+		end
+	end)
+end
 
 local shopScroll = Instance.new("ScrollingFrame")
-shopScroll.Size = UDim2.new(1, -28, 1, -68)
-shopScroll.Position = UDim2.new(0, 14, 0, 56)
+shopScroll.Name = "ShopScroll"
+shopScroll.Size = UDim2.new(1, -28, 1, -106)
+shopScroll.Position = UDim2.new(0, 14, 0, 94)
 shopScroll.BackgroundTransparency = 1
 shopScroll.CanvasSize = UDim2.new(0, 0, 0, 0)
 shopScroll.AutomaticCanvasSize = Enum.AutomaticSize.Y
@@ -1697,53 +1713,799 @@ shopScroll.BorderSizePixel = 0
 shopScroll.ZIndex = 17
 shopScroll.Parent = shopModal
 
-local shopGrid = Instance.new("UIGridLayout")
-shopGrid.CellSize = UDim2.new(0, 160, 0, 126)
-shopGrid.CellPadding = UDim2.new(0, 10, 0, 10)
-shopGrid.Parent = shopScroll
+local shopListLayout = Instance.new("UIListLayout")
+shopListLayout.FillDirection = Enum.FillDirection.Vertical
+shopListLayout.SortOrder = Enum.SortOrder.LayoutOrder
+shopListLayout.Padding = UDim.new(0, 10)
+shopListLayout.Parent = shopScroll
 
-local function rebuildShop()
-	for _, c in shopScroll:GetChildren() do
-		if c:IsA("Frame") then c:Destroy() end
+-- ============================================================
+-- ROBUX CHECKOUT HELPER + STUDIO ROBUX TEST DIALOG
+-- ============================================================
+local studioCheckoutOverlay = makeTooltipBox(gui, "StudioRobuxCheckoutModal", UDim2.new(0, 424, 0, 214), UDim2.new(0.5, 0, 0.5, 0), MC.Emerald)
+studioCheckoutOverlay.AnchorPoint = Vector2.new(0.5, 0.5)
+studioCheckoutOverlay.Active = true
+studioCheckoutOverlay.Visible = false
+studioCheckoutOverlay.ZIndex = 34
+local studioCheckoutScale = ensureScale(studioCheckoutOverlay)
+
+local scTitle = pixelLabel(studioCheckoutOverlay, "Title", UDim2.new(1, -24, 0, 24), UDim2.new(0, 12, 0, 14), "ROBLOX STUDIO TEST PURCHASE", MC.Emerald, 14)
+scTitle.ZIndex = 36
+local scItemName = pixelLabel(studioCheckoutOverlay, "ItemName", UDim2.new(1, -24, 0, 28), UDim2.new(0, 12, 0, 46), "ITEM NAME", MC.Gold, 16)
+scItemName.ZIndex = 36
+local scPriceLbl = pixelLabel(studioCheckoutOverlay, "Price", UDim2.new(1, -24, 0, 22), UDim2.new(0, 12, 0, 80), "PRICE: R$ 49", MC.White, 14)
+scPriceLbl.ZIndex = 36
+local scNoteLbl = pixelLabel(studioCheckoutOverlay, "Note", UDim2.new(1, -28, 0, 32), UDim2.new(0, 14, 0, 110),
+	"Studio Dev Test (0 R$ charged).\nLive servers prompt real Roblox MarketplaceService.", MC.Muted, 11, Enum.TextXAlignment.Center, true)
+scNoteLbl.ZIndex = 36
+
+local pendingStudioProductKey: string? = nil
+local scConfirmBtn, scConfirmLbl = makeMcButton(studioCheckoutOverlay, "ConfirmStudioBuy", UDim2.new(0, 206, 0, 36), UDim2.new(0, 16, 1, -50), "BUY R$ (TEST)", "EMERALD", 13)
+scConfirmBtn.ZIndex = 36
+scConfirmLbl.ZIndex = 38
+local scCancelBtn, scCancelLbl = makeMcButton(studioCheckoutOverlay, "CancelStudioBuy", UDim2.new(0, 174, 0, 36), UDim2.new(1, -190, 1, -50), "CANCEL", "REDSTONE", 13)
+scCancelBtn.ZIndex = 36
+scCancelLbl.ZIndex = 38
+
+scConfirmBtn.Activated:Connect(function()
+	local key = pendingStudioProductKey
+	pendingStudioProductKey = nil
+	studioCheckoutOverlay.Visible = false
+	if key then
+		AudioHelper.Play2D("UiClick", 0.6)
+		ShopActionRequest:FireServer("STUDIO_TEST_ROBUX", key)
 	end
-	for _, item in ipairs(GameConfig.SHOP_ITEMS) do
-		local card = makeRecessedSlot(shopScroll, "Card_" .. item.Id, UDim2.new(), UDim2.new())
-		card.ZIndex = 17
+end)
+scCancelBtn.Activated:Connect(function()
+	pendingStudioProductKey = nil
+	studioCheckoutOverlay.Visible = false
+	AudioHelper.Play2D("UiClick", 0.5)
+end)
 
-		local swatch = Instance.new("Frame")
-		swatch.Size = UDim2.new(1, -16, 0, 5)
-		swatch.Position = UDim2.new(0, 8, 0, 8)
-		swatch.BackgroundColor3 = item.Color
-		swatch.BorderSizePixel = 0
-		swatch.ZIndex = 18
-		swatch.Parent = card
+local function initiateRobuxPurchase(productKey: string)
+	local prod = GameConfig.ROBUX_PRODUCTS and GameConfig.ROBUX_PRODUCTS[productKey]
+	if not prod then return end
 
-		local title = pixelLabel(card, "ItemName", UDim2.new(1, -14, 0, 26), UDim2.new(0, 7, 0, 18), string.upper(item.Name), item.Color, 13)
-		title.ZIndex = 18
+	if prod.Kind == "CASE" and currentProfile.PaidRandomRestricted == true then
+		showAlert("ROBUX CRATES RESTRICTED IN YOUR REGION — USE COINS!", MC.Admin)
+		AudioHelper.Play2D("MetalClang", 0.55)
+		return
+	end
 
-		local cat = pixelLabel(card, "ItemCat", UDim2.new(1, -14, 0, 16), UDim2.new(0, 7, 0, 48), string.upper(item.Category) .. " [PERMANENT]", MC.Muted, 11, Enum.TextXAlignment.Center, true)
-		cat.ZIndex = 18
-
-		local owned = currentProfile.Owned and currentProfile.Owned[item.Id] == true
-		local equipped = (currentProfile.EquippedTrail == item.Id) or (currentProfile.EquippedHammer == item.Id)
-		local canAfford = (currentProfile.Coins or 0) >= item.Price
-
-		local btnText = equipped and "EQUIPPED" or (owned and "EQUIP" or (formatNumber(item.Price) .. " COINS"))
-		local btnTheme = equipped and "EMERALD" or (owned and "DIAMOND" or (canAfford and "GOLD" or "LOCKED"))
-		local actionBtn = makeMcButton(card, "BuyEquip", UDim2.new(1, -16, 0, 32), UDim2.new(0, 8, 1, -40), btnText, btnTheme, 12)
-		actionBtn.ZIndex = 18
-		actionBtn.Activated:Connect(function()
-			if owned then
-				ShopActionRequest:FireServer("EQUIP", item.Id)
-			else
-				ShopActionRequest:FireServer("BUY", item.Id)
-			end
+	if prod.ProductId and prod.ProductId > 0 then
+		AudioHelper.Play2D("UiClick", 0.55)
+		local ok = pcall(function()
+			MarketplaceService:PromptProductPurchase(localPlayer, prod.ProductId)
 		end)
+		if not ok then
+			ShopActionRequest:FireServer("PROMPT_ROBUX", productKey)
+		end
+	elseif currentProfile.IsStudio or RunService:IsStudio() then
+		pendingStudioProductKey = productKey
+		scItemName.Text = string.upper(prod.Name)
+		scPriceLbl.Text = "PRICE: R$ " .. tostring(prod.RobuxPrice)
+		scConfirmLbl.Text = "BUY R$ " .. tostring(prod.RobuxPrice) .. " [TEST]"
+		studioCheckoutOverlay.Visible = true
+		studioCheckoutScale.Scale = 0.90
+		TweenService:Create(studioCheckoutScale, TWEEN_SPRING, {Scale = 1}):Play()
+		AudioHelper.Play2D("UiClick", 0.55)
+	else
+		ShopActionRequest:FireServer("PROMPT_ROBUX", productKey)
 	end
 end
-rebuildShop()
 
--- 7B. Central Room Villager Mine Trader Window
+-- ============================================================
+-- CASE ODDS & DETAILS DISCLOSURE MODAL (100% PolicyService Compliant!)
+-- ============================================================
+local caseOddsModal = makeTooltipBox(gui, "CaseOddsModal", UDim2.new(0, 504, 0, 382), UDim2.new(0.5, 0, 0.5, 0), MC.Gold)
+caseOddsModal.AnchorPoint = Vector2.new(0.5, 0.5)
+caseOddsModal.Active = true
+caseOddsModal.Visible = false
+caseOddsModal.ZIndex = 30
+local caseOddsScale = ensureScale(caseOddsModal)
+
+local oddsTitleLbl = pixelLabel(caseOddsModal, "OddsTitle", UDim2.new(1, -64, 0, 26), UDim2.new(0, 16, 0, 12), "CASE ODDS & DETAILS", MC.Gold, 15, Enum.TextXAlignment.Left)
+oddsTitleLbl.ZIndex = 32
+local oddsSubLbl = pixelLabel(caseOddsModal, "OddsSub", UDim2.new(1, -32, 0, 18), UDim2.new(0, 16, 0, 40),
+	"Unowned items prioritized (0 duplicates until full set!)  |  Total = 100.0%", MC.HoverYel, 11, Enum.TextXAlignment.Left, true)
+oddsSubLbl.ZIndex = 32
+
+local oddsCloseBtn, oddsCloseLbl = makeMcButton(caseOddsModal, "CloseOddsBtn", UDim2.new(0, 32, 0, 30), UDim2.new(1, -44, 0, 10), "X", "REDSTONE", 14)
+oddsCloseBtn.ZIndex = 32
+oddsCloseLbl.ZIndex = 34
+oddsCloseBtn.Activated:Connect(function()
+	caseOddsModal.Visible = false
+	AudioHelper.Play2D("UiClick", 0.5)
+end)
+
+local oddsListFrame = Instance.new("ScrollingFrame")
+oddsListFrame.Size = UDim2.new(1, -28, 1, -114)
+oddsListFrame.Position = UDim2.new(0, 14, 0, 64)
+oddsListFrame.BackgroundTransparency = 1
+oddsListFrame.CanvasSize = UDim2.new(0, 0, 0, 0)
+oddsListFrame.AutomaticCanvasSize = Enum.AutomaticSize.Y
+oddsListFrame.ScrollBarThickness = 5
+oddsListFrame.BorderSizePixel = 0
+oddsListFrame.ZIndex = 32
+oddsListFrame.Parent = caseOddsModal
+
+local oddsRowsLayout = Instance.new("UIListLayout")
+oddsRowsLayout.FillDirection = Enum.FillDirection.Vertical
+oddsRowsLayout.SortOrder = Enum.SortOrder.LayoutOrder
+oddsRowsLayout.Padding = UDim.new(0, 6)
+oddsRowsLayout.Parent = oddsListFrame
+
+local oddsFooterNote = pixelLabel(caseOddsModal, "OddsFooter", UDim2.new(1, -28, 0, 32), UDim2.new(0, 14, 1, -40),
+	"Probabilities sum to 100.0% and update dynamically as you collect items.", MC.Muted, 11, Enum.TextXAlignment.Center, true)
+oddsFooterNote.ZIndex = 32
+
+local function openCaseOddsModal(caseId: string)
+	local caseDef = GameConfig.GetCosmeticCase(caseId)
+	if not caseDef then return end
+	for _, c in ipairs(oddsListFrame:GetChildren()) do
+		if c:IsA("GuiObject") then c:Destroy() end
+	end
+
+	oddsTitleLbl.Text = string.upper(caseDef.Name) .. " — ODDS & DETAILS"
+	oddsTitleLbl.TextColor3 = caseDef.Color
+
+	local odds, allOwned = GameConfig.ComputeCaseOdds(caseId, currentProfile.Owned)
+	if allOwned then
+		oddsSubLbl.Text = string.format("ALL %d ITEMS OWNED! Duplicate rolls award +%d Bonus Coins.", #odds, caseDef.DuplicateCoins or 350)
+	else
+		oddsSubLbl.Text = "Smart Protection: Rolls ONLY unowned items! Live odds sum to 100.0%:"
+	end
+
+	for i, entry in ipairs(odds) do
+		local item = GameConfig.GetShopItem(entry.ItemId)
+		local rar = (item and item.Rarity) or "COMMON"
+		local rarCol = (GameConfig.RARITY_COLORS and GameConfig.RARITY_COLORS[rar]) or MC.White
+
+		local row, rowSt = makeRecessedSlot(oddsListFrame, "OddRow_" .. i, UDim2.new(1, -6, 0, 38), UDim2.new())
+		row.LayoutOrder = i
+		row.ZIndex = 33
+		rowSt.Color = entry.Owned and MC.Emerald or rarCol
+
+		local bar = Instance.new("Frame")
+		bar.Size = UDim2.new(0, 5, 1, -8)
+		bar.Position = UDim2.new(0, 5, 0, 4)
+		bar.BackgroundColor3 = rarCol
+		bar.BorderSizePixel = 0
+		bar.ZIndex = 34
+		bar.Parent = row
+
+		local nm = pixelLabel(row, "ItemName", UDim2.new(0.54, -18, 0, 18), UDim2.new(0, 16, 0, 3),
+			item and string.upper(item.Name) or entry.ItemId, rarCol, 12, Enum.TextXAlignment.Left)
+		nm.ZIndex = 34
+
+		local metaTxt = string.format("[%s %s]%s", rar, item and string.upper(item.Category) or "ITEM", entry.Owned and " - OWNED" or "")
+		local sub = pixelLabel(row, "Meta", UDim2.new(0.62, -18, 0, 14), UDim2.new(0, 16, 0, 21),
+			metaTxt, entry.Owned and MC.Emerald or MC.Muted, 10, Enum.TextXAlignment.Left, true)
+		sub.ZIndex = 34
+
+		local pctTxt = (entry.ActiveWeight <= 0)
+			and string.format("OWNED (Base %d%%)", entry.BaseWeight)
+			or string.format("%.2f%%", entry.Percent)
+		local pctLbl = pixelLabel(row, "Pct", UDim2.new(0.38, -12, 1, -8), UDim2.new(0.62, 0, 0, 4),
+			pctTxt, (entry.ActiveWeight > 0) and MC.HoverYel or MC.Muted, 13, Enum.TextXAlignment.Right)
+		pctLbl.ZIndex = 34
+	end
+
+	caseOddsModal.Visible = true
+	caseOddsScale.Scale = 0.90
+	TweenService:Create(caseOddsScale, TWEEN_SPRING, {Scale = 1}):Play()
+end
+
+-- ============================================================
+-- ANIMATED MINECRAFT CASE ROULETTE / SPIN REVEAL MODAL!
+-- ============================================================
+local caseSpinModal, caseSpinRim = makeTooltipBox(gui, "CaseSpinModal", UDim2.new(0, 576, 0, 304), UDim2.new(0.5, 0, 0.5, 0), MC.Gold)
+caseSpinModal.AnchorPoint = Vector2.new(0.5, 0.5)
+caseSpinModal.Active = true
+caseSpinModal.Visible = false
+caseSpinModal.ZIndex = 32
+local caseSpinScale = ensureScale(caseSpinModal)
+
+local spinHeaderLbl = pixelLabel(caseSpinModal, "SpinHeader", UDim2.new(1, -28, 0, 26), UDim2.new(0, 14, 0, 12), "OPENING CASE...", MC.Gold, 16)
+spinHeaderLbl.ZIndex = 34
+
+local spinViewport = makeRecessedSlot(caseSpinModal, "SpinViewport", UDim2.new(1, -32, 0, 128), UDim2.new(0, 16, 0, 46))
+spinViewport.ClipsDescendants = true
+spinViewport.ZIndex = 34
+
+local spinTrack = Instance.new("Frame")
+spinTrack.Name = "SpinTrack"
+spinTrack.Size = UDim2.new(0, 3400, 1, -12)
+spinTrack.Position = UDim2.new(0, 0, 0, 6)
+spinTrack.BackgroundTransparency = 1
+spinTrack.ZIndex = 35
+spinTrack.Parent = spinViewport
+
+-- Center Golden Selector Needle
+local spinNeedle = Instance.new("Frame")
+spinNeedle.Name = "SelectorNeedle"
+spinNeedle.Size = UDim2.new(0, 4, 1, 0)
+spinNeedle.Position = UDim2.new(0.5, -2, 0, 0)
+spinNeedle.BackgroundColor3 = MC.Gold
+spinNeedle.BorderSizePixel = 0
+spinNeedle.ZIndex = 39
+spinNeedle.Parent = spinViewport
+miterStroke(spinNeedle, MC.Black, 1.5, 0)
+
+local spinResultLbl = pixelLabel(caseSpinModal, "SpinResult", UDim2.new(1, -28, 0, 26), UDim2.new(0, 14, 0, 184), "ROLLING...", MC.HoverYel, 15)
+spinResultLbl.ZIndex = 34
+local spinSubResultLbl = pixelLabel(caseSpinModal, "SpinSubResult", UDim2.new(1, -28, 0, 18), UDim2.new(0, 14, 0, 212), "", MC.Muted, 12, Enum.TextXAlignment.Center, true)
+spinSubResultLbl.ZIndex = 34
+
+local lastWonCosmeticId: string? = nil
+local isSpinningCase = false
+
+local spinEquipBtn, spinEquipLbl = makeMcButton(caseSpinModal, "SpinEquipBtn", UDim2.new(0, 196, 0, 36), UDim2.new(0.5, -204, 1, -48), "EQUIP NOW!", "EMERALD", 13)
+spinEquipBtn.ZIndex = 35
+spinEquipLbl.ZIndex = 37
+local spinDoneBtn, spinDoneLbl = makeMcButton(caseSpinModal, "SpinDoneBtn", UDim2.new(0, 196, 0, 36), UDim2.new(0.5, 8, 1, -48), "AWESOME!", "GOLD", 13)
+spinDoneBtn.ZIndex = 35
+spinDoneLbl.ZIndex = 37
+
+spinEquipBtn.Activated:Connect(function()
+	if isSpinningCase then return end
+	if lastWonCosmeticId then
+		ShopActionRequest:FireServer("EQUIP", lastWonCosmeticId)
+		AudioHelper.Play2D("UiClick", 0.6)
+	end
+	caseSpinModal.Visible = false
+end)
+spinDoneBtn.Activated:Connect(function()
+	if isSpinningCase then return end
+	caseSpinModal.Visible = false
+	AudioHelper.Play2D("UiClick", 0.55)
+end)
+
+local CATEGORY_SPRITES: {[string]: string} = {
+	Hat    = "CROWN",
+	Hammer = "PICKAXE",
+	Trail  = "EMERALD",
+}
+
+local function playCaseSpinAnimation(payload)
+	local caseDef = GameConfig.GetCosmeticCase(tostring(payload.caseId or ""))
+	local reel = payload.reel or {}
+	local winIndex = tonumber(payload.winIndex) or 24
+	local wonItemId = tostring(payload.wonItemId or "")
+	local wonItem = GameConfig.GetShopItem(wonItemId)
+	if not wonItem or #reel == 0 then return end
+
+	isSpinningCase = true
+	lastWonCosmeticId = wonItemId
+	caseOddsModal.Visible = false
+	spinEquipBtn.Visible = false
+	spinDoneBtn.Visible = false
+
+	for _, c in ipairs(spinTrack:GetChildren()) do
+		c:Destroy()
+	end
+
+	local CARD_W = 112
+	local CARD_GAP = 8
+	local STEP = CARD_W + CARD_GAP
+
+	for idx, itemId in ipairs(reel) do
+		local it = GameConfig.GetShopItem(itemId)
+		local rar = (it and it.Rarity) or "COMMON"
+		local rarCol = (GameConfig.RARITY_COLORS and GameConfig.RARITY_COLORS[rar]) or MC.White
+
+		local tile, tileSt = makeRecessedSlot(spinTrack, "Reel_" .. idx, UDim2.new(0, CARD_W, 1, -4), UDim2.new(0, (idx - 1) * STEP, 0, 2))
+		tile.ZIndex = 36
+		tileSt.Color = rarCol
+		tileSt.Thickness = 2
+
+		local topAccent = Instance.new("Frame")
+		topAccent.Size = UDim2.new(1, -10, 0, 5)
+		topAccent.Position = UDim2.new(0, 5, 0, 5)
+		topAccent.BackgroundColor3 = rarCol
+		topAccent.BorderSizePixel = 0
+		topAccent.ZIndex = 37
+		topAccent.Parent = tile
+
+		local spKind = CATEGORY_SPRITES[(it and it.Category) or "Trail"] or "EMERALD"
+		local sp = drawPixelSprite(tile, "Icon", spKind, UDim2.new(0, 26, 0, 26), UDim2.new(0.5, -13, 0, 18), it and it.Color)
+		sp.ZIndex = 37
+		for _, px in ipairs(sp:GetChildren()) do
+			if px:IsA("GuiObject") then px.ZIndex = 38 end
+		end
+
+		local nm = pixelLabel(tile, "Name", UDim2.new(1, -10, 0, 32), UDim2.new(0, 5, 0, 50),
+			it and string.upper(it.Name) or itemId, it and it.Color or MC.White, 11)
+		nm.ZIndex = 37
+
+		local catLbl = pixelLabel(tile, "Cat", UDim2.new(1, -10, 0, 14), UDim2.new(0, 5, 1, -20),
+			rar .. " " .. string.upper((it and it.Category) or ""), rarCol, 9, Enum.TextXAlignment.Center, true)
+		catLbl.ZIndex = 37
+	end
+
+	local caseCol = (caseDef and caseDef.Color) or MC.Gold
+	caseSpinRim.Color = caseCol
+	spinHeaderLbl.Text = "OPENING " .. string.upper((caseDef and caseDef.Name) or "MYSTERY CASE") .. "..."
+	spinHeaderLbl.TextColor3 = caseCol
+	spinResultLbl.Text = "SPINNING..."
+	spinResultLbl.TextColor3 = MC.HoverYel
+	spinSubResultLbl.Text = "Good luck!"
+
+	caseSpinModal.Visible = true
+	caseSpinScale.Scale = 0.90
+	TweenService:Create(caseSpinScale, TWEEN_SPRING, {Scale = 1}):Play()
+
+	task.spawn(function()
+		task.wait(0.04)
+		local vpWidth = math.max(480, spinViewport.AbsoluteSize.X)
+		local jitter = math.random(-26, 26)
+		local targetCenter = (winIndex - 1) * STEP + (CARD_W * 0.5) + jitter
+		local startX = 24
+		local finalX = (vpWidth * 0.5) - targetCenter
+
+		local duration = 3.05
+		local t0 = os.clock()
+		local lastTickSlot = -1
+
+		while true do
+			local elapsed = os.clock() - t0
+			local alpha = math.clamp(elapsed / duration, 0, 1)
+			local inv = 1 - alpha
+			local eased = 1 - (inv * inv * inv * inv * inv)
+			local curX = startX + (finalX - startX) * eased
+			spinTrack.Position = UDim2.new(0, math.floor(curX + 0.5), 0, 6)
+
+			local centerOffset = (vpWidth * 0.5) - curX
+			local curSlot = math.floor(centerOffset / STEP)
+			if curSlot ~= lastTickSlot then
+				lastTickSlot = curSlot
+				AudioHelper.Play2D("UiClick", 0.48)
+			end
+
+			if alpha >= 1 or not caseSpinModal.Visible then
+				break
+			end
+			RunService.RenderStepped:Wait()
+		end
+
+		isSpinningCase = false
+		local wonRar = wonItem.Rarity or "RARE"
+		local wonRarCol = (GameConfig.RARITY_COLORS and GameConfig.RARITY_COLORS[wonRar]) or wonItem.Color
+		caseSpinRim.Color = wonRarCol
+		AudioHelper.Play2D("RareBell", 0.85)
+		pulsePop(caseSpinModal, 1.05, 0.22)
+
+		spinHeaderLbl.Text = wonRar .. " DROP UNLOCKED!"
+		spinHeaderLbl.TextColor3 = wonRarCol
+		spinResultLbl.Text = string.upper(wonItem.Name) .. "  [" .. string.upper(wonItem.Category) .. "]"
+		spinResultLbl.TextColor3 = wonItem.Color
+
+		if payload.isDuplicate and (tonumber(payload.bonusCoins) or 0) > 0 then
+			spinSubResultLbl.Text = string.format("Set complete! Duplicate converted -> +%d BONUS COINS!", tonumber(payload.bonusCoins) or 0)
+			spinSubResultLbl.TextColor3 = MC.Gold
+		else
+			spinSubResultLbl.Text = wonItem.Desc or "Saved permanently to your Locker!"
+			spinSubResultLbl.TextColor3 = MC.Emerald
+		end
+
+		spinEquipBtn.Visible = true
+		spinDoneBtn.Visible = true
+		if shopModal.Visible then
+			rebuildShop()
+		end
+	end)
+end
+
+CaseRollResult.OnClientEvent:Connect(playCaseSpinAnimation)
+
+-- ============================================================
+-- REBUILD TABBED LOBBY SHOP CONTENT
+-- ============================================================
+local function buildCosmeticCard(parent: Instance, item: any, layoutOrd: number)
+	local rar = item.Rarity or "COMMON"
+	local rarCol = (GameConfig.RARITY_COLORS and GameConfig.RARITY_COLORS[rar]) or item.Color
+	local owned = (currentProfile.Owned and currentProfile.Owned[item.Id] == true) or (item.Source == "FREE")
+	local equipped = (currentProfile.EquippedTrail == item.Id)
+		or (currentProfile.EquippedHammer == item.Id)
+		or (currentProfile.EquippedHat == item.Id)
+
+	local card, cardSt = makeRecessedSlot(parent, "Card_" .. item.Id, UDim2.new(), UDim2.new())
+	card.LayoutOrder = layoutOrd
+	card.ZIndex = 18
+	if equipped then
+		cardSt.Color = MC.Emerald
+		cardSt.Thickness = 2.5
+	elseif owned then
+		cardSt.Color = rarCol
+	end
+
+	local swatch = Instance.new("Frame")
+	swatch.Size = UDim2.new(1, -14, 0, 5)
+	swatch.Position = UDim2.new(0, 7, 0, 6)
+	swatch.BackgroundColor3 = item.Color
+	swatch.BorderSizePixel = 0
+	swatch.ZIndex = 19
+	swatch.Parent = card
+
+	local spKind = CATEGORY_SPRITES[item.Category] or "EMERALD"
+	local icon = drawPixelSprite(card, "CatIcon", spKind, UDim2.new(0, 16, 0, 16), UDim2.new(0, 8, 0, 16), item.Color)
+	icon.ZIndex = 19
+	for _, px in ipairs(icon:GetChildren()) do
+		if px:IsA("GuiObject") then px.ZIndex = 20 end
+	end
+
+	local rarBadge = pixelLabel(card, "Rarity", UDim2.new(1, -32, 0, 14), UDim2.new(0, 26, 0, 17),
+		rar .. " " .. string.upper(item.Category), rarCol, 10, Enum.TextXAlignment.Left, true)
+	rarBadge.ZIndex = 19
+
+	local title = pixelLabel(card, "ItemName", UDim2.new(1, -14, 0, 22), UDim2.new(0, 7, 0, 35),
+		string.upper(item.Name), item.Color, 12)
+	title.ZIndex = 19
+
+	local desc = pixelLabel(card, "ItemDesc", UDim2.new(1, -14, 0, 26), UDim2.new(0, 7, 0, 58),
+		item.Desc or "", MC.Muted, 10, Enum.TextXAlignment.Center, true)
+	desc.ZIndex = 19
+
+	local btnText = "EQUIP"
+	local btnTheme = "DIAMOND"
+	if equipped then
+		btnText = (item.Category == "Hammer") and "EQUIPPED" or "UNEQUIP"
+		btnTheme = "EMERALD"
+	elseif owned then
+		btnText = "EQUIP"
+		btnTheme = "DIAMOND"
+	elseif item.Source == "ROBUX" then
+		btnText = "R$ " .. tostring(item.RobuxPrice or 79)
+		btnTheme = "EMERALD"
+	elseif item.Source == "CASE" then
+		btnText = string.upper(item.CaseName or "IN CASE")
+		btnTheme = "AMETHYST"
+	else
+		local canAfford = (currentProfile.Coins or 0) >= (item.Price or 0)
+		btnText = formatNumber(item.Price or 0) .. " COINS"
+		btnTheme = canAfford and "GOLD" or "LOCKED"
+	end
+
+	local actionBtn, actionLbl = makeMcButton(card, "BuyEquip_" .. item.Id, UDim2.new(1, -14, 0, 30), UDim2.new(0, 7, 1, -37), btnText, btnTheme, 11)
+	actionBtn.ZIndex = 19
+	actionLbl.ZIndex = 21
+	actionBtn.Activated:Connect(function()
+		if owned then
+			ShopActionRequest:FireServer("EQUIP", item.Id)
+		elseif item.Source == "ROBUX" and item.ProductKey then
+			initiateRobuxPurchase(item.ProductKey)
+		elseif item.Source == "CASE" then
+			activeShopTab = "CASES"
+			AudioHelper.Play2D("UiClick", 0.55)
+			rebuildShop()
+		elseif item.Source == "COINS" then
+			ShopActionRequest:FireServer("BUY", item.Id)
+		end
+	end)
+end
+
+rebuildShop = function()
+	shopCoinsLbl.Text = formatNumber(currentProfile.Coins or 0) .. " COINS"
+
+	for id, ref in pairs(shopTabBtns) do
+		local sel = (id == activeShopTab)
+		ref.SetTheme(sel and ref.ActiveTheme or "DARK", sel and MC.HoverYel or MC.Muted)
+		ref.Stroke.Color = sel and MC.White or MC.Black
+	end
+
+	for _, c in ipairs(shopScroll:GetChildren()) do
+		if c:IsA("GuiObject") then c:Destroy() end
+	end
+
+	if activeShopTab == "DONATE" then
+		local hdr = pixelLabel(shopScroll, "SecRoles", UDim2.new(1, -8, 0, 20), UDim2.new(),
+			"100% GUARANTEED NEXT-ROUND ROLE PASSES (SAVED UNTIL USED!)", MC.Gold, 13, Enum.TextXAlignment.Left)
+		hdr.LayoutOrder = 1
+		hdr.ZIndex = 18
+
+		local roleRow = Instance.new("Frame")
+		roleRow.LayoutOrder = 2
+		roleRow.Size = UDim2.new(1, -8, 0, 178)
+		roleRow.BackgroundTransparency = 1
+		roleRow.ZIndex = 18
+		roleRow.Parent = shopScroll
+
+		local rGrid = Instance.new("UIGridLayout")
+		rGrid.CellSize = UDim2.new(0, 304, 0, 176)
+		rGrid.CellPadding = UDim2.new(0, 10, 0, 10)
+		rGrid.SortOrder = Enum.SortOrder.LayoutOrder
+		rGrid.Parent = roleRow
+
+		for idx, rp in ipairs(GameConfig.ROLE_PASSES or {}) do
+			local tokens = (currentProfile.RoleTokens and currentProfile.RoleTokens[rp.Role]) or 0
+			local isArmed = (currentProfile.ActiveGuaranteedRole == rp.Role) and (tokens > 0)
+
+			local rCard, rSt = makeRecessedSlot(roleRow, "RolePass_" .. rp.Role, UDim2.new(), UDim2.new())
+			rCard.LayoutOrder = idx
+			rCard.ZIndex = 18
+			rSt.Color = isArmed and MC.Gold or rp.Color
+			rSt.Thickness = isArmed and 3 or 2
+
+			local topBar = Instance.new("Frame")
+			topBar.Size = UDim2.new(1, -14, 0, 6)
+			topBar.Position = UDim2.new(0, 7, 0, 6)
+			topBar.BackgroundColor3 = rp.Color
+			topBar.BorderSizePixel = 0
+			topBar.ZIndex = 19
+			topBar.Parent = rCard
+
+			local sp = drawPixelSprite(rCard, "RoleIcon", rp.Sprite, UDim2.new(0, 24, 0, 24), UDim2.new(0, 12, 0, 20))
+			sp.ZIndex = 19
+			for _, px in ipairs(sp:GetChildren()) do
+				if px:IsA("GuiObject") then px.ZIndex = 20 end
+			end
+
+			local nm = pixelLabel(rCard, "PassName", UDim2.new(1, -48, 0, 24), UDim2.new(0, 42, 0, 20),
+				string.upper(rp.Name), rp.Color, 15, Enum.TextXAlignment.Left)
+			nm.ZIndex = 19
+
+			local tokBadge = pixelLabel(rCard, "TokenCount", UDim2.new(1, -20, 0, 18), UDim2.new(0, 12, 0, 50),
+				(tokens > 0)
+					and (isArmed and string.format("OWNED: %dx  [ARMED FOR NEXT MATCH!]", tokens) or string.format("OWNED: %dx  [ON HOLD]", tokens))
+					or "OWNED: 0x  (INSTANT ACTIVATION)",
+				isArmed and MC.XpGreen or MC.HoverYel, 11, Enum.TextXAlignment.Left, true)
+			tokBadge.ZIndex = 19
+
+			local desc = pixelLabel(rCard, "Desc", UDim2.new(1, -20, 0, 36), UDim2.new(0, 10, 0, 72),
+				rp.Desc, MC.White, 11, Enum.TextXAlignment.Left, true)
+			desc.ZIndex = 19
+
+			if tokens > 0 then
+				local armTxt = isArmed and "ARMED (TAP TO HOLD)" or "ARM FOR NEXT ROUND"
+				local armTheme = isArmed and "GOLD" or "STONE"
+				local armBtn, armLbl = makeMcButton(rCard, "ArmRole_" .. rp.Role, UDim2.new(0, 154, 0, 34), UDim2.new(0, 10, 1, -44), armTxt, armTheme, 10)
+				armBtn.ZIndex = 19
+				armLbl.ZIndex = 21
+				armBtn.Activated:Connect(function()
+					ShopActionRequest:FireServer("TOGGLE_ROLE_PASS", rp.Role)
+				end)
+
+				local buyMoreBtn, buyMoreLbl = makeMcButton(rCard, "BuyRole_" .. rp.Role, UDim2.new(0, 122, 0, 34), UDim2.new(1, -132, 1, -44), "+1  R$ " .. tostring(rp.RobuxPrice), "EMERALD", 12)
+				buyMoreBtn.ZIndex = 19
+				buyMoreLbl.ZIndex = 21
+				buyMoreBtn.Activated:Connect(function()
+					initiateRobuxPurchase(rp.ProductKey)
+				end)
+			else
+				local buyBtn, buyLbl = makeMcButton(rCard, "BuyRole_" .. rp.Role, UDim2.new(1, -20, 0, 36), UDim2.new(0, 10, 1, -46),
+					"BUY 100% " .. rp.Role .. "  —  R$ " .. tostring(rp.RobuxPrice), (rp.Role == "ADMIN") and "REDSTONE" or "AMETHYST", 13)
+				buyBtn.ZIndex = 19
+				buyLbl.ZIndex = 21
+				buyBtn.Activated:Connect(function()
+					initiateRobuxPurchase(rp.ProductKey)
+				end)
+			end
+		end
+
+		-- Quick Cross-Links Banner inside Donate Tab so Cases & Direct Robux Items are 1 click away!
+		local promoHdr = pixelLabel(shopScroll, "SecQuickLinks", UDim2.new(1, -8, 0, 20), UDim2.new(),
+			"MYSTERY COSMETIC CASES & EXCLUSIVE ROBUX GEAR", MC.Emerald, 13, Enum.TextXAlignment.Left)
+		promoHdr.LayoutOrder = 3
+		promoHdr.ZIndex = 18
+
+		local promoBox = makeRecessedSlot(shopScroll, "PromoLinksRow", UDim2.new(1, -8, 0, 134), UDim2.new())
+		promoBox.LayoutOrder = 4
+		promoBox.ZIndex = 18
+
+		local pDesc = pixelLabel(promoBox, "PromoDesc", UDim2.new(1, -24, 0, 52), UDim2.new(0, 12, 0, 12),
+			"Open themed Hacker & Supreme Tribunal Cases for custom 3D Hats, Glowing Auras & Ban Hammers — or unlock Mythic Robux cosmetics directly!",
+			MC.White, 12, Enum.TextXAlignment.Center, true)
+		pDesc.ZIndex = 19
+
+		local goCasesBtn, goCasesLbl = makeMcButton(promoBox, "GotoCasesBtn", UDim2.new(0, 286, 0, 42), UDim2.new(0, 14, 1, -54), "OPEN COSMETIC CASES >>", "GOLD", 13)
+		goCasesBtn.ZIndex = 19
+		goCasesLbl.ZIndex = 21
+		goCasesBtn.Activated:Connect(function()
+			activeShopTab = "CASES"
+			AudioHelper.Play2D("UiClick", 0.55)
+			rebuildShop()
+		end)
+
+		local goRobuxBtn, goRobuxLbl = makeMcButton(promoBox, "GotoRobuxBtn", UDim2.new(0, 286, 0, 42), UDim2.new(1, -300, 1, -54), "DIRECT ROBUX ITEMS >>", "EMERALD", 13)
+		goRobuxBtn.ZIndex = 19
+		goRobuxLbl.ZIndex = 21
+		goRobuxBtn.Activated:Connect(function()
+			activeShopTab = "ROBUX"
+			AudioHelper.Play2D("UiClick", 0.55)
+			rebuildShop()
+		end)
+
+	elseif activeShopTab == "CASES" then
+		local hdr = pixelLabel(shopScroll, "SecCases", UDim2.new(1, -8, 0, 20), UDim2.new(),
+			"THEMED MYSTERY CASES  (ZERO DUPLICATES UNTIL FULL SET!)", MC.Gold, 13, Enum.TextXAlignment.Left)
+		hdr.LayoutOrder = 1
+		hdr.ZIndex = 18
+
+		local caseGridHolder = Instance.new("Frame")
+		caseGridHolder.LayoutOrder = 2
+		caseGridHolder.Size = UDim2.new(1, -8, 0, 232)
+		caseGridHolder.BackgroundTransparency = 1
+		caseGridHolder.ZIndex = 18
+		caseGridHolder.Parent = shopScroll
+
+		local cg = Instance.new("UIGridLayout")
+		cg.CellSize = UDim2.new(0, 304, 0, 228)
+		cg.CellPadding = UDim2.new(0, 10, 0, 10)
+		cg.SortOrder = Enum.SortOrder.LayoutOrder
+		cg.Parent = caseGridHolder
+
+		for idx, cDef in ipairs(GameConfig.COSMETIC_CASES or {}) do
+			local ownedInCase = 0
+			for _, d in ipairs(cDef.Drops) do
+				if currentProfile.Owned and currentProfile.Owned[d.ItemId] then
+					ownedInCase += 1
+				end
+			end
+
+			local cCard, cSt = makeRecessedSlot(caseGridHolder, "CaseCard_" .. cDef.Id, UDim2.new(), UDim2.new())
+			cCard.LayoutOrder = idx
+			cCard.ZIndex = 18
+			cSt.Color = cDef.Color
+			cSt.Thickness = 2
+
+			local bar = Instance.new("Frame")
+			bar.Size = UDim2.new(1, -14, 0, 6)
+			bar.Position = UDim2.new(0, 7, 0, 6)
+			bar.BackgroundColor3 = cDef.Color
+			bar.BorderSizePixel = 0
+			bar.ZIndex = 19
+			bar.Parent = cCard
+
+			local chestSp = drawPixelSprite(cCard, "ChestIcon", "CHEST", UDim2.new(0, 28, 0, 28), UDim2.new(0, 12, 0, 20))
+			chestSp.ZIndex = 19
+			for _, px in ipairs(chestSp:GetChildren()) do
+				if px:IsA("GuiObject") then px.ZIndex = 20 end
+			end
+
+			local cTitle = pixelLabel(cCard, "CaseTitle", UDim2.new(1, -54, 0, 22), UDim2.new(0, 46, 0, 18),
+				string.upper(cDef.Name), cDef.Color, 14, Enum.TextXAlignment.Left)
+			cTitle.ZIndex = 19
+
+			local progTxt = string.format("COLLECTED: %d / %d ITEMS", ownedInCase, #cDef.Drops)
+			local cProg = pixelLabel(cCard, "CaseProg", UDim2.new(1, -54, 0, 15), UDim2.new(0, 46, 0, 40),
+				progTxt, (ownedInCase >= #cDef.Drops) and MC.XpGreen or MC.HoverYel, 10, Enum.TextXAlignment.Left, true)
+			cProg.ZIndex = 19
+
+			local cDesc = pixelLabel(cCard, "CaseDesc", UDim2.new(1, -20, 0, 42), UDim2.new(0, 10, 0, 62),
+				cDef.Desc, MC.White, 11, Enum.TextXAlignment.Left, true)
+			cDesc.ZIndex = 19
+
+			-- Accessible "ODDS & DETAILS" button BEFORE purchase (Required by Roblox Paid Random Items policy!)
+			local oddsBtn, oddsLbl = makeMcButton(cCard, "OddsBtn_" .. cDef.Id, UDim2.new(1, -20, 0, 28), UDim2.new(0, 10, 0, 112),
+				"ODDS & DETAILS (100%)", "STONE", 11)
+			oddsBtn.ZIndex = 19
+			oddsLbl.ZIndex = 21
+			oddsBtn.Activated:Connect(function()
+				AudioHelper.Play2D("UiClick", 0.55)
+				openCaseOddsModal(cDef.Id)
+			end)
+
+			local restricted = (currentProfile.PaidRandomRestricted == true)
+			local robuxTxt = restricted and "R$ RESTRICTED" or ("OPEN  R$ " .. tostring(cDef.RobuxPrice))
+			local robuxTheme = restricted and "LOCKED" or "EMERALD"
+			local buyRobuxBtn, buyRobuxLbl = makeMcButton(cCard, "OpenRobux_" .. cDef.Id, UDim2.new(0, 138, 0, 36), UDim2.new(0, 10, 1, -46),
+				robuxTxt, robuxTheme, 11)
+			buyRobuxBtn.ZIndex = 19
+			buyRobuxLbl.ZIndex = 21
+			buyRobuxBtn.Activated:Connect(function()
+				initiateRobuxPurchase(cDef.ProductKey)
+			end)
+
+			local canCoins = (currentProfile.Coins or 0) >= cDef.CoinPrice
+			local buyCoinsBtn, buyCoinsLbl = makeMcButton(cCard, "OpenCoins_" .. cDef.Id, UDim2.new(0, 138, 0, 36), UDim2.new(1, -148, 1, -46),
+				formatNumber(cDef.CoinPrice) .. " COINS", canCoins and "GOLD" or "LOCKED", 11)
+			buyCoinsBtn.ZIndex = 19
+			buyCoinsLbl.ZIndex = 21
+			buyCoinsBtn.Activated:Connect(function()
+				ShopActionRequest:FireServer("BUY_CASE_COINS", cDef.Id)
+			end)
+		end
+
+		-- Preview grid of all Case Drops right underneath so players can see & equip what they unboxed!
+		local previewHdr = pixelLabel(shopScroll, "SecCaseDrops", UDim2.new(1, -8, 0, 20), UDim2.new(),
+			"ALL CASE COSMETICS (TAP UNLOCKED ITEMS TO EQUIP!)", MC.Digger, 12, Enum.TextXAlignment.Left)
+		previewHdr.LayoutOrder = 3
+		previewHdr.ZIndex = 18
+
+		local dropsGridFrame = Instance.new("Frame")
+		dropsGridFrame.LayoutOrder = 4
+		dropsGridFrame.Size = UDim2.new(1, -8, 0, 0)
+		dropsGridFrame.AutomaticSize = Enum.AutomaticSize.Y
+		dropsGridFrame.BackgroundTransparency = 1
+		dropsGridFrame.ZIndex = 18
+		dropsGridFrame.Parent = shopScroll
+
+		local dgl = Instance.new("UIGridLayout")
+		dgl.CellSize = UDim2.new(0, 198, 0, 126)
+		dgl.CellPadding = UDim2.new(0, 10, 0, 10)
+		dgl.SortOrder = Enum.SortOrder.LayoutOrder
+		dgl.Parent = dropsGridFrame
+
+		local dOrd = 0
+		for _, item in ipairs(GameConfig.SHOP_ITEMS) do
+			if item.Source == "CASE" then
+				dOrd += 1
+				buildCosmeticCard(dropsGridFrame, item, dOrd)
+			end
+		end
+
+	elseif activeShopTab == "ROBUX" then
+		local hdr = pixelLabel(shopScroll, "SecRobuxDirect", UDim2.new(1, -8, 0, 20), UDim2.new(),
+			"DIRECT ROBUX COSMETICS (INSTANT PERMANENT UNLOCK — NO RNG!)", MC.Emerald, 13, Enum.TextXAlignment.Left)
+		hdr.LayoutOrder = 1
+		hdr.ZIndex = 18
+
+		local rbxGridFrame = Instance.new("Frame")
+		rbxGridFrame.LayoutOrder = 2
+		rbxGridFrame.Size = UDim2.new(1, -8, 0, 0)
+		rbxGridFrame.AutomaticSize = Enum.AutomaticSize.Y
+		rbxGridFrame.BackgroundTransparency = 1
+		rbxGridFrame.ZIndex = 18
+		rbxGridFrame.Parent = shopScroll
+
+		local rgl = Instance.new("UIGridLayout")
+		rgl.CellSize = UDim2.new(0, 198, 0, 132)
+		rgl.CellPadding = UDim2.new(0, 10, 0, 10)
+		rgl.SortOrder = Enum.SortOrder.LayoutOrder
+		rgl.Parent = rbxGridFrame
+
+		local rOrd = 0
+		for _, item in ipairs(GameConfig.SHOP_ITEMS) do
+			if item.Source == "ROBUX" then
+				rOrd += 1
+				buildCosmeticCard(rbxGridFrame, item, rOrd)
+			end
+		end
+
+	else
+		-- LOCKER & COINS TAB: Organized by Category (3D Hats, Admin Ban Hammers, Trails & Auras)
+		local sections = {
+			{Cat = "Hat",    Title = "3D BLOCKY HATS & CROWNS (AUTO-HIDDEN IN 1ST PERSON)", Col = MC.Gold},
+			{Cat = "Hammer", Title = "ADMIN BAN HAMMERS (3D WEAPON SKINS)",                 Col = MC.Admin},
+			{Cat = "Trail",  Title = "TRAILS & PARTICLE AURAS",                             Col = MC.Digger},
+		}
+		for sIdx, sec in ipairs(sections) do
+			local sHdr = pixelLabel(shopScroll, "Sec_" .. sec.Cat, UDim2.new(1, -8, 0, 20), UDim2.new(),
+				sec.Title, sec.Col, 12, Enum.TextXAlignment.Left)
+			sHdr.LayoutOrder = sIdx * 2 - 1
+			sHdr.ZIndex = 18
+
+			local gridHolder = Instance.new("Frame")
+			gridHolder.LayoutOrder = sIdx * 2
+			gridHolder.Size = UDim2.new(1, -8, 0, 0)
+			gridHolder.AutomaticSize = Enum.AutomaticSize.Y
+			gridHolder.BackgroundTransparency = 1
+			gridHolder.ZIndex = 18
+			gridHolder.Parent = shopScroll
+
+			local gl = Instance.new("UIGridLayout")
+			gl.CellSize = UDim2.new(0, 198, 0, 126)
+			gl.CellPadding = UDim2.new(0, 10, 0, 10)
+			gl.SortOrder = Enum.SortOrder.LayoutOrder
+			gl.Parent = gridHolder
+
+			local ord = 0
+			for _, item in ipairs(GameConfig.SHOP_ITEMS) do
+				if item.Category == sec.Cat then
+					ord += 1
+					buildCosmeticCard(gridHolder, item, ord)
+				end
+			end
+		end
+	end
+end
+closeShopSubOverlays = function()
+	caseOddsModal.Visible = false
+	studioCheckoutOverlay.Visible = false
+end
+rebuildShop()
+end
+
 local traderModal = makeStonePanel(gui, "MineTraderModal", UDim2.new(0, 628, 0, 484), UDim2.new(0.5, 0, 0.5, 0),
 	MC.WinBg, MC.WinHi, MC.WinSh)
 traderModal.AnchorPoint = Vector2.new(0.5, 0.5)
@@ -2293,6 +3055,7 @@ local function setShopModalOpen(open: boolean)
 		TweenService:Create(shopScale, TWEEN_SPRING, {Scale = 1}):Play()
 	else
 		shopModal.Visible = false
+		if closeShopSubOverlays then closeShopSubOverlays() end
 	end
 	refreshBackdrop()
 end
@@ -2865,7 +3628,7 @@ local PHASE_DISPLAY: {[string]: string} = {
 
 local PHASE_MAX_DURATION: {[string]: number} = {
 	INTERMISSION = GameConfig.INTERMISSION_TIME or 12,
-	MINING       = GameConfig.ROUND_TIME or 180,
+	MINING       = GameConfig.ROUND_TIME or 600,
 	TRIAL        = GameConfig.TRIAL_TIME or 18,
 	ROUND_END    = GameConfig.ROUND_END_TIME or 7,
 }
@@ -2933,7 +3696,6 @@ GameStateSync.OnClientEvent:Connect(function(st)
 		ic.Visible = (k == activeIconKey)
 	end
 
-	-- Update Minecraft Notched Boss-Bar Timer Fill!
 	local maxDur = math.max(1, PHASE_MAX_DURATION[st.phase] or 60)
 	local bossRatio = math.clamp(tVal / maxDur, 0, 1)
 	bossBarFill.BackgroundColor3 = urgentTimer and MC.Admin or roleAccent
@@ -2946,12 +3708,13 @@ GameStateSync.OnClientEvent:Connect(function(st)
 
 	local inLobby = (st.phase == "INTERMISSION" or st.phase == "ROUND_END")
 	local canUseLobbyShop = (st.role == "LOBBY" or st.role == "SPECTATOR")
-	lobbyBar.Visible = inLobby or (st.role == "SPECTATOR")
+	lobbyBar.Visible = false
 	shopToggleBtn.Visible = canUseLobbyShop
 
 	queueBox.Visible = (st.phase == "INTERMISSION")
 	if queueBox.Visible then
 		local qCount = st.queueCount or 0
+		local minP = st.minRoundPlayers or (GameConfig.MIN_PLAYERS_TO_START or 3)
 		local maxP = st.maxRoundPlayers or (GameConfig.MAX_ROUND_PLAYERS or 10)
 		local inQ = (st.inQueue == true)
 		if lastInQueueSeen ~= nil and inQ ~= lastInQueueSeen then
@@ -2959,16 +3722,26 @@ GameStateSync.OnClientEvent:Connect(function(st)
 		end
 		lastInQueueSeen = inQ
 
+		local armedRole = (currentProfile.ActiveGuaranteedRole or "")
+		local armedTokens = (armedRole ~= "" and currentProfile.RoleTokens and currentProfile.RoleTokens[armedRole]) or 0
+		local armedSuffix = (armedTokens > 0) and ("  |  100% " .. armedRole .. "!") or ""
+
 		if inQ then
-			queueStatusLbl.Text = string.format("READY IN PLAY ZONE  [%d / %d]", qCount, maxP)
-			queueStatusLbl.TextColor3 = MC.XpGreen
-			queuePillStroke.Color = MC.Emerald
+			if qCount < minP then
+				queueStatusLbl.Text = string.format("IN PLAY ZONE [%d/%d] — NEED %d MORE%s", qCount, minP, minP - qCount, armedSuffix)
+				queueStatusLbl.TextColor3 = (armedTokens > 0) and MC.Gold or MC.HoverYel
+				queuePillStroke.Color = MC.Gold
+			else
+				queueStatusLbl.Text = string.format("READY IN PLAY ZONE  [%d / %d]%s", qCount, maxP, armedSuffix)
+				queueStatusLbl.TextColor3 = (armedTokens > 0) and MC.Gold or MC.XpGreen
+				queuePillStroke.Color = (armedTokens > 0) and MC.Gold or MC.Emerald
+			end
 		elseif qCount >= maxP then
-			queueStatusLbl.Text = string.format("PLAY ZONE FULL  [%d / %d]", qCount, maxP)
+			queueStatusLbl.Text = string.format("PLAY ZONE FULL  [%d / %d]%s", qCount, maxP, armedSuffix)
 			queueStatusLbl.TextColor3 = MC.Admin
 			queuePillStroke.Color = MC.Admin
 		else
-			queueStatusLbl.Text = string.format("STEP INTO GREEN PLAY ZONE  [%d / %d]", qCount, maxP)
+			queueStatusLbl.Text = string.format("STEP INTO GREEN PLAY ZONE  [%d / %d  MIN %d]%s", qCount, maxP, minP, armedSuffix)
 			queueStatusLbl.TextColor3 = MC.HoverYel
 			queuePillStroke.Color = MC.Gold
 		end
@@ -3020,7 +3793,6 @@ GameStateSync.OnClientEvent:Connect(function(st)
 
 	adminMini.Visible = (inMining and st.role == "ADMIN")
 
-	-- Shared Team Quota Card is ONLY shown to Diggers & Cheaters (100% hidden from Admin!)
 	local showTeamQuota = inMining and (st.role == "CHEATER" or st.role == "DIGGER") and (st.teamQuotaTarget ~= nil)
 	quotaFrame.Visible = showTeamQuota
 	matchGearBar.Visible = showTeamQuota
@@ -3090,7 +3862,6 @@ GameStateSync.OnClientEvent:Connect(function(st)
 		updateInventoryUI(st.inventory, st.maxInventory)
 	end
 
-	-- Update Pixel-Art Minecraft Hearts for Admin Strikes!
 	local curStrikes = math.max(0, st.adminStrikes or 0)
 	local maxStrikes = math.clamp(st.maxStrikes or 2, 1, MAX_HEARTS_UI)
 	for i = 1, MAX_HEARTS_UI do

@@ -12,7 +12,7 @@ local GameConfig = require(ReplicatedStorage.Modules:WaitForChild("GameConfig"))
 
 local ToonyVisualsService = {}
 
-local LOBBY_VERSION = 6
+local LOBBY_VERSION = 7
 local COURTROOM_VERSION = 2
 local TEX = GameConfig.TOONY_TEXTURES
 
@@ -1034,23 +1034,7 @@ function ToonyVisualsService.RebuildLobby()
 	end
 	mkPart(pavilion, "PavRoof", Vector3.new(6.4, 1.30, 34.0), CFrame.new(-31.2, Y_GROUND + 15.10, 2.0) * CFrame.Angles(0, 0, math.rad(-10)), COL.OakPlank, Enum.Material.WoodPlanks, true)
 
-	-- 4 Symmetrical Role Preference Walk-On Pads seated cleanly ABOVE WestPath (Workspace.Lobby.RolePads.<ID>)
-	local rolePadsFolder = Instance.new("Folder")
-	rolePadsFolder.Name = "RolePads"
-	rolePadsFolder.Parent = lobby
-
-	local padSpecs = {
-		{Id = "ADMIN",   Title = "PREFER\nADMIN",   Col = COL.Redstone, Z = -9.0},
-		{Id = "CHEATER", Title = "PREFER\nCHEATER", Col = COL.Amethyst, Z = -1.7},
-		{Id = "DIGGER",  Title = "PREFER\nDIGGER",  Col = COL.Diamond,  Z =  5.6},
-		{Id = "AUTO",    Title = "RANDOM\nAUTO",    Col = COL.Gold,     Z = 12.9},
-	}
-	for _, ps in ipairs(padSpecs) do
-		mkPart(pavilion, "PadFrame_" .. ps.Id, Vector3.new(6.6, 0.20, 6.0), CFrame.new(-22.0, Y_PLAZA + 0.12, ps.Z), COL.StoneDark, Enum.Material.Cobblestone, true)
-		local pad = mkPart(rolePadsFolder, ps.Id, Vector3.new(5.8, 0.22, 5.4), CFrame.new(-22.0, Y_PLAZA + 0.35, ps.Z), COL.Obsidian, Enum.Material.SmoothPlastic, true)
-		pad:SetAttribute("RolePref", ps.Id)
-		makeSurfacePlaque(pad, Enum.NormalId.Top, ps.Title, nil, ps.Col, 260, 230)
-	end
+	-- Role Preference Walk-On Pads removed: roles are assigned purely randomly at round start (1 Admin, 1 Cheater, rest Diggers)!
 
 	-- ============================================================
 	-- 5. EAST VILLAGE BLACKSMITH & COSMETICS SHOP STALL + ARMORER NPC
@@ -1076,17 +1060,21 @@ function ToonyVisualsService.RebuildLobby()
 	end
 
 	local shopSign = mkPart(shop, "ShopSign", Vector3.new(13.6, 3.0, 0.85), shopCF * CFrame.new(0, 13.40, -3.0), COL.Obsidian, Enum.Material.SmoothPlastic, true)
-	makeSurfacePlaque(shopSign, Enum.NormalId.Front, "TRAILS & HAMMER SHOP", "[E] Cosmetic Auras & Ban Hammers", COL.Gold, 620, 150)
-	makeSurfacePlaque(shopSign, Enum.NormalId.Back,  "TRAILS & HAMMER SHOP", "[E] Cosmetic Auras & Ban Hammers", COL.Gold, 620, 150)
+	makeSurfacePlaque(shopSign, Enum.NormalId.Front, "SHOP, CASES & DONATE", "[E] 100% Roles, Crates & Cosmetics", COL.Gold, 640, 150)
+	makeSurfacePlaque(shopSign, Enum.NormalId.Back,  "SHOP, CASES & DONATE", "[E] 100% Roles, Crates & Cosmetics", COL.Gold, 640, 150)
 
-	-- Disjoint Counter Display Props (SmoothPlastic gems & hammer so they don't emit harsh Neon bloom)
-	mkPart(shop, "AnvilBase", Vector3.new(1.8, 0.46, 1.2), shopCF * CFrame.new(-3.6, 4.17, -2.5), COL.Deepslate, Enum.Material.Basalt, false)
-	mkPart(shop, "AnvilTop",  Vector3.new(2.2, 0.64, 1.3), shopCF * CFrame.new(-3.6, 4.74, -2.5), COL.Deepslate, Enum.Material.Basalt, false)
-	local hammerCF = shopCF * CFrame.new(-2.95, 5.95, -2.5) * CFrame.Angles(0, 0, math.rad(-32))
+	-- Disjoint Counter Display Props (Hammer on Anvil, Glowing Mystery Case Chest & Gems — zero overlap!)
+	mkPart(shop, "AnvilBase", Vector3.new(1.8, 0.46, 1.2), shopCF * CFrame.new(-3.8, 4.17, -2.5), COL.Deepslate, Enum.Material.Basalt, false)
+	mkPart(shop, "AnvilTop",  Vector3.new(2.2, 0.64, 1.3), shopCF * CFrame.new(-3.8, 4.74, -2.5), COL.Deepslate, Enum.Material.Basalt, false)
+	local hammerCF = shopCF * CFrame.new(-3.15, 5.95, -2.5) * CFrame.Angles(0, 0, math.rad(-32))
 	mkPart(shop, "DispHammerHandle", Vector3.new(0.26, 1.70, 0.26), hammerCF, COL.OakPlank, Enum.Material.WoodPlanks, false)
 	mkPart(shop, "DispHammerHead",   Vector3.new(1.40, 0.88, 0.88), hammerCF * CFrame.new(0, 1.31, 0), COL.Redstone, Enum.Material.SmoothPlastic, false)
-	mkPart(shop, "DispCyanGem",      Vector3.new(0.92, 1.22, 0.92), shopCF * CFrame.new(2.2, 4.56, -2.5) * CFrame.Angles(0, math.rad(35), 0), COL.Diamond, Enum.Material.SmoothPlastic, false)
-	mkPart(shop, "DispGoldGem",      Vector3.new(0.82, 1.04, 0.82), shopCF * CFrame.new(3.9, 4.48, -2.5) * CFrame.Angles(0, math.rad(15), 0), COL.Gold, Enum.Material.SmoothPlastic, false)
+	-- Blocky Minecraft Mystery Crate Prop on Counter Center-Right
+	mkPart(shop, "DispCaseBox",   Vector3.new(1.36, 1.12, 1.26), shopCF * CFrame.new(0.2, 4.50, -2.5) * CFrame.Angles(0, math.rad(-12), 0), COL.Obsidian, Enum.Material.SmoothPlastic, false)
+	mkPart(shop, "DispCaseLatch", Vector3.new(0.32, 0.36, 0.14), shopCF * CFrame.new(0.2, 4.58, -2.5) * CFrame.Angles(0, math.rad(-12), 0) * CFrame.new(0, 0, -0.71), COL.Gold, Enum.Material.Metal, false)
+	mkPart(shop, "DispCaseTrim",  Vector3.new(1.42, 0.18, 1.32), shopCF * CFrame.new(0.2, 5.16, -2.5) * CFrame.Angles(0, math.rad(-12), 0), COL.Gold, Enum.Material.Metal, false)
+	mkPart(shop, "DispCyanGem",   Vector3.new(0.92, 1.22, 0.92), shopCF * CFrame.new(2.5, 4.56, -2.5) * CFrame.Angles(0, math.rad(35), 0), COL.Diamond, Enum.Material.SmoothPlastic, false)
+	mkPart(shop, "DispGoldGem",   Vector3.new(0.82, 1.04, 0.82), shopCF * CFrame.new(4.1, 4.48, -2.5) * CFrame.Angles(0, math.rad(15), 0), COL.Gold, Enum.Material.SmoothPlastic, false)
 
 	-- Detailed Articulated Minecraft Armorer Villager Shopkeeper NPC standing on a sturdy wooden riser behind the counter!
 	mkPart(shop, "ArmorerStep", Vector3.new(3.4, 0.78, 2.4), shopCF * CFrame.new(0, 0.89, 0.40), COL.OakPlank, Enum.Material.WoodPlanks, true)
@@ -1103,8 +1091,8 @@ function ToonyVisualsService.RebuildLobby()
 	promptPart.CastShadow = false
 	local shopPrompt = Instance.new("ProximityPrompt")
 	shopPrompt.Name = "OpenShopPrompt"
-	shopPrompt.ObjectText = "COSMETIC SHOP"
-	shopPrompt.ActionText = "Browse Trails & Hammers"
+	shopPrompt.ObjectText = "SHOP, CASES & DONATE"
+	shopPrompt.ActionText = "Roles, Crates & Cosmetics"
 	shopPrompt.KeyboardKeyCode = Enum.KeyCode.E
 	shopPrompt.HoldDuration = 0
 	shopPrompt.MaxActivationDistance = 13
@@ -2121,9 +2109,359 @@ function ToonyVisualsService.RebuildCourtroom()
 	court:SetAttribute("ToonyCourtVersion", COURTROOM_VERSION)
 end
 
+-- ============================================================
+-- CUSTOM 3D COSMETIC BAN HAMMERS & 3D BLOCKY MINECRAFT HEADGEAR
+-- ============================================================
+function ToonyVisualsService.InstallCosmeticTools()
+	local assets = ReplicatedStorage:FindFirstChild("Assets")
+	if not assets then
+		assets = Instance.new("Folder")
+		assets.Name = "Assets"
+		assets.Parent = ReplicatedStorage
+	end
+	local toolsFolder = assets:FindFirstChild("Tools")
+	if not toolsFolder then
+		toolsFolder = Instance.new("Folder")
+		toolsFolder.Name = "Tools"
+		toolsFolder.Parent = assets
+	end
+
+	local function buildHammerTool(
+		toolId: string,
+		haftCol: Color3,
+		haftMat: Enum.Material,
+		pommelCol: Color3,
+		headCol: Color3,
+		headMat: Enum.Material,
+		faceCol: Color3,
+		coreCol: Color3,
+		lightCol: Color3,
+		extraBuilder: ((Tool, Part) -> ())?
+	)
+		local old = toolsFolder:FindFirstChild(toolId)
+		if old then old:Destroy() end
+
+		local tool = Instance.new("Tool")
+		tool.Name = toolId
+		tool.RequiresHandle = true
+		tool.CanBeDropped = false
+		tool.Grip = CFrame.new(0, -1.2, 0)
+
+		local handle = Instance.new("Part")
+		handle.Name = "Handle"
+		handle.Size = Vector3.new(0.40, 3.20, 0.40)
+		handle.Color = haftCol
+		handle.Material = haftMat
+		handle.CanCollide = false
+		handle.CanQuery = false
+		handle.CanTouch = false
+		handle.Massless = true
+		handle.CFrame = CFrame.new(0, 0, 0)
+		handle.Parent = tool
+
+		local function addSubPart(pName: string, sz: Vector3, relCF: CFrame, col: Color3, mat: Enum.Material): Part
+			local p = Instance.new("Part")
+			p.Name = pName
+			p.Size = sz
+			p.Color = col
+			p.Material = mat
+			p.CanCollide = false
+			p.CanQuery = false
+			p.CanTouch = false
+			p.Massless = true
+			p.CFrame = handle.CFrame * relCF
+			p.Parent = tool
+			local w = Instance.new("WeldConstraint")
+			w.Part0 = handle
+			w.Part1 = p
+			w.Parent = p
+			return p
+		end
+
+		addSubPart("Pommel",      Vector3.new(0.58, 0.36, 0.58), CFrame.new(0, -1.56, 0), pommelCol, Enum.Material.Metal)
+		addSubPart("NeckCollar",  Vector3.new(0.62, 0.28, 0.62), CFrame.new(0, 0.82, 0),  pommelCol, Enum.Material.Metal)
+		local headPart = addSubPart("HeadCore", Vector3.new(1.52, 1.46, 2.68), CFrame.new(0, 1.66, 0), headCol, headMat)
+		addSubPart("StrikeFaceF", Vector3.new(1.64, 1.56, 0.30), CFrame.new(0, 1.66, -1.18), faceCol, Enum.Material.Metal)
+		addSubPart("StrikeFaceB", Vector3.new(1.64, 1.56, 0.30), CFrame.new(0, 1.66,  1.18), faceCol, Enum.Material.Metal)
+		addSubPart("RuneBand",    Vector3.new(1.60, 0.44, 1.24), CFrame.new(0, 1.66, 0),     coreCol, Enum.Material.Neon)
+
+		local pl = Instance.new("PointLight")
+		pl.Color = lightCol
+		pl.Brightness = 0.85
+		pl.Range = 10
+		pl.Shadows = false
+		pl.Parent = headPart
+
+		if extraBuilder then
+			extraBuilder(tool, handle)
+		end
+
+		tool.Parent = toolsFolder
+	end
+
+	-- 1. Supreme Gold Gavel (Courtroom High Judge oak & solid-gold gavel!)
+	buildHammerTool(
+		"GavelOfJustice",
+		Color3.fromRGB(108, 68, 36), Enum.Material.Wood,
+		Color3.fromRGB(245, 198, 56),
+		Color3.fromRGB(132, 84, 44), Enum.Material.Wood,
+		Color3.fromRGB(250, 204, 62),
+		Color3.fromRGB(255, 236, 140),
+		Color3.fromRGB(255, 214, 96),
+		function(tool, handle)
+			local crest = Instance.new("Part")
+			crest.Name = "JudgeCrest"
+			crest.Size = Vector3.new(0.76, 0.32, 0.76)
+			crest.Color = Color3.fromRGB(250, 204, 62)
+			crest.Material = Enum.Material.Metal
+			crest.CanCollide, crest.CanQuery, crest.CanTouch, crest.Massless = false, false, false, true
+			crest.CFrame = handle.CFrame * CFrame.new(0, 2.54, 0) * CFrame.Angles(0, math.rad(45), 0)
+			crest.Parent = tool
+			local w = Instance.new("WeldConstraint")
+			w.Part0, w.Part1, w.Parent = handle, crest, crest
+		end
+	)
+
+	-- 2. 404 Glitch Mallet (Matrix-neon & amethyst corrupted exploit crusher with floating glitch cubes!)
+	buildHammerTool(
+		"GlitchBreaker",
+		Color3.fromRGB(24, 22, 34), Enum.Material.Metal,
+		Color3.fromRGB(68, 255, 126),
+		Color3.fromRGB(28, 18, 46), Enum.Material.Basalt,
+		Color3.fromRGB(62, 245, 118),
+		Color3.fromRGB(198, 78, 255),
+		Color3.fromRGB(82, 255, 146),
+		function(tool, handle)
+			local offsets = {
+				{pos = Vector3.new( 0.98, 2.25, -0.75), col = Color3.fromRGB(72, 255, 136)},
+				{pos = Vector3.new(-0.96, 1.10,  0.80), col = Color3.fromRGB(206, 84, 255)},
+			}
+			for i, inf in ipairs(offsets) do
+				local bit = Instance.new("Part")
+				bit.Name = "GlitchBit_" .. i
+				bit.Size = Vector3.new(0.32, 0.32, 0.32)
+				bit.Color = inf.col
+				bit.Material = Enum.Material.Neon
+				bit.CanCollide, bit.CanQuery, bit.CanTouch, bit.Massless = false, false, false, true
+				bit.CFrame = handle.CFrame * CFrame.new(inf.pos) * CFrame.Angles(math.rad(25), math.rad(35), 0)
+				bit.Parent = tool
+				local w = Instance.new("WeldConstraint")
+				w.Part0, w.Part1, w.Parent = handle, bit, bit
+			end
+		end
+	)
+
+	-- 3. Lava Executioner (Molten CrackedLava & Obsidian Courtroom Pit Warhammer with ember particles!)
+	buildHammerTool(
+		"MagmaExecutioner",
+		Color3.fromRGB(34, 30, 38), Enum.Material.Basalt,
+		Color3.fromRGB(218, 138, 28),
+		Color3.fromRGB(244, 92, 20), Enum.Material.CrackedLava,
+		Color3.fromRGB(26, 22, 34),
+		Color3.fromRGB(255, 168, 38),
+		Color3.fromRGB(255, 112, 28),
+		function(tool, handle)
+			local hc = tool:FindFirstChild("HeadCore")
+			if hc then
+				local em = Instance.new("ParticleEmitter")
+				em.Name = "HammerEmbers"
+				em.Color = ColorSequence.new(Color3.fromRGB(255, 224, 96), Color3.fromRGB(255, 82, 18))
+				em.LightEmission = 1
+				em.Size = NumberSequence.new({NumberSequenceKeypoint.new(0, 0.18), NumberSequenceKeypoint.new(1, 0)})
+				em.Transparency = NumberSequence.new({NumberSequenceKeypoint.new(0, 0.1), NumberSequenceKeypoint.new(1, 1)})
+				em.Lifetime = NumberRange.new(0.5, 0.9)
+				em.Rate = 8
+				em.Speed = NumberRange.new(1.5, 3.2)
+				em.SpreadAngle = Vector2.new(35, 35)
+				em.Parent = hc
+			end
+		end
+	)
+
+	-- 4. Villager Sovereign (Robux Direct: Faceted Emerald-Crystal & Gold Blacksmith Warhammer!)
+	buildHammerTool(
+		"EmeraldSovereignHammer",
+		Color3.fromRGB(78, 52, 30), Enum.Material.Wood,
+		Color3.fromRGB(246, 198, 54),
+		Color3.fromRGB(34, 178, 82), Enum.Material.SmoothPlastic,
+		Color3.fromRGB(246, 198, 54),
+		Color3.fromRGB(118, 255, 162),
+		Color3.fromRGB(64, 244, 122),
+		function(tool, handle)
+			local gem = Instance.new("Part")
+			gem.Name = "CrownEmerald"
+			gem.Size = Vector3.new(0.62, 0.62, 0.62)
+			gem.Color = Color3.fromRGB(82, 255, 138)
+			gem.Material = Enum.Material.Neon
+			gem.CanCollide, gem.CanQuery, gem.CanTouch, gem.Massless = false, false, false, true
+			gem.CFrame = handle.CFrame * CFrame.new(0, 2.58, 0) * CFrame.Angles(math.rad(45), 0, math.rad(45))
+			gem.Parent = tool
+			local w = Instance.new("WeldConstraint")
+			w.Part0, w.Part1, w.Parent = handle, gem, gem
+		end
+	)
+
+	-- 5. Admin Banisher 9000 (Robux Direct Mythic: Dual-Core Command-Block Obsidian & Crimson Warhammer!)
+	buildHammerTool(
+		"VoidScytheHammer",
+		Color3.fromRGB(18, 16, 26), Enum.Material.Metal,
+		Color3.fromRGB(255, 62, 74),
+		Color3.fromRGB(18, 16, 28), Enum.Material.Basalt,
+		Color3.fromRGB(218, 36, 48),
+		Color3.fromRGB(255, 174, 54),
+		Color3.fromRGB(255, 64, 78),
+		function(tool, handle)
+			for _, zSign in ipairs({-1, 1}) do
+				local horn = Instance.new("Part")
+				horn.Name = "BanSpike"
+				horn.Size = Vector3.new(0.42, 0.42, 0.78)
+				horn.Color = Color3.fromRGB(255, 68, 82)
+				horn.Material = Enum.Material.Neon
+				horn.CanCollide, horn.CanQuery, horn.CanTouch, horn.Massless = false, false, false, true
+				horn.CFrame = handle.CFrame * CFrame.new(0, 2.52, zSign * 0.92) * CFrame.Angles(math.rad(zSign * -18), 0, 0)
+				horn.Parent = tool
+				local w = Instance.new("WeldConstraint")
+				w.Part0, w.Part1, w.Parent = handle, horn, horn
+			end
+		end
+	)
+end
+
+-- Builds a 3D Blocky Minecraft Hat / Crown / Visor as a genuine Roblox Accessory
+-- (Using Accessory guarantees Roblox's TransparencyController auto-hides it in 1st-person mining!)
+function ToonyVisualsService.BuildCosmeticHatAccessory(hatId: string): Accessory?
+	if type(hatId) ~= "string" or hatId == "" then
+		return nil
+	end
+
+	local acc = Instance.new("Accessory")
+	acc.Name = "EquippedCustomHat"
+	acc.AccessoryType = Enum.AccessoryType.Hat
+
+	local handle = Instance.new("Part")
+	handle.Name = "Handle"
+	handle.Size = Vector3.new(1, 1, 1)
+	handle.Transparency = 1
+	handle.CanCollide = false
+	handle.CanQuery = false
+	handle.CanTouch = false
+	handle.Massless = true
+	handle.CastShadow = false
+	handle:SetAttribute("OrigTrans", 1)
+	handle.Parent = acc
+
+	local function hp(name: string, sz: Vector3, relCF: CFrame, col: Color3, mat: Enum.Material, trans: number?): Part
+		local p = Instance.new("Part")
+		p.Name = name
+		p.Size = sz
+		p.Color = col
+		p.Material = mat
+		p.Transparency = trans or 0
+		p:SetAttribute("OrigTrans", trans or 0)
+		p.CanCollide = false
+		p.CanQuery = false
+		p.CanTouch = false
+		p.Massless = true
+		p.CFrame = handle.CFrame * relCF
+		p.Parent = handle
+		local w = Instance.new("Weld")
+		w.Part0 = handle
+		w.Part1 = p
+		w.C0 = relCF
+		w.Parent = p
+		return p
+	end
+
+	if hatId == "MinerHardhat" then
+		local gold = Color3.fromRGB(246, 194, 42)
+		local dark = Color3.fromRGB(62, 48, 22)
+		hp("Dome",      Vector3.new(1.32, 0.52, 1.32), CFrame.new(0, 0.52, 0), gold, Enum.Material.SmoothPlastic)
+		hp("Brim",      Vector3.new(1.44, 0.14, 1.54), CFrame.new(0, 0.28, -0.06), gold, Enum.Material.SmoothPlastic)
+		hp("Strap",     Vector3.new(1.36, 0.14, 1.36), CFrame.new(0, 0.36, 0), dark, Enum.Material.SmoothPlastic)
+		hp("LampMount", Vector3.new(0.42, 0.36, 0.18), CFrame.new(0, 0.52, -0.72), dark, Enum.Material.Metal)
+		hp("LampLens",  Vector3.new(0.30, 0.24, 0.10), CFrame.new(0, 0.52, -0.84), Color3.fromRGB(255, 246, 172), Enum.Material.Neon)
+
+	elseif hatId == "XRayVisor" then
+		local frameCol = Color3.fromRGB(26, 28, 38)
+		local lensCol  = Color3.fromRGB(58, 255, 152)
+		hp("BandBack", Vector3.new(1.30, 0.22, 0.14), CFrame.new(0, 0.18,  0.62), frameCol, Enum.Material.Metal)
+		hp("BandL",    Vector3.new(0.14, 0.22, 1.24), CFrame.new(-0.64, 0.18, 0), frameCol, Enum.Material.Metal)
+		hp("BandR",    Vector3.new(0.14, 0.22, 1.24), CFrame.new( 0.64, 0.18, 0), frameCol, Enum.Material.Metal)
+		hp("Bridge",   Vector3.new(1.34, 0.34, 0.16), CFrame.new(0, 0.18, -0.63), frameCol, Enum.Material.Metal)
+		hp("LensL",    Vector3.new(0.46, 0.22, 0.10), CFrame.new(-0.32, 0.18, -0.73), lensCol, Enum.Material.Neon, 0.16)
+		hp("LensR",    Vector3.new(0.46, 0.22, 0.10), CFrame.new( 0.32, 0.18, -0.73), lensCol, Enum.Material.Neon, 0.16)
+		hp("Antenna",  Vector3.new(0.10, 0.54, 0.10), CFrame.new(0.72, 0.46, -0.20), lensCol, Enum.Material.Neon)
+
+	elseif hatId == "DiamondHelmet" then
+		local dia  = Color3.fromRGB(58, 234, 255)
+		local trim = Color3.fromRGB(28, 148, 176)
+		hp("TopPlate", Vector3.new(1.36, 0.46, 1.36), CFrame.new(0, 0.54, 0), dia, Enum.Material.SmoothPlastic)
+		hp("BackGuard",Vector3.new(1.36, 0.56, 0.16), CFrame.new(0, 0.12, 0.62), dia, Enum.Material.SmoothPlastic)
+		hp("SideL",    Vector3.new(0.16, 0.56, 1.20), CFrame.new(-0.62, 0.12, 0.04), dia, Enum.Material.SmoothPlastic)
+		hp("SideR",    Vector3.new(0.16, 0.56, 1.20), CFrame.new( 0.62, 0.12, 0.04), dia, Enum.Material.SmoothPlastic)
+		hp("Brow",     Vector3.new(1.38, 0.20, 0.18), CFrame.new(0, 0.34, -0.62), trim, Enum.Material.SmoothPlastic)
+		hp("NoseBar",  Vector3.new(0.20, 0.28, 0.16), CFrame.new(0, 0.14, -0.63), trim, Enum.Material.SmoothPlastic)
+
+	elseif hatId == "SuspectHalo" then
+		local gold = Color3.fromRGB(255, 226, 86)
+		hp("HaloN", Vector3.new(1.24, 0.16, 0.18), CFrame.new(0, 1.10, -0.53), gold, Enum.Material.Neon)
+		hp("HaloS", Vector3.new(1.24, 0.16, 0.18), CFrame.new(0, 1.10,  0.53), gold, Enum.Material.Neon)
+		hp("HaloW", Vector3.new(0.18, 0.16, 0.88), CFrame.new(-0.53, 1.10, 0), gold, Enum.Material.Neon)
+		hp("HaloE", Vector3.new(0.18, 0.16, 0.88), CFrame.new( 0.53, 1.10, 0), gold, Enum.Material.Neon)
+
+	elseif hatId == "GlitchHorns" then
+		local obs = Color3.fromRGB(24, 18, 36)
+		local pur = Color3.fromRGB(198, 76, 255)
+		local cya = Color3.fromRGB(68, 248, 255)
+		for _, sgn in ipairs({-1, 1}) do
+			hp("HornBase", Vector3.new(0.28, 0.34, 0.28), CFrame.new(sgn * 0.58, 0.52, -0.12) * CFrame.Angles(0, 0, math.rad(sgn * -18)), obs, Enum.Material.Basalt)
+			hp("HornMid",  Vector3.new(0.22, 0.40, 0.22), CFrame.new(sgn * 0.74, 0.84, -0.16) * CFrame.Angles(math.rad(12), 0, math.rad(sgn * -10)), pur, Enum.Material.Neon)
+			hp("HornTip",  Vector3.new(0.16, 0.32, 0.16), CFrame.new(sgn * 0.78, 1.16, -0.24) * CFrame.Angles(math.rad(20), 0, math.rad(sgn * 8)), (sgn < 0) and pur or cya, Enum.Material.Neon)
+		end
+		hp("GlitchPixel", Vector3.new(0.22, 0.22, 0.22), CFrame.new(0, 1.06, -0.32) * CFrame.Angles(math.rad(35), math.rad(45), 0), cya, Enum.Material.Neon)
+
+	elseif hatId == "AdminCrown" then
+		local gold = Color3.fromRGB(252, 198, 44)
+		local ruby = Color3.fromRGB(244, 42, 56)
+		local dia  = Color3.fromRGB(62, 240, 255)
+		hp("CrownN", Vector3.new(1.32, 0.34, 0.16), CFrame.new(0, 0.64, -0.58), gold, Enum.Material.Metal)
+		hp("CrownS", Vector3.new(1.32, 0.34, 0.16), CFrame.new(0, 0.64,  0.58), gold, Enum.Material.Metal)
+		hp("CrownW", Vector3.new(0.16, 0.34, 1.00), CFrame.new(-0.58, 0.64, 0), gold, Enum.Material.Metal)
+		hp("CrownE", Vector3.new(0.16, 0.34, 1.00), CFrame.new( 0.58, 0.64, 0), gold, Enum.Material.Metal)
+		for _, sx in ipairs({-1, 1}) do
+			for _, sz in ipairs({-1, 1}) do
+				hp("Spike", Vector3.new(0.24, 0.34, 0.24), CFrame.new(sx * 0.54, 0.96, sz * 0.54), gold, Enum.Material.Metal)
+			end
+		end
+		hp("FrontPeak", Vector3.new(0.30, 0.44, 0.18), CFrame.new(0, 1.01, -0.58), gold, Enum.Material.Metal)
+		hp("RubyGem",   Vector3.new(0.22, 0.22, 0.10), CFrame.new(0, 0.72, -0.69) * CFrame.Angles(0, 0, math.rad(45)), ruby, Enum.Material.Neon)
+		hp("SideGemW",  Vector3.new(0.10, 0.18, 0.18), CFrame.new(-0.69, 0.66, 0), dia, Enum.Material.Neon)
+		hp("SideGemE",  Vector3.new(0.10, 0.18, 0.18), CFrame.new( 0.69, 0.66, 0), dia, Enum.Material.Neon)
+
+	elseif hatId == "VoidWardenHelm" then
+		local sculk = Color3.fromRGB(16, 36, 48)
+		local cyan  = Color3.fromRGB(44, 236, 246)
+		hp("CircletN", Vector3.new(1.34, 0.28, 0.16), CFrame.new(0, 0.56, -0.59), sculk, Enum.Material.Basalt)
+		hp("CircletS", Vector3.new(1.34, 0.28, 0.16), CFrame.new(0, 0.56,  0.59), sculk, Enum.Material.Basalt)
+		hp("CircletW", Vector3.new(0.16, 0.28, 1.02), CFrame.new(-0.59, 0.56, 0), sculk, Enum.Material.Basalt)
+		hp("CircletE", Vector3.new(0.16, 0.28, 1.02), CFrame.new( 0.59, 0.56, 0), sculk, Enum.Material.Basalt)
+		hp("SoulCore", Vector3.new(0.26, 0.26, 0.12), CFrame.new(0, 0.60, -0.70) * CFrame.Angles(0, 0, math.rad(45)), cyan, Enum.Material.Neon)
+		for _, sgn in ipairs({-1, 1}) do
+			hp("Tendril1", Vector3.new(0.22, 0.48, 0.20), CFrame.new(sgn * 0.72, 0.74, 0) * CFrame.Angles(0, 0, math.rad(sgn * -32)), sculk, Enum.Material.Basalt)
+			hp("Tendril2", Vector3.new(0.18, 0.46, 0.18), CFrame.new(sgn * 0.90, 1.12, 0) * CFrame.Angles(0, 0, math.rad(sgn * -8)), cyan, Enum.Material.Neon)
+		end
+	else
+		acc:Destroy()
+		return nil
+	end
+
+	return acc
+end
+
 function ToonyVisualsService.ApplyAll()
 	ToonyVisualsService.InstallMaterials()
 	ToonyVisualsService.InstallOreTemplates()
+	ToonyVisualsService.InstallCosmeticTools()
 	ToonyVisualsService.RebuildLobby()
 	ToonyVisualsService.RebuildCourtroom()
 end
@@ -2131,6 +2469,7 @@ end
 function ToonyVisualsService.EnsureInstalled()
 	ToonyVisualsService.InstallMaterials()
 	ToonyVisualsService.InstallOreTemplates()
+	ToonyVisualsService.InstallCosmeticTools()
 	ToonyVisualsService.PurgeStaleSafetyBarriers()
 	local lobby = Workspace:FindFirstChild("Lobby")
 	if not lobby or lobby:GetAttribute("ToonyVillageVersion") ~= LOBBY_VERSION then
