@@ -207,42 +207,52 @@ local function findHoveredSuspect(maxRange: number): (string, string, Model?)
 	return "", "", nil
 end
 
--- Floating +Coins Popup
+-- Floating +Ore / +Coins Popup with Spring Pop & Smooth Tween Float
 local function spawnCoinPopup(worldPos: Vector3, text: string, color: Color3)
 	local anchor = Instance.new("Part")
 	anchor.Anchored = true
 	anchor.CanCollide = false
 	anchor.CanQuery = false
+	anchor.CanTouch = false
 	anchor.Transparency = 1
 	anchor.Size = Vector3.new(0.2, 0.2, 0.2)
-	anchor.Position = worldPos + Vector3.new(0, 1, 0)
+	anchor.Position = worldPos + Vector3.new(0, 1.1, 0)
 	anchor.Parent = Workspace
 
 	local bb = Instance.new("BillboardGui")
-	bb.Size = UDim2.fromOffset(140, 38)
+	bb.Size = UDim2.fromOffset(156, 36)
 	bb.AlwaysOnTop = true
 	bb.Parent = anchor
 
 	local lbl = Instance.new("TextLabel")
+	lbl.AnchorPoint = Vector2.new(0.5, 0.5)
+	lbl.Position = UDim2.fromScale(0.5, 0.5)
 	lbl.Size = UDim2.fromScale(1, 1)
 	lbl.BackgroundTransparency = 1
 	lbl.Text = text
 	lbl.TextColor3 = color
-	lbl.TextStrokeTransparency = 0.2
+	lbl.TextStrokeTransparency = 0.18
 	lbl.Font = Enum.Font.FredokaOne
 	lbl.TextScaled = true
 	lbl.Parent = bb
 
-	task.spawn(function()
-		for i = 1, 20 do
-			if not anchor.Parent then break end
-			anchor.Position += Vector3.new(0, 0.14, 0)
-			lbl.TextTransparency = i / 22
-			task.wait(0.03)
+	local sc = Instance.new("UIScale")
+	sc.Scale = 0.52
+	sc.Parent = lbl
+	TweenService:Create(sc, TweenInfo.new(0.24, Enum.EasingStyle.Back, Enum.EasingDirection.Out), {Scale = 1}):Play()
+
+	TweenService:Create(anchor, TweenInfo.new(0.82, Enum.EasingStyle.Quart, Enum.EasingDirection.Out), {
+		Position = worldPos + Vector3.new(0, 3.6, 0),
+	}):Play()
+	task.delay(0.38, function()
+		if lbl.Parent then
+			TweenService:Create(lbl, TweenInfo.new(0.42, Enum.EasingStyle.Quad, Enum.EasingDirection.In), {
+				TextTransparency = 1,
+				TextStrokeTransparency = 1,
+			}):Play()
 		end
-		if anchor.Parent then anchor:Destroy() end
 	end)
-	Debris:AddItem(anchor, 1.2)
+	Debris:AddItem(anchor, 0.9)
 end
 
 -- ============================================================
@@ -1500,7 +1510,7 @@ AdminTelemetrySync.OnClientEvent:Connect(function(data)
 			local bb = Instance.new("BillboardGui")
 			bb.Name = "AdminTelTag"
 			bb.Adornee = marker
-			bb.Size = UDim2.fromOffset(172, 46)
+			bb.Size = UDim2.fromOffset(158, 42)
 			bb.AlwaysOnTop = true
 			bb.MaxDistance = 140
 			bb.Parent = playerGui
@@ -1508,22 +1518,33 @@ AdminTelemetrySync.OnClientEvent:Connect(function(data)
 
 			local bg = Instance.new("Frame")
 			bg.Size = UDim2.fromScale(1, 1)
-			bg.BackgroundColor3 = (a.baitOres > 0 or isReported) and Color3.fromRGB(145, 18, 28) or Color3.fromRGB(16, 20, 30)
-			bg.BackgroundTransparency = 0.2
+			bg.BackgroundColor3 = (a.baitOres > 0 or isReported) and Color3.fromRGB(132, 18, 28) or Color3.fromRGB(14, 18, 28)
+			bg.BackgroundTransparency = 0.14
 			bg.BorderSizePixel = 0
 			bg.Parent = bb
-			local uic = Instance.new("UICorner") uic.CornerRadius = UDim.new(0, 8) uic.Parent = bg
-			local st = Instance.new("UIStroke") st.Color = tCol st.Thickness = 2 st.Parent = bg
+			local uic = Instance.new("UICorner") uic.CornerRadius = UDim.new(0, 11) uic.Parent = bg
+			local st = Instance.new("UIStroke") st.Color = tCol st.Thickness = 1.8 st.ApplyStrokeMode = Enum.ApplyStrokeMode.Border st.Parent = bg
 
-			local lbl = Instance.new("TextLabel")
-			lbl.Size = UDim2.fromScale(0.94, 0.92)
-			lbl.Position = UDim2.fromScale(0.03, 0.04)
-			lbl.BackgroundTransparency = 1
-			lbl.Text = string.format("%s\n💎%d | ⚡%.1f/s | Bait:%d", a.name, a.rareOres, a.peakBpm, a.baitOres)
-			lbl.TextColor3 = Color3.new(1, 1, 1)
-			lbl.Font = Enum.Font.GothamBold
-			lbl.TextScaled = true
-			lbl.Parent = bg
+			local nameLbl = Instance.new("TextLabel")
+			nameLbl.Size = UDim2.new(1, -12, 0.50, 0)
+			nameLbl.Position = UDim2.new(0, 6, 0.04, 0)
+			nameLbl.BackgroundTransparency = 1
+			nameLbl.Text = a.name
+			nameLbl.TextColor3 = Color3.fromRGB(242, 247, 255)
+			nameLbl.Font = Enum.Font.FredokaOne
+			nameLbl.TextScaled = true
+			nameLbl.TextTruncate = Enum.TextTruncate.AtEnd
+			nameLbl.Parent = bg
+
+			local statLbl = Instance.new("TextLabel")
+			statLbl.Size = UDim2.new(1, -12, 0.40, 0)
+			statLbl.Position = UDim2.new(0, 6, 0.55, 0)
+			statLbl.BackgroundTransparency = 1
+			statLbl.Text = string.format("💎%d  •  ⚡%.1f  •  🎯%d", a.rareOres, a.peakBpm, a.baitOres)
+			statLbl.TextColor3 = (a.baitOres > 0 or isReported) and Color3.fromRGB(255, 195, 185) or Color3.fromRGB(178, 196, 224)
+			statLbl.Font = Enum.Font.GothamBold
+			statLbl.TextScaled = true
+			statLbl.Parent = bg
 
 			if isReported then
 				local flagAnchor = Instance.new("Part")
@@ -1538,7 +1559,7 @@ AdminTelemetrySync.OnClientEvent:Connect(function(data)
 				local flagBb = Instance.new("BillboardGui")
 				flagBb.Name = "AdminReportFlag"
 				flagBb.Adornee = flagAnchor
-				flagBb.Size = UDim2.fromOffset(146, 36)
+				flagBb.Size = UDim2.fromOffset(138, 30)
 				flagBb.AlwaysOnTop = true
 				flagBb.MaxDistance = 180
 				flagBb.Parent = playerGui
@@ -1546,20 +1567,20 @@ AdminTelemetrySync.OnClientEvent:Connect(function(data)
 
 				local flagBg = Instance.new("Frame")
 				flagBg.Size = UDim2.fromScale(1, 1)
-				flagBg.BackgroundColor3 = Color3.fromRGB(195, 22, 32)
+				flagBg.BackgroundColor3 = Color3.fromRGB(192, 22, 34)
 				flagBg.BackgroundTransparency = 0.08
 				flagBg.BorderSizePixel = 0
 				flagBg.Parent = flagBb
-				local fuc = Instance.new("UICorner") fuc.CornerRadius = UDim.new(0, 9) fuc.Parent = flagBg
-				local fst = Instance.new("UIStroke") fst.Color = Color3.fromRGB(255, 215, 75) fst.Thickness = 2.5 fst.Parent = flagBg
+				local fuc = Instance.new("UICorner") fuc.CornerRadius = UDim.new(0, 15) fuc.Parent = flagBg
+				local fst = Instance.new("UIStroke") fst.Color = Color3.fromRGB(255, 215, 75) fst.Thickness = 2 fst.ApplyStrokeMode = Enum.ApplyStrokeMode.Border fst.Parent = flagBg
 
 				local flagLbl = Instance.new("TextLabel")
-				flagLbl.Size = UDim2.fromScale(0.92, 0.88)
-				flagLbl.Position = UDim2.fromScale(0.04, 0.06)
+				flagLbl.Size = UDim2.fromScale(0.90, 0.84)
+				flagLbl.Position = UDim2.fromScale(0.05, 0.08)
 				flagLbl.BackgroundTransparency = 1
-				flagLbl.Text = string.format("🚩 REPORTED (%ds)", a.reportedLeft or 0)
+				flagLbl.Text = string.format("🚩 REPORTED • %ds", a.reportedLeft or 0)
 				flagLbl.TextColor3 = Color3.new(1, 1, 1)
-				flagLbl.TextStrokeTransparency = 0.15
+				flagLbl.TextStrokeTransparency = 0.18
 				flagLbl.Font = Enum.Font.FredokaOne
 				flagLbl.TextScaled = true
 				flagLbl.Parent = flagBg
@@ -1701,22 +1722,26 @@ EmoteBroadcast.OnClientEvent:Connect(function(actorId, emoteId)
 
 	local bb = Instance.new("BillboardGui")
 	bb.Name = "EmoteBubble"
-	bb.Size = UDim2.fromOffset(180, 52)
-	bb.StudsOffset = Vector3.new(0, 3.6, 0)
+	bb.Size = UDim2.fromOffset(172, 46)
+	bb.StudsOffset = Vector3.new(0, 3.2, 0)
 	bb.AlwaysOnTop = true
 	bb.Parent = targetPart
 
 	local bg = Instance.new("Frame")
+	bg.AnchorPoint = Vector2.new(0.5, 0.5)
+	bg.Position = UDim2.fromScale(0.5, 0.5)
 	bg.Size = UDim2.fromScale(1, 1)
-	bg.BackgroundColor3 = Color3.fromRGB(18, 22, 34)
+	bg.BackgroundColor3 = Color3.fromRGB(16, 20, 32)
+	bg.BackgroundTransparency = 0.08
 	bg.BorderSizePixel = 0
 	bg.Parent = bb
-	local uic = Instance.new("UICorner") uic.CornerRadius = UDim.new(0, 12) uic.Parent = bg
-	local st = Instance.new("UIStroke") st.Color = emoteDef.Color st.Thickness = 3 st.Parent = bg
+	local uic = Instance.new("UICorner") uic.CornerRadius = UDim.new(0, 23) uic.Parent = bg
+	local st = Instance.new("UIStroke") st.Color = emoteDef.Color st.Thickness = 2.4 st.ApplyStrokeMode = Enum.ApplyStrokeMode.Border st.Parent = bg
+	local sc = Instance.new("UIScale") sc.Scale = 0.42 sc.Parent = bg
 
 	local lbl = Instance.new("TextLabel")
-	lbl.Size = UDim2.fromScale(0.92, 0.88)
-	lbl.Position = UDim2.fromScale(0.04, 0.06)
+	lbl.Size = UDim2.fromScale(0.88, 0.82)
+	lbl.Position = UDim2.fromScale(0.06, 0.09)
 	lbl.BackgroundTransparency = 1
 	lbl.Text = emoteDef.Icon .. " " .. emoteDef.Text
 	lbl.TextColor3 = emoteDef.Color
@@ -1724,7 +1749,21 @@ EmoteBroadcast.OnClientEvent:Connect(function(actorId, emoteId)
 	lbl.TextScaled = true
 	lbl.Parent = bg
 
-	Debris:AddItem(bb, 3.2)
+	TweenService:Create(sc, TweenInfo.new(0.28, Enum.EasingStyle.Back, Enum.EasingDirection.Out), {Scale = 1}):Play()
+	TweenService:Create(bb, TweenInfo.new(0.32, Enum.EasingStyle.Quart, Enum.EasingDirection.Out), {
+		StudsOffset = Vector3.new(0, 3.8, 0),
+	}):Play()
+
+	task.delay(2.5, function()
+		if bg.Parent then
+			TweenService:Create(sc, TweenInfo.new(0.24, Enum.EasingStyle.Quad, Enum.EasingDirection.In), {Scale = 0.72}):Play()
+			TweenService:Create(bg, TweenInfo.new(0.24), {BackgroundTransparency = 1}):Play()
+			TweenService:Create(lbl, TweenInfo.new(0.24), {TextTransparency = 1}):Play()
+			TweenService:Create(st, TweenInfo.new(0.24), {Transparency = 1}):Play()
+		end
+	end)
+
+	Debris:AddItem(bb, 2.85)
 end)
 
 -- ============================================================
@@ -1898,24 +1937,28 @@ shredderBeaconAnchor.Parent = Workspace
 local shredderBeaconGui = Instance.new("BillboardGui")
 shredderBeaconGui.Name = "ShredderThroughWallBeacon"
 shredderBeaconGui.Adornee = shredderBeaconAnchor
-shredderBeaconGui.Size = UDim2.fromOffset(146, 40)
+shredderBeaconGui.Size = UDim2.fromOffset(132, 36)
 shredderBeaconGui.AlwaysOnTop = true
 shredderBeaconGui.MaxDistance = 420
 shredderBeaconGui.Enabled = false
 shredderBeaconGui.Parent = playerGui
 
 local sbBg = Instance.new("Frame")
+sbBg.AnchorPoint = Vector2.new(0.5, 0.5)
+sbBg.Position = UDim2.fromScale(0.5, 0.5)
 sbBg.Size = UDim2.fromScale(1, 1)
-sbBg.BackgroundColor3 = Color3.fromRGB(20, 22, 32)
-sbBg.BackgroundTransparency = 0.16
+sbBg.BackgroundColor3 = Color3.fromRGB(16, 20, 30)
+sbBg.BackgroundTransparency = 0.14
 sbBg.BorderSizePixel = 0
 sbBg.Parent = shredderBeaconGui
-local sbCorner = Instance.new("UICorner") sbCorner.CornerRadius = UDim.new(0, 10) sbCorner.Parent = sbBg
-local sbStroke = Instance.new("UIStroke") sbStroke.Color = Color3.fromRGB(255, 206, 48) sbStroke.Thickness = 2.2 sbStroke.Parent = sbBg
+local sbCorner = Instance.new("UICorner") sbCorner.CornerRadius = UDim.new(0, 18) sbCorner.Parent = sbBg
+local sbStroke = Instance.new("UIStroke") sbStroke.Color = Color3.fromRGB(255, 206, 48) sbStroke.Thickness = 1.8 sbStroke.ApplyStrokeMode = Enum.ApplyStrokeMode.Border sbStroke.Parent = sbBg
+local sbScale = Instance.new("UIScale") sbScale.Parent = sbBg
+local wasBeaconBagFull = false
 
 local sbTitle = Instance.new("TextLabel")
-sbTitle.Size = UDim2.new(1, -10, 0.56, 0)
-sbTitle.Position = UDim2.new(0, 5, 0.04, 0)
+sbTitle.Size = UDim2.new(1, -14, 0.54, 0)
+sbTitle.Position = UDim2.new(0, 7, 0.05, 0)
 sbTitle.BackgroundTransparency = 1
 sbTitle.Text = "⚙️ SHREDDER"
 sbTitle.TextColor3 = Color3.fromRGB(255, 218, 68)
@@ -1924,11 +1967,11 @@ sbTitle.TextScaled = true
 sbTitle.Parent = sbBg
 
 local sbDist = Instance.new("TextLabel")
-sbDist.Size = UDim2.new(1, -10, 0.36, 0)
-sbDist.Position = UDim2.new(0, 5, 0.60, 0)
+sbDist.Size = UDim2.new(1, -14, 0.36, 0)
+sbDist.Position = UDim2.new(0, 7, 0.58, 0)
 sbDist.BackgroundTransparency = 1
 sbDist.Text = "0m"
-sbDist.TextColor3 = Color3.fromRGB(228, 238, 255)
+sbDist.TextColor3 = Color3.fromRGB(218, 232, 252)
 sbDist.Font = Enum.Font.GothamBold
 sbDist.TextScaled = true
 sbDist.Parent = sbBg
@@ -1956,22 +1999,21 @@ local function makeArrowPart(name: string, size: Vector3, relCF: CFrame, col: Co
 	return p
 end
 
-local arrowGold = Color3.fromRGB(255, 218, 52)
-local arrowTipCol = Color3.fromRGB(95, 255, 165)
-local arrowCore = makeArrowPart("ArrowShaft", Vector3.new(0.14, 0.14, 0.72), CFrame.new(0, 0, 0.14), arrowGold)
-makeArrowPart("ArrowWingL", Vector3.new(0.13, 0.14, 0.44), CFrame.new(-0.15, 0, -0.24) * CFrame.Angles(0, math.rad(-38), 0), arrowTipCol)
-makeArrowPart("ArrowWingR", Vector3.new(0.13, 0.14, 0.44), CFrame.new( 0.15, 0, -0.24) * CFrame.Angles(0, math.rad( 38), 0), arrowTipCol)
-makeArrowPart("ArrowTip",   Vector3.new(0.16, 0.16, 0.22), CFrame.new(0, 0, -0.39), arrowTipCol)
+local arrowGold = Color3.fromRGB(255, 214, 54)
+local arrowCore = makeArrowPart("ArrowShaft", Vector3.new(0.10, 0.07, 0.56), CFrame.new(0, 0, 0.18), arrowGold)
+makeArrowPart("ArrowWingL", Vector3.new(0.10, 0.08, 0.48), CFrame.new(-0.16, 0, -0.18) * CFrame.Angles(0, math.rad(-40), 0), arrowGold)
+makeArrowPart("ArrowWingR", Vector3.new(0.10, 0.08, 0.48), CFrame.new( 0.16, 0, -0.18) * CFrame.Angles(0, math.rad( 40), 0), arrowGold)
+makeArrowPart("ArrowTip",   Vector3.new(0.11, 0.08, 0.16), CFrame.new(0, 0, -0.35), arrowGold)
 guideArrowModel.PrimaryPart = arrowCore
 
 local guideArrowHL = Instance.new("Highlight")
 guideArrowHL.Name = "GuideArrowAlwaysOnTop"
 guideArrowHL.Adornee = guideArrowModel
 guideArrowHL.DepthMode = Enum.HighlightDepthMode.AlwaysOnTop
-guideArrowHL.FillColor = Color3.fromRGB(255, 224, 62)
-guideArrowHL.OutlineColor = Color3.fromRGB(110, 255, 175)
-guideArrowHL.FillTransparency = 0.20
-guideArrowHL.OutlineTransparency = 0
+guideArrowHL.FillColor = Color3.fromRGB(255, 212, 48)
+guideArrowHL.OutlineColor = Color3.fromRGB(255, 250, 210)
+guideArrowHL.FillTransparency = 0.32
+guideArrowHL.OutlineTransparency = 0.05
 guideArrowHL.Enabled = false
 guideArrowHL.Parent = guideArrowModel
 guideArrowModel.Parent = Workspace
@@ -2051,25 +2093,34 @@ local function updateShredderESPAndGuide(phase: string?, role: string?, hrp: Bas
 	local showBeacon = (bagFull and distStuds > 10) or ((not bagFull) and distStuds > 16)
 	shredderBeaconGui.Enabled = showBeacon
 	if showBeacon then
-		local bob = bagFull and (math.sin(os.clock() * 5.2) * 0.65) or 0
+		if bagFull ~= wasBeaconBagFull then
+			wasBeaconBagFull = bagFull
+			sbScale.Scale = 0.82
+			TweenService:Create(sbScale, TweenInfo.new(0.28, Enum.EasingStyle.Back, Enum.EasingDirection.Out), {Scale = 1}):Play()
+		end
+		local bob = bagFull and (math.sin(os.clock() * 5.2) * 0.55) or 0
 		shredderBeaconAnchor.Position = shredPos + Vector3.new(0, 6.0 + bob, 0)
 		if bagFull then
-			shredderBeaconGui.Size = UDim2.fromOffset(184, 50)
-			sbBg.BackgroundColor3 = Color3.fromRGB(26, 20, 10)
+			shredderBeaconGui.Size = UDim2.fromOffset(168, 44)
+			sbCorner.CornerRadius = UDim.new(0, 22)
+			sbBg.BackgroundColor3 = Color3.fromRGB(24, 19, 10)
 			sbStroke.Color = Color3.fromRGB(255, 212, 48):Lerp(Color3.fromRGB(72, 255, 150), pulse)
-			sbStroke.Thickness = 2.8
-			sbTitle.Text = "▼ DEPOSIT ORES! ▼"
-			sbTitle.TextColor3 = Color3.fromRGB(110, 255, 168)
-			sbDist.Text = string.format("⚙️ SHREDDER • %dm", distMeters)
+			sbStroke.Thickness = 2.4
+			sbTitle.Text = "▼ DEPOSIT ORES"
+			sbTitle.TextColor3 = Color3.fromRGB(115, 255, 172)
+			sbDist.Text = string.format("⚙️ %dm", distMeters)
 		else
-			shredderBeaconGui.Size = UDim2.fromOffset(146, 40)
-			sbBg.BackgroundColor3 = Color3.fromRGB(18, 22, 32)
+			shredderBeaconGui.Size = UDim2.fromOffset(132, 36)
+			sbCorner.CornerRadius = UDim.new(0, 18)
+			sbBg.BackgroundColor3 = Color3.fromRGB(16, 20, 30)
 			sbStroke.Color = Color3.fromRGB(255, 206, 48)
-			sbStroke.Thickness = 2.0
+			sbStroke.Thickness = 1.8
 			sbTitle.Text = "⚙️ SHREDDER"
 			sbTitle.TextColor3 = Color3.fromRGB(255, 218, 68)
-			sbDist.Text = string.format("%dm away", distMeters)
+			sbDist.Text = string.format("%dm", distMeters)
 		end
+	else
+		wasBeaconBagFull = false
 	end
 
 	-- 3. 3D Floating GPS Pointer Arrow in Full 3D Space when Ore Bag is Full!
@@ -2077,13 +2128,13 @@ local function updateShredderESPAndGuide(phase: string?, role: string?, hrp: Bas
 	local show3DArrow = bagFull and (distStuds > 12) and (not cutsceneActive) and (localPlayer:GetAttribute("TraderModalOpen") ~= true) and (cam ~= nil)
 	if show3DArrow and cam then
 		setGuideArrowVisible(true)
-		local bobY = math.sin(os.clock() * 5.5) * 0.055
-		local arrowPos = cam.CFrame.Position + cam.CFrame.LookVector * 3.7 - cam.CFrame.UpVector * (1.12 + bobY)
+		local bobY = math.sin(os.clock() * 5.5) * 0.045
+		local arrowPos = cam.CFrame.Position + cam.CFrame.LookVector * 3.8 - cam.CFrame.UpVector * (1.26 + bobY)
 		local targetPt = shredPos + Vector3.new(0, 1.5, 0)
 		if (targetPt - arrowPos).Magnitude > 0.25 then
 			guideArrowModel:PivotTo(CFrame.lookAt(arrowPos, targetPt))
 		end
-		guideArrowHL.FillColor = Color3.fromRGB(255, 216, 48):Lerp(Color3.fromRGB(85, 255, 158), pulse)
+		guideArrowHL.FillColor = Color3.fromRGB(255, 208, 46):Lerp(Color3.fromRGB(95, 255, 165), pulse * 0.65)
 	else
 		setGuideArrowVisible(false)
 	end
