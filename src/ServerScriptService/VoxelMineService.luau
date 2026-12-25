@@ -192,9 +192,9 @@ local function spawnCavePointLight(parent: Instance, pos: Vector3, color: Color3
 	att.Parent = lightAnchorPart
 
 	local pl = Instance.new("PointLight")
-	pl.Color = color or Color3.fromRGB(255, 202, 112)
-	pl.Brightness = brightness or 0.78
-	pl.Range = range or 28
+	pl.Color = color or Color3.fromRGB(242, 235, 222)
+	pl.Brightness = brightness or 0.60
+	pl.Range = range or 26
 	pl.Shadows = false
 	pl.Parent = att
 	return pl
@@ -915,12 +915,12 @@ function VoxelMineService.GenerateMine()
 	local lightOff = 3.6 * BS
 	for _, cxOff in ipairs({-lightOff, lightOff}) do
 		for _, czOff in ipairs({-lightOff, lightOff}) do
-			spawnCavePointLight(decorFolder, Vector3.new(sx + cxOff, hubFloorY + roomH - 2.5, sz + czOff), Color3.fromRGB(255, 210, 124), 1.15, 34)
+			spawnCavePointLight(decorFolder, Vector3.new(sx + cxOff, hubFloorY + roomH - 2.5, sz + czOff), Color3.fromRGB(244, 236, 224), 0.72, 32)
 		end
 	end
 	for _, ty in ipairs({TIERS[1], TIERS[3]}) do
 		local lp = GameConfig.GridToWorld(hubX + 2, ty + 2, hubZ + 2)
-		spawnCavePointLight(decorFolder, lp, Color3.fromRGB(255, 204, 108), 1.0, 32)
+		spawnCavePointLight(decorFolder, lp, Color3.fromRGB(242, 234, 220), 0.68, 30)
 	end
 
 	-- ============================================================
@@ -1027,9 +1027,9 @@ function VoxelMineService.GenerateMine()
 	lightAnchor.CastShadow = false
 
 	local pl = Instance.new("PointLight")
-	pl.Color = Color3.fromRGB(255, 196, 95)
-	pl.Brightness = 0.85
-	pl.Range = 20
+	pl.Color = Color3.fromRGB(246, 232, 204)
+	pl.Brightness = 0.55
+	pl.Range = 18
 	pl.Parent = lightAnchor
 	shredderLight = pl
 
@@ -1126,7 +1126,7 @@ function VoxelMineService.GenerateMine()
 	makeShredderPart(traderModel, "NpcHatGem",    Vector3.new(0.42, 0.42, 0.20), npcBaseCF * CFrame.new(0, 6.66, -0.98) * CFrame.Angles(0, 0, math.rad(45)), emBright, Enum.Material.Neon, false)
 
 	-- Warm merchant illumination without bulky hanging prop chains
-	spawnCavePointLight(decorFolder, (traderCF * CFrame.new(0, 6.8, -1.6)).Position, Color3.fromRGB(255, 224, 132), 0.95, 22)
+	spawnCavePointLight(decorFolder, (traderCF * CFrame.new(0, 6.8, -1.6)).Position, Color3.fromRGB(246, 238, 222), 0.62, 20)
 
 	-- Trader ProximityPrompt (Press [E] to open Match Upgrades Modal!)
 	local traderAnchor = makeShredderPart(traderModel, "TraderPromptAnchor", Vector3.new(1, 1, 1), traderCF * CFrame.new(0, 4.1, -1.55), slateBase, Enum.Material.SmoothPlastic, false)
@@ -1156,15 +1156,15 @@ function VoxelMineService.GenerateMine()
 	-- B) Subtle Zero-Geometry Cavern & Grotto Ambient PointLights (ZERO unbreakable tunnel arches, rails, carts, or rock spires!)
 	for _, g in ipairs(grottoCenters) do
 		local gp = GameConfig.GridToWorld(g.x, g.y, g.z)
-		local lCol = Color3.fromRGB(255, 206, 118)
+		local lCol = Color3.fromRGB(240, 234, 222)
 		if g.kind == "CRYSTAL" then
-			lCol = Color3.fromRGB(88, 226, 255)
+			lCol = Color3.fromRGB(168, 224, 245)
 		elseif g.kind == "LUSH" then
-			lCol = Color3.fromRGB(115, 255, 155)
+			lCol = Color3.fromRGB(178, 232, 192)
 		elseif g.kind == "MAGMA" then
-			lCol = Color3.fromRGB(255, 120, 42)
+			lCol = Color3.fromRGB(245, 162, 108)
 		end
-		spawnCavePointLight(decorFolder, gp, lCol, 0.95, 36)
+		spawnCavePointLight(decorFolder, gp, lCol, 0.65, 32)
 	end
 
 	-- 7. STAGE D: Collect 30 Well-Spaced Procedural Random Spawn Points Across All Shafts & Caverns!
@@ -1199,7 +1199,7 @@ function VoxelMineService.GenerateMine()
 		if ok then
 			table.insert(spawnPoints, cand)
 			-- Invisible ambient cave light at key tunnel junctions so caves stay readable with ZERO unbreakable props!
-			spawnCavePointLight(decorFolder, cand + Vector3.new(0, 2.4, 0), Color3.fromRGB(255, 202, 114), 0.68, 28)
+			spawnCavePointLight(decorFolder, cand + Vector3.new(0, 2.4, 0), Color3.fromRGB(240, 234, 222), 0.52, 26)
 		end
 	end
 

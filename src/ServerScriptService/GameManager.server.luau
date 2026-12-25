@@ -492,13 +492,13 @@ local function updateLobbyQueueVisuals()
 	local isFull = (count >= maxP)
 	local isIntermission = (currentPhase == "INTERMISSION")
 
-	local accentCol = Color3.fromRGB(48, 245, 138)
+	local accentCol = Color3.fromRGB(58, 178, 104)
 	if not isIntermission then
-		accentCol = Color3.fromRGB(255, 172, 48)
+		accentCol = Color3.fromRGB(214, 152, 54)
 	elseif isFull then
-		accentCol = Color3.fromRGB(255, 76, 84)
+		accentCol = Color3.fromRGB(206, 74, 78)
 	elseif count > 0 and phaseTimer <= 4 then
-		accentCol = Color3.fromRGB(64, 232, 255)
+		accentCol = Color3.fromRGB(72, 184, 212)
 	end
 
 	-- 1. Update 3D QueueBoard 10-Player Roster Screen
