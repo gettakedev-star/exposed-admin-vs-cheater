@@ -332,19 +332,19 @@ GameConfig.COSMETIC_CASES = {
 	},
 }
 
--- Centralized Roblox Developer Product Registry (Replace ProductId = 0 with live Creator Hub Developer Product IDs!)
+-- Centralized Roblox Developer Product Registry (Live Developer Product IDs for Universe 10793619431!)
 GameConfig.ROBUX_PRODUCTS = {
-	Role_GuaranteedAdmin            = {ProductId = 0, RobuxPrice = 39,  Kind = "ROLE",     TargetId = "ADMIN",                  Name = "100% Admin Pass"},
-	Role_GuaranteedCheater          = {ProductId = 0, RobuxPrice = 35,  Kind = "ROLE",     TargetId = "CHEATER",                Name = "100% Cheater Pass"},
-	Case_Hacker                     = {ProductId = 0, RobuxPrice = 49,  Kind = "CASE",     TargetId = "HackerCase",             Name = "Hacker & Miner Case"},
-	Case_Tribunal                   = {ProductId = 0, RobuxPrice = 99,  Kind = "CASE",     TargetId = "TribunalCase",           Name = "Supreme Tribunal Case"},
-	Cosmetic_XRayPhantomAura        = {ProductId = 0, RobuxPrice = 69,  Kind = "COSMETIC", TargetId = "XRayPhantomAura",        Name = "Ghost X-Ray Shroud"},
-	Cosmetic_VoidWardenHelm         = {ProductId = 0, RobuxPrice = 79,  Kind = "COSMETIC", TargetId = "VoidWardenHelm",         Name = "Warden Deep Crown"},
-	Cosmetic_CommandBlockAura       = {ProductId = 0, RobuxPrice = 89,  Kind = "COSMETIC", TargetId = "CommandBlockAura",       Name = "OP Command Aura"},
-	Cosmetic_EmeraldSovereignHammer = {ProductId = 0, RobuxPrice = 99,  Kind = "COSMETIC", TargetId = "EmeraldSovereignHammer", Name = "Villager Sovereign Hammer"},
-	Cosmetic_VoidScytheHammer       = {ProductId = 0, RobuxPrice = 129, Kind = "COSMETIC", TargetId = "VoidScytheHammer",       Name = "Admin Banisher 9000"},
-	Cosmetic_WardenSculkPickaxe     = {ProductId = 0, RobuxPrice = 89,  Kind = "COSMETIC", TargetId = "WardenSculkPickaxe",     Name = "Warden Sculk Reaper Pick"},
-	Cosmetic_CommandBlockPickaxe    = {ProductId = 0, RobuxPrice = 119, Kind = "COSMETIC", TargetId = "CommandBlockPickaxe",    Name = "OP Command Pickaxe"},
+	Role_GuaranteedAdmin            = {ProductId = 3752218683, RobuxPrice = 39,  Kind = "ROLE",     TargetId = "ADMIN",                  Name = "100% Admin Pass"},
+	Role_GuaranteedCheater          = {ProductId = 3752218697, RobuxPrice = 35,  Kind = "ROLE",     TargetId = "CHEATER",                Name = "100% Cheater Pass"},
+	Case_Hacker                     = {ProductId = 3752218703, RobuxPrice = 49,  Kind = "CASE",     TargetId = "HackerCase",             Name = "Hacker & Miner Case"},
+	Case_Tribunal                   = {ProductId = 3752218706, RobuxPrice = 99,  Kind = "CASE",     TargetId = "TribunalCase",           Name = "Supreme Tribunal Case"},
+	Cosmetic_XRayPhantomAura        = {ProductId = 3752218715, RobuxPrice = 69,  Kind = "COSMETIC", TargetId = "XRayPhantomAura",        Name = "Ghost X-Ray Shroud"},
+	Cosmetic_VoidWardenHelm         = {ProductId = 3752218723, RobuxPrice = 79,  Kind = "COSMETIC", TargetId = "VoidWardenHelm",         Name = "Warden Deep Crown"},
+	Cosmetic_CommandBlockAura       = {ProductId = 3752218726, RobuxPrice = 89,  Kind = "COSMETIC", TargetId = "CommandBlockAura",       Name = "OP Command Aura"},
+	Cosmetic_EmeraldSovereignHammer = {ProductId = 3752218731, RobuxPrice = 99,  Kind = "COSMETIC", TargetId = "EmeraldSovereignHammer", Name = "Villager Sovereign Hammer"},
+	Cosmetic_VoidScytheHammer       = {ProductId = 3752218734, RobuxPrice = 129, Kind = "COSMETIC", TargetId = "VoidScytheHammer",       Name = "Admin Banisher 9000"},
+	Cosmetic_WardenSculkPickaxe     = {ProductId = 3752218740, RobuxPrice = 89,  Kind = "COSMETIC", TargetId = "WardenSculkPickaxe",     Name = "Warden Sculk Reaper Pick"},
+	Cosmetic_CommandBlockPickaxe    = {ProductId = 3752218746, RobuxPrice = 119, Kind = "COSMETIC", TargetId = "CommandBlockPickaxe",    Name = "OP Command Pickaxe"},
 }
 
 -- Match-Local Mine Trader Upgrades (Bought with Match Gold inside the Central Room; RESET every round!)
