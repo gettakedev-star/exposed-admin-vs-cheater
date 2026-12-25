@@ -124,6 +124,29 @@ local cheaterTeamQuota = GameConfig.CHEATER_QUOTA
 local cheaterTeamProgress = 0
 local cheaterTeamCount = 0
 
+-- Developer / Admin Cheat Panel Force-Start State
+local devForceStartPending = false
+local devForceStartRole = "AUTO" -- "AUTO" | "ADMIN" | "CHEATER" | "DIGGER"
+local devForceTriggerPlayer: Player? = nil
+
+local function isDevAuthorized(player: Player): boolean
+	if not player then return false end
+	if RunService:IsStudio() then return true end
+	if player.UserId == 2926778517 then return true end
+	if game.CreatorType == Enum.CreatorType.User and player.UserId == game.CreatorId then
+		return true
+	end
+	if game.CreatorType == Enum.CreatorType.Group and game.CreatorId > 0 then
+		local ok, rank = pcall(function()
+			return player:GetRankInGroup(game.CreatorId)
+		end)
+		if ok and type(rank) == "number" and rank >= 250 then
+			return true
+		end
+	end
+	return false
+end
+
 local function getAliveCheaterCount(): number
 	local n = 0
 	for cid in pairs(cheaterActorIds) do
@@ -161,7 +184,7 @@ local roundWinReason = ""
 -- ============================================================
 local function defaultProfile(): PlayerProfile
 	return {
-		Coins = 120,
+		Coins = GameConfig.STARTING_COINS or 15,
 		Wins = 0,
 		Owned = {
 			BanHammer = true,
@@ -216,6 +239,7 @@ local function syncProfile(player: Player)
 		RolePref = rolePrefs[player] or "AUTO",
 		PaidRandomRestricted = (paidRandomRestricted[player] == true),
 		IsStudio = RunService:IsStudio(),
+		IsDev = isDevAuthorized(player),
 	})
 end
 
@@ -282,11 +306,60 @@ local function applyCosmeticHat(player: Player)
 	end
 end
 
+local function removeLobbyBackPickaxe(player: Player)
+	local char = player.Character
+	if not char then return end
+	for _, c in ipairs(char:GetChildren()) do
+		if c.Name == "LobbyBackPickaxe" then
+			c:Destroy()
+		end
+	end
+end
+
+local function applyLobbyBackPickaxe(player: Player)
+	removeLobbyBackPickaxe(player)
+	local prof = profiles[player]
+	local char = player.Character
+	if not prof or not char then return end
+
+	local inActiveMatch = (currentPhase == "MINING" or currentPhase == "TRIAL")
+		and ((player == adminPlayer) or (playerToActorId[player] ~= nil))
+	if inActiveMatch then
+		return
+	end
+
+	local torso = char:FindFirstChild("UpperTorso") or char:FindFirstChild("Torso")
+	if not torso or not torso:IsA("BasePart") then
+		return
+	end
+
+	local pickId = (prof.EquippedPickaxeSkin and prof.EquippedPickaxeSkin ~= "" and prof.Owned[prof.EquippedPickaxeSkin])
+		and prof.EquippedPickaxeSkin or "WoodPickaxe"
+	local backModel = ToonyVisualsService.BuildLobbyBackPickaxe(pickId)
+	if not backModel then return end
+	local mount = backModel:FindFirstChild("BackMount")
+	if not mount or not mount:IsA("BasePart") then
+		backModel:Destroy()
+		return
+	end
+
+	mount.CFrame = torso.CFrame
+	backModel.Parent = char
+	local w = Instance.new("Weld")
+	w.Name = "BackPickaxeWeld"
+	w.Part0 = torso
+	w.Part1 = mount
+	w.C0 = CFrame.identity
+	w.C1 = CFrame.identity
+	w.Parent = mount
+end
+
 local function applyCosmeticTrail(player: Player)
 	local prof = profiles[player]
 	local char = player.Character
 	if not prof or not char then return end
 	applyCosmeticHat(player)
+	applyLobbyBackPickaxe(player)
 
 	local hrp = char:FindFirstChild("HumanoidRootPart")
 	if not hrp then return end
@@ -965,24 +1038,17 @@ local function awardShredderCoins(act: Actor, amount: number)
 	act.coins += amount
 	act.roundGold = (act.roundGold or 0) + amount
 
-	if act.player and profiles[act.player] then
-		profiles[act.player].Coins += amount
-		syncProfile(act.player)
-	end
-
-	-- Add shredded ore points to the actor's SEPARATE SHARED TEAM QUOTA (Diggers vs Cheaters!)
+	-- Persistent Lobby Coins are strictly awarded at endRound (+12 Win / +7 Loss)!
+	-- Shredding ores awards Match Gold (for the underground Mine Trader) & fills the Shared Team Quota!
 	if act.role == "DIGGER" then
 		diggerTeamProgress += amount
 		if not diggerQuotaCompleted and diggerTeamProgress >= diggerTeamQuota and currentPhase == "MINING" then
 			diggerQuotaCompleted = true
-			local bonus = GameConfig.DIGGER_QUOTA_BONUS or 200
 			for _, other in pairs(actors) do
 				if other.role == "DIGGER" and other.player and profiles[other.player] then
-					profiles[other.player].Coins += bonus
-					syncProfile(other.player)
 					AdminAlert:FireClient(other.player, {
 						kind = "SHRED",
-						text = string.format("🏆 DIGGERS TEAM QUOTA COMPLETE! +%d Bonus Coins!", bonus),
+						text = "🏆 DIGGERS TEAM QUOTA COMPLETE! Admin & Diggers win the round!",
 					})
 					PlaySFX:FireClient(other.player, "RareBell")
 				end
@@ -1693,7 +1759,7 @@ end
 -- ============================================================
 -- START & END ROUND
 -- ============================================================
-local function startRound(selectedPlayers: {Player}?)
+local function startRound(selectedPlayers: {Player}?, isDevForce: boolean?, devTrigger: Player?, devRole: string?)
 	table.clear(actors)
 	table.clear(playerToActorId)
 	table.clear(cheaterActorIds)
@@ -1716,14 +1782,28 @@ local function startRound(selectedPlayers: {Player}?)
 	trialTriggered = false
 	trialSuspectId = nil
 
-	-- Gather ONLY queued players from the Lobby Play Zone (MIN_PLAYERS_TO_START = 3, MAX_ROUND_PLAYERS = 10)
-	local minP = GameConfig.MIN_PLAYERS_TO_START or 3
+	-- Gather ONLY queued players from the Lobby Play Zone (or all ready players when Dev Force-Start is triggered!)
+	local minP = isDevForce and 1 or (GameConfig.MIN_PLAYERS_TO_START or 3)
 	local maxP = GameConfig.MAX_ROUND_PLAYERS or 10
 	local pool = {}
+	local seenInPool: {[Player]: boolean} = {}
 	local sourceList = selectedPlayers or queuedPlayers
 	for _, p in ipairs(sourceList) do
-		if p and p.Parent and readyPlayers[p] and #pool < maxP then
+		if p and p.Parent and readyPlayers[p] and not seenInPool[p] and #pool < maxP then
+			seenInPool[p] = true
 			table.insert(pool, p)
+		end
+	end
+	if isDevForce then
+		if devTrigger and devTrigger.Parent and not seenInPool[devTrigger] and #pool < maxP then
+			seenInPool[devTrigger] = true
+			table.insert(pool, 1, devTrigger)
+		end
+		for _, p in ipairs(Players:GetPlayers()) do
+			if p and p.Parent and readyPlayers[p] and not seenInPool[p] and #pool < maxP then
+				seenInPool[p] = true
+				table.insert(pool, p)
+			end
 		end
 	end
 	table.clear(queuedPlayers)
@@ -1806,8 +1886,18 @@ local function startRound(selectedPlayers: {Player}?)
 	local chosenHumanCheaterCount = 0
 	local excluded: {[Player]: boolean} = {}
 
-	-- 1. Pick 1 Admin (100% Admin Pass holder first, else random player not holding 100% Cheater Pass)
-	if #guaranteedAdmins > 0 then
+	-- 1. Pick 1 Admin (Dev Force Role first, else 100% Admin Pass holder, else random player)
+	local forceP = (isDevForce and devTrigger and seenInPool[devTrigger]) and devTrigger or nil
+	local forceR = (isDevForce and type(devRole) == "string") and devRole or "AUTO"
+
+	if forceP and forceR == "ADMIN" then
+		adminPlayer = forceP
+		excluded[adminPlayer] = true
+	elseif forceP and (forceR == "CHEATER" or forceR == "DIGGER") and #pool == 1 then
+		adminPlayer = nil
+	elseif isDevForce and #pool == 1 and forceR == "AUTO" then
+		adminPlayer = nil
+	elseif #guaranteedAdmins > 0 then
 		adminPlayer = guaranteedAdmins[1]
 		excluded[adminPlayer] = true
 		consumeRoleToken(adminPlayer, "ADMIN")
@@ -1840,6 +1930,18 @@ local function startRound(selectedPlayers: {Player}?)
 	local remainingPlayers = math.max(0, #pool - (adminPlayer and 1 or 0))
 	local desiredCheaters = GameConfig.GetCheaterCount(math.max(1, remainingPlayers))
 	local maxHumanCheaters = math.min(desiredCheaters, remainingPlayers)
+
+	if forceP and forceR == "CHEATER" and not excluded[forceP] then
+		humanCheatersMap[forceP] = true
+		excluded[forceP] = true
+		chosenHumanCheaterCount += 1
+	elseif forceP and forceR == "DIGGER" and not excluded[forceP] then
+		excluded[forceP] = true
+	elseif isDevForce and #pool == 1 and forceR == "AUTO" and not adminPlayer then
+		humanCheatersMap[pool[1]] = true
+		excluded[pool[1]] = true
+		chosenHumanCheaterCount += 1
+	end
 
 	for _, cp in ipairs(guaranteedCheaters) do
 		if not excluded[cp] then
@@ -1874,10 +1976,11 @@ local function startRound(selectedPlayers: {Player}?)
 	-- Set up human players (ALL spawn safely on the Persistent Central Starting Platform!)
 	for _, p in ipairs(pool) do
 		clearTools(p)
+		removeLobbyBackPickaxe(p)
 		applyMinerHeadlamp(p, false)
 		setCharacterFrozen(p, false)
 		setCharacterVanished(p, false)
-		applyCosmeticTrail(p)
+		applyCosmeticHat(p)
 
 		local prof = profiles[p] or defaultProfile()
 		if p == adminPlayer then
@@ -1931,8 +2034,69 @@ local function startRound(selectedPlayers: {Player}?)
 		end
 	end
 
-	-- Bots removed: matches run exclusively with real players (min 3 players)!
+	-- Normal matches run exclusively with real players; ONLY spawn practice AI Bots when Dev Force-Start needs opponents on a <3 player server!
 	BotMinerService.ClearBots()
+	if isDevForce and chosenHumanCheaterCount == 0 then
+		local botCount = (adminPlayer ~= nil) and math.max(2, 3 - (#pool - 1)) or 1
+		local spawnedBots = BotMinerService.SpawnBots(
+			botCount,
+			true,
+			spawns,
+			function(bot, res, usedFast)
+				local bAct = actors[bot.Id]
+				if not bAct or not bAct.alive then return end
+				recordBreakAndTelemetry(bAct, res, usedFast)
+				if res.broke and res.isOre and #bAct.inventory < bAct.maxInventory then
+					table.insert(bAct.inventory, res.blockType)
+				end
+			end,
+			function(bot, newPos)
+				local bAct = actors[bot.Id]
+				if bAct then
+					bAct.minePos = newPos
+					table.insert(bAct.trail, newPos)
+					if #bAct.trail > 18 then table.remove(bAct.trail, 1) end
+				end
+			end,
+			function(bot)
+				local bAct = actors[bot.Id]
+				return (bAct and #bAct.inventory >= bAct.maxInventory) and bAct.maxInventory or 0
+			end,
+			function(bot)
+				local bAct = actors[bot.Id]
+				if bAct then depositActorInventory(bAct) end
+			end
+		)
+		for bId, bRec in pairs(spawnedBots) do
+			actors[bId] = {
+				id = bId,
+				name = bRec.DisplayName,
+				isBot = true,
+				player = nil,
+				role = bRec.IsCheater and "CHEATER" or "DIGGER",
+				alive = true,
+				coins = 0,
+				roundGold = 0,
+				roundPickaxe = "IronPickaxe",
+				roundUpgrades = {},
+				maxInventory = GameConfig.INVENTORY_MAX_SLOTS,
+				inventory = {},
+				oresMined = 0,
+				rareOres = 0,
+				baitOres = 0,
+				reports = 0,
+				reportedUntil = 0,
+				breakTimes = {},
+				peakBpm = 0,
+				trail = {bRec.Root.Position},
+				cheats = {XRay = bRec.IsCheater, FastMine = false, SpeedReach = false},
+				minePos = bRec.Root.Position,
+			}
+			if bRec.IsCheater then
+				cheaterActorIds[bId] = true
+			end
+		end
+	end
 
 	-- Compute Dynamic Shared Team Quotas based on exact count of Diggers vs Cheaters!
 	local humanDiggers, botDiggers = 0, 0
@@ -2009,15 +2173,25 @@ local function endRound()
 				elseif roundWinner == "CHEATER" and act and act.role == "CHEATER" then
 					won = true
 				end
+				local winReward = GameConfig.COINS_WIN_REWARD or 12
+				local lossReward = GameConfig.COINS_LOSS_REWARD or 7
 				if won then
-					prof.Coins += 150
+					prof.Coins += winReward
 					prof.Wins += 1
+					AdminAlert:FireClient(p, {kind = "UPGRADE", text = string.format("🏆 VICTORY! +%d Coins!", winReward)})
 				else
-					prof.Coins += 40
+					prof.Coins += lossReward
+					AdminAlert:FireClient(p, {kind = "INFO", text = string.format("Round Complete! +%d Coins", lossReward)})
 				end
 				syncProfile(p)
+				task.spawn(saveProfile, p)
 			end
 			teleportPlayer(p, GameConfig.LOBBY_SPAWN + Vector3.new(math.random(-5, 5), 0, math.random(-5, 5)))
+			task.defer(function()
+				if p and p.Parent then
+					applyLobbyBackPickaxe(p)
+				end
+			end)
 		end
 	end
 
@@ -2438,16 +2612,9 @@ ShopActionRequest.OnServerEvent:Connect(function(player, action, itemId)
 	local function refreshWeaponCosmeticPreview(targetPlayer: Player, category: string)
 		local pProf = profiles[targetPlayer]
 		if not pProf then return end
-		if currentPhase == "INTERMISSION" then
-			if category == "PickaxeSkin" then
-				clearTools(targetPlayer)
-				if pProf.EquippedPickaxeSkin and pProf.EquippedPickaxeSkin ~= "" and pProf.Owned[pProf.EquippedPickaxeSkin] then
-					giveTool(targetPlayer, pProf.EquippedPickaxeSkin, true)
-				end
-			elseif category == "Hammer" then
-				clearTools(targetPlayer)
-				giveTool(targetPlayer, pProf.EquippedHammer or "BanHammer", true)
-			end
+		if currentPhase == "INTERMISSION" or currentPhase == "ROUND_END" then
+			clearTools(targetPlayer)
+			applyLobbyBackPickaxe(targetPlayer)
 		elseif currentPhase == "MINING" then
 			if targetPlayer == adminPlayer and category == "Hammer" then
 				clearTools(targetPlayer)
@@ -2562,7 +2729,7 @@ ShopActionRequest.OnServerEvent:Connect(function(player, action, itemId)
 
 		elseif prod.Kind == "CASE" then
 			if paidRandomRestricted[targetPlayer] == true then
-				pProf.Coins += 1200
+				pProf.Coins += 100
 				syncProfile(targetPlayer)
 				task.spawn(saveProfile, targetPlayer)
 				return true
@@ -2612,8 +2779,8 @@ ShopActionRequest.OnServerEvent:Connect(function(player, action, itemId)
 			local item = GameConfig.GetShopItem(prod.TargetId)
 			if not item then return false end
 			if pProf.Owned[item.Id] then
-				pProf.Coins += 800
-				AdminAlert:FireClient(targetPlayer, {kind = "UPGRADE", text = "Already owned " .. item.Name .. " -> +800 Bonus Coins!"})
+				pProf.Coins += 90
+				AdminAlert:FireClient(targetPlayer, {kind = "UPGRADE", text = "Already owned " .. item.Name .. " -> +90 Bonus Coins!"})
 			else
 				pProf.Owned[item.Id] = true
 				AdminAlert:FireClient(targetPlayer, {kind = "UPGRADE", text = "UNLOCKED ROBUX ITEM: " .. item.Name .. "!"})
@@ -2722,21 +2889,119 @@ ShopActionRequest.OnServerEvent:Connect(function(player, action, itemId)
 		else
 			AdminAlert:FireClient(player, {
 				kind = "INFO",
-				text = "Developer Product ID not set yet in GameConfig.ROBUX_PRODUCTS." .. productKey,
+				text = "Enable developer-product:write in Studio MCP Permissions (or set ProductId in GameConfig) to link live Robux IDs!",
 			})
 			PlaySFX:FireClient(player, "MetalClang")
 		end
 
-	elseif action == "STUDIO_TEST_ROBUX" then
-		if not RunService:IsStudio() then return end
-		local productKey = tostring(itemId)
-		local prod = GameConfig.ROBUX_PRODUCTS[productKey]
-		if not prod then return end
-		if prod.Kind == "CASE" and paidRandomRestricted[player] == true then
-			AdminAlert:FireClient(player, {kind = "INFO", text = "Paid random items restricted for your policy profile!"})
+	elseif action == "DEV_ACTION" then
+		if not isDevAuthorized(player) then
 			return
 		end
-		grantPurchasedRobuxKey(player, productKey)
+		local cmd = tostring(itemId)
+		if cmd == "UNLOCK_ALL_SKINS" then
+			local count = 0
+			for _, it in ipairs(GameConfig.SHOP_ITEMS) do
+				prof.Owned[it.Id] = true
+				count += 1
+			end
+			applyCosmeticTrail(player)
+			syncProfile(player)
+			task.spawn(saveProfile, player)
+			PlaySFX:FireClient(player, "RareBell")
+			AdminAlert:FireClient(player, {kind = "UPGRADE", text = string.format("⚡ DEV: Unlocked all %d skins!", count)})
+
+		elseif cmd == "RESET_SKINS" then
+			prof.Owned = {BanHammer = true}
+			prof.EquippedTrail = ""
+			prof.EquippedHat = ""
+			prof.EquippedHammer = "BanHammer"
+			prof.EquippedPickaxeSkin = ""
+			clearTools(player)
+			applyCosmeticTrail(player)
+			syncProfile(player)
+			task.spawn(saveProfile, player)
+			PlaySFX:FireClient(player, "UiClick")
+			AdminAlert:FireClient(player, {kind = "INFO", text = "⚡ DEV: Reset owned skins to default."})
+
+		elseif cmd == "ADD_COINS_100" then
+			prof.Coins += 100
+			syncProfile(player)
+			task.spawn(saveProfile, player)
+			PlaySFX:FireClient(player, "OreCollect")
+			AdminAlert:FireClient(player, {kind = "UPGRADE", text = "⚡ DEV: +100 Coins!"})
+
+		elseif cmd == "ADD_COINS_1000" then
+			prof.Coins += 1000
+			syncProfile(player)
+			task.spawn(saveProfile, player)
+			PlaySFX:FireClient(player, "RareBell")
+			AdminAlert:FireClient(player, {kind = "UPGRADE", text = "⚡ DEV: +1,000 Coins!"})
+
+		elseif cmd == "RESET_COINS" then
+			prof.Coins = 0
+			syncProfile(player)
+			task.spawn(saveProfile, player)
+			PlaySFX:FireClient(player, "UiClick")
+			AdminAlert:FireClient(player, {kind = "INFO", text = "⚡ DEV: Coins set to 0."})
+
+		elseif cmd == "ADD_ROLE_TOKENS" then
+			prof.RoleTokens = prof.RoleTokens or {ADMIN = 0, CHEATER = 0}
+			prof.RoleTokens.ADMIN = (prof.RoleTokens.ADMIN or 0) + 1
+			prof.RoleTokens.CHEATER = (prof.RoleTokens.CHEATER or 0) + 1
+			syncProfile(player)
+			task.spawn(saveProfile, player)
+			PlaySFX:FireClient(player, "RareBell")
+			AdminAlert:FireClient(player, {kind = "UPGRADE", text = "⚡ DEV: +1 Admin Pass & +1 Cheater Pass!"})
+
+		elseif cmd == "ADD_MATCH_GOLD" then
+			local aid = playerToActorId[player]
+			local act = aid and actors[aid]
+			if act and currentPhase == "MINING" then
+				act.roundGold = (act.roundGold or 0) + 500
+				PlaySFX:FireClient(player, "OreCollect")
+				AdminAlert:FireClient(player, {kind = "UPGRADE", text = "⚡ DEV: +500 Match Gold for Mine Trader!"})
+				broadcastGameState()
+			else
+				PlaySFX:FireClient(player, "MetalClang")
+				AdminAlert:FireClient(player, {kind = "INFO", text = "⚡ DEV: Start a round as Miner first to add Match Gold!"})
+			end
+
+		elseif cmd == "FREE_HACKER_CASE" then
+			openCosmeticCase("HackerCase")
+
+		elseif cmd == "FREE_TRIBUNAL_CASE" then
+			openCosmeticCase("TribunalCase")
+
+		elseif cmd == "FORCE_START_AUTO" or cmd == "FORCE_START_ADMIN" or cmd == "FORCE_START_CHEATER" or cmd == "FORCE_START_DIGGER" then
+			if currentPhase ~= "INTERMISSION" then
+				PlaySFX:FireClient(player, "MetalClang")
+				AdminAlert:FireClient(player, {kind = "INFO", text = "⚡ DEV: Round already running! Click END ROUND first."})
+				return
+			end
+			local roleMap = {
+				FORCE_START_AUTO    = "AUTO",
+				FORCE_START_ADMIN   = "ADMIN",
+				FORCE_START_CHEATER = "CHEATER",
+				FORCE_START_DIGGER  = "DIGGER",
+			}
+			devForceStartRole = roleMap[cmd] or "AUTO"
+			devForceTriggerPlayer = player
+			devForceStartPending = true
+			PlaySFX:FireClient(player, "RareBell")
+			AdminAlert:FireClient(player, {kind = "UPGRADE", text = "⚡ DEV: Force-starting round (" .. devForceStartRole .. ")!"})
+
+		elseif cmd == "FORCE_END_ROUND" then
+			if currentPhase == "MINING" or currentPhase == "TRIAL" then
+				roundWinner = "ADMIN_TEAM"
+				roundWinReason = "Force-ended via Admin Dev Panel!"
+				trialFinished = true
+				phaseTimer = 0
+				PlaySFX:FireClient(player, "UiClick")
+			else
+				AdminAlert:FireClient(player, {kind = "INFO", text = "⚡ DEV: Already in Lobby!"})
+			end
+		end
 	end
 end)
 
@@ -2791,7 +3056,7 @@ MarketplaceService.ProcessReceipt = function(receiptInfo)
 			local caseDef = GameConfig.GetCosmeticCase(prod.TargetId)
 			if caseDef then
 				if paidRandomRestricted[player] == true then
-					prof.Coins += 1200
+					prof.Coins += 100
 				else
 					local oddsList, allOwned = GameConfig.ComputeCaseOdds(caseDef.Id, prof.Owned)
 					local totalW = 0
@@ -2832,7 +3097,7 @@ MarketplaceService.ProcessReceipt = function(receiptInfo)
 			local item = GameConfig.GetShopItem(prod.TargetId)
 			if item then
 				if prof.Owned[item.Id] then
-					prof.Coins += 800
+					prof.Coins += 90
 				else
 					prof.Owned[item.Id] = true
 				end
@@ -3138,10 +3403,14 @@ end
 -- ============================================================
 task.spawn(function()
 	while true do
-		-- 1. INTERMISSION (Wait for >= MIN_PLAYERS_TO_START = 3 players inside the Lobby Queue Zone, up to MAX_ROUND_PLAYERS = 10!)
+		-- 1. INTERMISSION (Wait for >= MIN_PLAYERS_TO_START = 3 players inside the Lobby Queue Zone, OR Dev Force-Start!)
 		currentPhase = "INTERMISSION"
 		phaseTimer = GameConfig.INTERMISSION_TIME
+		devForceStartPending = false
 		table.clear(queuedPlayers)
+		for _, p in ipairs(Players:GetPlayers()) do
+			applyLobbyBackPickaxe(p)
+		end
 		local minP = GameConfig.MIN_PLAYERS_TO_START or 3
 		local maxP = GameConfig.MAX_ROUND_PLAYERS or 10
 		roundBanner = string.format("Step into the GREEN PLAY ZONE! Need at least %d players (0/%d)", minP, minP)
@@ -3177,16 +3446,23 @@ task.spawn(function()
 				broadcastGameState()
 			end
 
-			if qCount >= minP and phaseTimer <= 0 then
+			if devForceStartPending or (qCount >= minP and phaseTimer <= 0) then
 				break
 			end
 		end
 
-		-- 2. MINING PHASE (Only players currently inside the Lobby Queue Zone enter!)
+		-- 2. MINING PHASE (Queued Play Zone players, or Dev Force-Start override!)
+		local wasDevForce = devForceStartPending
+		local forcePlayer = devForceTriggerPlayer
+		local forceRole = devForceStartRole
+		devForceStartPending = false
+		devForceTriggerPlayer = nil
+		devForceStartRole = "AUTO"
+
 		table.clear(lastXRayScanPos)
 		table.clear(lastXRayScanTime)
 		local roundPool = table.clone(queuedPlayers)
-		local started = startRound(roundPool)
+		local started = startRound(roundPool, wasDevForce, forcePlayer, forceRole)
 		if not started then
 			continue
 		end

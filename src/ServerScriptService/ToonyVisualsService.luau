@@ -2195,12 +2195,16 @@ function ToonyVisualsService.InstallCosmeticTools()
 		if srcGlow and srcGlow:IsA("BasePart") then
 			fxHost = attachMeshPart(srcGlow, "Glow")
 		end
+		local srcGlowCore = tpl:FindFirstChild("GlowCore")
+		if srcGlowCore and srcGlowCore:IsA("BasePart") then
+			attachMeshPart(srcGlowCore, "GlowCore")
+		end
 
 		if lightCol then
 			local pl = Instance.new("PointLight")
 			pl.Color = lightCol
-			pl.Brightness = 0.85
-			pl.Range = isPickaxe and 8 or 10
+			pl.Brightness = 0.52
+			pl.Range = isPickaxe and 7 or 8
 			pl.Shadows = false
 			pl.Parent = fxHost
 		end
@@ -2493,7 +2497,7 @@ function ToonyVisualsService.BuildCosmeticHatAccessory(hatId: string): Accessory
 	local hatTpl = hatsVault and hatsVault:FindFirstChild(hatId)
 	local tplBody = hatTpl and hatTpl:FindFirstChild("Body")
 	if hatTpl and tplBody and tplBody:IsA("BasePart") then
-		for _, partName in ipairs({"Body", "Glow"}) do
+		for _, partName in ipairs({"Body", "Glow", "GlowCore"}) do
 			local srcP = hatTpl:FindFirstChild(partName)
 			if srcP and srcP:IsA("BasePart") then
 				local m = srcP:Clone()
@@ -2623,6 +2627,69 @@ function ToonyVisualsService.BuildCosmeticHatAccessory(hatId: string): Accessory
 	end
 
 	return acc
+end
+
+-- Builds a diagonal back-holstered 3D Blender Pickaxe Model strapped cleanly across the player's back in the Lobby!
+function ToonyVisualsService.BuildLobbyBackPickaxe(pickaxeId: string?): Model?
+	local resolvedId = (type(pickaxeId) == "string" and pickaxeId ~= "") and pickaxeId or "WoodPickaxe"
+	local assetsFolder = ReplicatedStorage:FindFirstChild("Assets")
+	local blenderVault = assetsFolder and assetsFolder:FindFirstChild("BlenderMeshes")
+	local picksVault = blenderVault and blenderVault:FindFirstChild("Pickaxes")
+	if not picksVault then
+		return nil
+	end
+	local tpl = picksVault:FindFirstChild(resolvedId) or picksVault:FindFirstChild("WoodPickaxe")
+	local tplBody = tpl and tpl:FindFirstChild("Body")
+	if not (tpl and tplBody and tplBody:IsA("BasePart")) then
+		return nil
+	end
+
+	local model = Instance.new("Model")
+	model.Name = "LobbyBackPickaxe"
+
+	local mount = Instance.new("Part")
+	mount.Name = "BackMount"
+	mount.Size = Vector3.new(0.2, 0.2, 0.2)
+	mount.Transparency = 1
+	mount.Anchored = false
+	mount.CanCollide = false
+	mount.CanQuery = false
+	mount.CanTouch = false
+	mount.Massless = true
+	mount.CastShadow = false
+	mount:SetAttribute("OrigTrans", 1)
+	mount.CFrame = CFrame.new(0, 0, 0)
+	mount.Parent = model
+	model.PrimaryPart = mount
+
+	-- Lay flat against the back (+Z = +0.74) with blades diagonal over the right shoulder (+X, +Y) to lower-left hip!
+	local holsterCF = CFrame.new(0.06, 0.14, 0.74)
+		* CFrame.Angles(0, 0, math.rad(-38))
+		* CFrame.Angles(0, math.rad(90), 0)
+
+	for _, partName in ipairs({"Body", "Glow", "GlowCore"}) do
+		local srcP = tpl:FindFirstChild(partName)
+		if srcP and srcP:IsA("BasePart") then
+			local m = srcP:Clone()
+			m.Name = partName
+			m.Anchored = false
+			m.CanCollide = false
+			m.CanQuery = false
+			m.CanTouch = false
+			m.Massless = true
+			m:SetAttribute("OrigTrans", m.Transparency)
+			local relCF = holsterCF * srcP.CFrame
+			m.CFrame = mount.CFrame * relCF
+			m.Parent = model
+			local w = Instance.new("Weld")
+			w.Part0 = mount
+			w.Part1 = m
+			w.C0 = relCF
+			w.Parent = m
+		end
+	end
+
+	return model
 end
 
 function ToonyVisualsService.ApplyAll()

@@ -208,6 +208,11 @@ GameConfig.BLOCKS = {
 	},
 }
 
+-- Persistent Coin Economy Balance (Scarce, high-value persistent coins: +7 per Loss, +12 per Win!)
+GameConfig.STARTING_COINS = 15
+GameConfig.COINS_WIN_REWARD = 12
+GameConfig.COINS_LOSS_REWARD = 7
+
 -- Rarity Palette for Shop Cosmetics & Cases
 GameConfig.RARITY_COLORS = {
 	COMMON    = Color3.fromRGB(168, 174, 188),
@@ -222,9 +227,9 @@ GameConfig.RARITY_COLORS = {
 -- Source: "FREE" | "COINS" | "CASE" | "ROBUX"
 GameConfig.SHOP_ITEMS = {
 	-- 1. TRAILS & PARTICLE AURAS
-	{Id = "CyanTrail",          Name = "Diamond Aura",        Category = "Trail",  Rarity = "UNCOMMON",  Source = "COINS", Price = 200,  Color = Color3.fromRGB(48, 238, 255),  Desc = "Clean diamond-cyan light ribbon"},
-	{Id = "GoldTrail",          Name = "Royal Gold Trail",    Category = "Trail",  Rarity = "RARE",      Source = "COINS", Price = 400,  Color = Color3.fromRGB(255, 206, 56),  Desc = "Gleaming golden bullion trail"},
-	{Id = "HackerTrail",        Name = "Matrix Neon",         Category = "Trail",  Rarity = "EPIC",      Source = "COINS", Price = 650,  Color = Color3.fromRGB(70, 255, 110),  ParticleKind = "MatrixBits",     Desc = "Hacker neon ribbon + glitch pixels"},
+	{Id = "CyanTrail",          Name = "Diamond Aura",        Category = "Trail",  Rarity = "UNCOMMON",  Source = "COINS", Price = 35,   Color = Color3.fromRGB(48, 238, 255),  Desc = "Clean diamond-cyan light ribbon"},
+	{Id = "GoldTrail",          Name = "Royal Gold Trail",    Category = "Trail",  Rarity = "RARE",      Source = "COINS", Price = 65,   Color = Color3.fromRGB(255, 206, 56),  Desc = "Gleaming golden bullion trail"},
+	{Id = "HackerTrail",        Name = "Matrix Neon",         Category = "Trail",  Rarity = "EPIC",      Source = "COINS", Price = 115,  Color = Color3.fromRGB(70, 255, 110),  ParticleKind = "MatrixBits",     Desc = "Hacker neon ribbon + glitch pixels"},
 	{Id = "RedstoneSparkTrail", Name = "Redstone Circuit",    Category = "Trail",  Rarity = "UNCOMMON",  Source = "CASE",  Price = 0,    Color = Color3.fromRGB(242, 48, 58),   ParticleKind = "RedstoneSparks", CaseName = "Hacker Case",   Desc = "Powered redstone dust & sparks"},
 	{Id = "EmeraldTradeAura",   Name = "Emerald Trader Aura", Category = "Trail",  Rarity = "RARE",      Source = "CASE",  Price = 0,    Color = Color3.fromRGB(46, 232, 102),  ParticleKind = "EmeraldGems",    CaseName = "Hacker Case",   Desc = "Villager emerald gems & aura"},
 	{Id = "BaitDiamondAura",    Name = "Bait Mirage Aura",    Category = "Trail",  Rarity = "EPIC",      Source = "CASE",  Price = 0,    Color = Color3.fromRGB(64, 240, 255),  SecondaryColor = Color3.fromRGB(192, 84, 255), ParticleKind = "DiamondGlint", CaseName = "Tribunal Case", Desc = "Cyan-violet Admin bait shimmer"},
@@ -233,7 +238,7 @@ GameConfig.SHOP_ITEMS = {
 	{Id = "CommandBlockAura",   Name = "OP Command Aura",     Category = "Trail",  Rarity = "MYTHIC",    Source = "ROBUX", Price = 0,    RobuxPrice = 89,  ProductKey = "Cosmetic_CommandBlockAura", Color = Color3.fromRGB(255, 158, 56),  SecondaryColor = Color3.fromRGB(72, 244, 255), ParticleKind = "CommandRunes", Desc = "Server OP command-block aura"},
 
 	-- 2. 3D BLOCKY HATS & HEADGEAR (Auto-hidden in 1st-person mining so vision stays 100% clear!)
-	{Id = "MinerHardhat",   Name = "Digger Hardhat",      Category = "Hat", Rarity = "UNCOMMON",  Source = "COINS", Price = 300, Color = Color3.fromRGB(255, 204, 46),  Desc = "Blocky gold helmet + mini lamp"},
+	{Id = "MinerHardhat",   Name = "Digger Hardhat",      Category = "Hat", Rarity = "UNCOMMON",  Source = "COINS", Price = 45,  Color = Color3.fromRGB(255, 204, 46),  Desc = "Blocky gold helmet + mini lamp"},
 	{Id = "XRayVisor",      Name = "X-Ray Goggles",       Category = "Hat", Rarity = "UNCOMMON",  Source = "CASE",  Price = 0,   Color = Color3.fromRGB(44, 248, 88),   CaseName = "Hacker Case",   Desc = "Glowing dual-lens X-Ray visor"},
 	{Id = "DiamondHelmet",  Name = "Diamond Voxel Helm",  Category = "Hat", Rarity = "RARE",      Source = "CASE",  Price = 0,   Color = Color3.fromRGB(58, 238, 255),  CaseName = "Hacker Case",   Desc = "Iconic blocky diamond armor helm"},
 	{Id = "SuspectHalo",    Name = "Innocent Halo",       Category = "Hat", Rarity = "RARE",      Source = "CASE",  Price = 0,   Color = Color3.fromRGB(255, 228, 92),  CaseName = "Tribunal Case", Desc = "'Totally innocent!' floating halo"},
@@ -241,9 +246,9 @@ GameConfig.SHOP_ITEMS = {
 	{Id = "AdminCrown",     Name = "Supreme Judge Crown", Category = "Hat", Rarity = "MYTHIC",    Source = "CASE",  Price = 0,   Color = Color3.fromRGB(255, 196, 42),  CaseName = "Tribunal Case", Desc = "Royal gold & ruby Tribunal crown"},
 	{Id = "VoidWardenHelm", Name = "Warden Deep Crown",   Category = "Hat", Rarity = "LEGENDARY", Source = "ROBUX", Price = 0,   RobuxPrice = 79, ProductKey = "Cosmetic_VoidWardenHelm", Color = Color3.fromRGB(38, 222, 236), Desc = "Deep-Dark sculk horns & core"},
 
-	-- 3. CUSTOM BLENDER 3D PICKAXE SKINS (Works in 3rd-person & 1st-person mining ViewModel while keeping match pickaxe tier power!)
-	{Id = "RedstoneDrillPickaxe",   Name = "Redstone Overclock",    Category = "PickaxeSkin", Rarity = "RARE",      Source = "COINS", Price = 450, Color = Color3.fromRGB(244, 52, 64),   Desc = "Blender 3D piston & glowing redstone pick"},
-	{Id = "AmethystGeodePickaxe",   Name = "Crystal Geode Pick",    Category = "PickaxeSkin", Rarity = "EPIC",      Source = "COINS", Price = 650, Color = Color3.fromRGB(198, 88, 255),  Desc = "Blender 3D bursting amethyst crystal pick"},
+	-- 3. CUSTOM BLENDER 3D PICKAXE SKINS (Works on back in Lobby, in 3rd-person & 1st-person ViewModel!)
+	{Id = "RedstoneDrillPickaxe",   Name = "Redstone Overclock",    Category = "PickaxeSkin", Rarity = "RARE",      Source = "COINS", Price = 80,  Color = Color3.fromRGB(244, 52, 64),   Desc = "Blender 3D piston & redstone crystal pick"},
+	{Id = "AmethystGeodePickaxe",   Name = "Crystal Geode Pick",    Category = "PickaxeSkin", Rarity = "EPIC",      Source = "COINS", Price = 135, Color = Color3.fromRGB(198, 88, 255),  Desc = "Blender 3D bursting amethyst crystal pick"},
 	{Id = "EmeraldMerchantPickaxe", Name = "Villager Emerald Pick", Category = "PickaxeSkin", Rarity = "EPIC",      Source = "CASE",  Price = 0,   Color = Color3.fromRGB(52, 238, 114),  CaseName = "Hacker Case",   Desc = "Blender 3D faceted emerald & gold pick"},
 	{Id = "XRayScannerPickaxe",     Name = "X-Ray Laser Pick",      Category = "PickaxeSkin", Rarity = "LEGENDARY", Source = "CASE",  Price = 0,   Color = Color3.fromRGB(44, 248, 88),   CaseName = "Hacker Case",   Desc = "Blender 3D holographic X-Ray laser pick"},
 	{Id = "MoltenTribunalPickaxe",  Name = "Lava Tribunal Pick",    Category = "PickaxeSkin", Rarity = "LEGENDARY", Source = "CASE",  Price = 0,   Color = Color3.fromRGB(255, 108, 24),  CaseName = "Tribunal Case", Desc = "Blender 3D obsidian & molten lava pick"},
@@ -252,7 +257,7 @@ GameConfig.SHOP_ITEMS = {
 
 	-- 4. CUSTOM BLENDER 3D ADMIN BAN HAMMERS
 	{Id = "BanHammer",              Name = "Classic Hammer",     Category = "Hammer", Rarity = "COMMON",    Source = "FREE",  Price = 0,   Color = Color3.fromRGB(225, 55, 65),  Desc = "Standard issue Admin Ban Hammer"},
-	{Id = "CyberBanHammer",         Name = "Cyber Hammer",       Category = "Hammer", Rarity = "RARE",      Source = "COINS", Price = 750, Color = Color3.fromRGB(220, 50, 255), Desc = "Neon cyan & magenta warhammer"},
+	{Id = "CyberBanHammer",         Name = "Cyber Hammer",       Category = "Hammer", Rarity = "RARE",      Source = "COINS", Price = 95,  Color = Color3.fromRGB(220, 50, 255), Desc = "Neon cyan & magenta crystal warhammer"},
 	{Id = "GavelOfJustice",         Name = "Supreme Gold Gavel", Category = "Hammer", Rarity = "RARE",      Source = "CASE",  Price = 0,   Color = Color3.fromRGB(255, 206, 54), CaseName = "Tribunal Case", Desc = "High Judge oak & solid-gold gavel"},
 	{Id = "GlitchBreaker",          Name = "404 Glitch Mallet",  Category = "Hammer", Rarity = "LEGENDARY", Source = "CASE",  Price = 0,   Color = Color3.fromRGB(76, 255, 132), CaseName = "Hacker Case",   Desc = "Matrix exploit-crusher warhammer"},
 	{Id = "MagmaExecutioner",       Name = "Lava Executioner",   Category = "Hammer", Rarity = "LEGENDARY", Source = "CASE",  Price = 0,   Color = Color3.fromRGB(255, 98, 24),  CaseName = "Tribunal Case", Desc = "Forged in the Courtroom Lava Pit"},
@@ -290,8 +295,8 @@ GameConfig.COSMETIC_CASES = {
 		Id = "HackerCase",
 		Name = "Hacker & Miner Case",
 		RobuxPrice = 49,
-		CoinPrice = 550,
-		DuplicateCoins = 350,
+		CoinPrice = 75,
+		DuplicateCoins = 35,
 		ProductKey = "Case_Hacker",
 		Color = Color3.fromRGB(70, 245, 130),
 		Desc = "Emerald Pick, X-Ray Laser Pick, Goggles, Diamond Helm & 404 Mallet!",
@@ -310,8 +315,8 @@ GameConfig.COSMETIC_CASES = {
 		Id = "TribunalCase",
 		Name = "Supreme Tribunal Case",
 		RobuxPrice = 99,
-		CoinPrice = 1100,
-		DuplicateCoins = 750,
+		CoinPrice = 150,
+		DuplicateCoins = 70,
 		ProductKey = "Case_Tribunal",
 		Color = Color3.fromRGB(255, 198, 48),
 		Desc = "Lava Tribunal Pick, Gold Gavel, Halo, Lava Hammer & Admin Crown!",

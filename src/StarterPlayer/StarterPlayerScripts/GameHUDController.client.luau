@@ -778,6 +778,7 @@ local currentProfile: any = {
 	RolePref = "AUTO",
 	PaidRandomRestricted = false,
 	IsStudio = RunService:IsStudio(),
+	IsDev = RunService:IsStudio(),
 }
 local latestTelemetryById = {}
 local trailsEnabled = true
@@ -899,6 +900,11 @@ for _, px in ipairs(settingsGearIcon:GetChildren()) do
 		px.ZIndex = settingsToggleBtn.ZIndex + 4
 	end
 end
+
+-- Raised Minecraft Developer / Admin Cheat Panel Button (Visible ONLY to authorized Creator / Group Devs / Studio!)
+local devToggleBtn = makeMcButton(topRow, "DevToggleBtn", UDim2.new(0, 54, 0, 30), UDim2.new(), "DEV", "AMETHYST", 13)
+devToggleBtn.LayoutOrder = 7
+devToggleBtn.Visible = RunService:IsStudio()
 
 -- Minecraft Notched Boss-Bar Countdown Gauge underneath TopPlaqueRow!
 local bossBarTrack, bossBarFill = makeNotchedBar(topBar, "BossTimerBar", UDim2.new(0, 412, 0, 10), UDim2.new(0.5, -206, 0, 36), MC.Lobby, 10)
@@ -1781,16 +1787,9 @@ local function initiateRobuxPurchase(productKey: string)
 		if not ok then
 			ShopActionRequest:FireServer("PROMPT_ROBUX", productKey)
 		end
-	elseif currentProfile.IsStudio or RunService:IsStudio() then
-		pendingStudioProductKey = productKey
-		scItemName.Text = string.upper(prod.Name)
-		scPriceLbl.Text = "PRICE: R$ " .. tostring(prod.RobuxPrice)
-		scConfirmLbl.Text = "BUY R$ " .. tostring(prod.RobuxPrice) .. " [TEST]"
-		studioCheckoutOverlay.Visible = true
-		studioCheckoutScale.Scale = 0.90
-		TweenService:Create(studioCheckoutScale, TWEEN_SPRING, {Scale = 1}):Play()
-		AudioHelper.Play2D("UiClick", 0.55)
 	else
+		-- Strictly real Robux flow (no fake test checkout; use DEV panel to unlock/test items for free!)
+		AudioHelper.Play2D("UiClick", 0.55)
 		ShopActionRequest:FireServer("PROMPT_ROBUX", productKey)
 	end
 end
@@ -3016,15 +3015,24 @@ refreshSettingsUI = function()
 end
 refreshSettingsUI()
 
+local devModal = makeStonePanel(gui, "DevCheatModal", UDim2.new(0, 584, 0, 464), UDim2.new(0.5, 0, 0.5, 0),
+	MC.WinBg, MC.WinHi, MC.WinSh)
+devModal.AnchorPoint = Vector2.new(0.5, 0.5)
+devModal.Active = true
+devModal.Visible = false
+devModal.ZIndex = 16
+local devScale = ensureScale(devModal)
+local setDevModalOpen: (boolean) -> ()
+
 local function refreshBackdrop()
-	local anyOpen = shopModal.Visible or traderModal.Visible or settingsModal.Visible
+	local anyOpen = shopModal.Visible or traderModal.Visible or settingsModal.Visible or devModal.Visible
 	if anyOpen then
 		modalCursorUnlock.Visible = true
 		TweenService:Create(modalCursorUnlock, TWEEN_FAST, {BackgroundTransparency = 0.52}):Play()
 	else
 		local tw = TweenService:Create(modalCursorUnlock, TWEEN_FAST, {BackgroundTransparency = 1})
 		tw.Completed:Connect(function()
-			if not shopModal.Visible and not traderModal.Visible and not settingsModal.Visible then
+			if not shopModal.Visible and not traderModal.Visible and not settingsModal.Visible and not devModal.Visible then
 				modalCursorUnlock.Visible = false
 			end
 		end)
@@ -3036,6 +3044,7 @@ local function setSettingsModalOpen(open: boolean)
 	localPlayer:SetAttribute("SettingsModalOpen", open)
 	if open then
 		if shopModal.Visible then shopModal.Visible = false end
+		if devModal.Visible then devModal.Visible = false end
 		if traderModal.Visible then
 			localPlayer:SetAttribute("TraderModalOpen", false)
 			traderModal.Visible = false
@@ -3052,6 +3061,7 @@ end
 
 local function setShopModalOpen(open: boolean)
 	if open then
+		if devModal.Visible then devModal.Visible = false end
 		if traderModal.Visible then
 			localPlayer:SetAttribute("TraderModalOpen", false)
 			traderModal.Visible = false
@@ -3075,6 +3085,7 @@ local function setTraderModalOpen(open: boolean)
 	localPlayer:SetAttribute("TraderModalOpen", open)
 	if open then
 		if shopModal.Visible then shopModal.Visible = false end
+		if devModal.Visible then devModal.Visible = false end
 		if settingsModal.Visible then
 			localPlayer:SetAttribute("SettingsModalOpen", false)
 			settingsModal.Visible = false
@@ -3088,6 +3099,136 @@ local function setTraderModalOpen(open: boolean)
 	end
 	refreshBackdrop()
 end
+
+setDevModalOpen = function(open: boolean)
+	if open and currentProfile.IsDev ~= true and not RunService:IsStudio() then
+		return
+	end
+	localPlayer:SetAttribute("SettingsModalOpen", open)
+	if open then
+		if shopModal.Visible then shopModal.Visible = false end
+		if settingsModal.Visible then settingsModal.Visible = false end
+		if traderModal.Visible then
+			localPlayer:SetAttribute("TraderModalOpen", false)
+			traderModal.Visible = false
+		end
+		devModal.Visible = true
+		devScale.Scale = 0.90
+		TweenService:Create(devScale, TWEEN_SPRING, {Scale = 1}):Play()
+	else
+		devModal.Visible = false
+	end
+	refreshBackdrop()
+end
+
+do
+	local devHdrWell = makeRecessedSlot(devModal, "HeaderWell", UDim2.new(1, -64, 0, 34), UDim2.new(0, 14, 0, 12))
+	devHdrWell.ZIndex = 17
+	local devCrown = drawPixelSprite(devHdrWell, "DevIcon", "CROWN", UDim2.new(0, 18, 0, 18), UDim2.new(0, 10, 0.5, -9), MC.Cheater)
+	devCrown.ZIndex = 18
+	for _, px in ipairs(devCrown:GetChildren()) do
+		if px:IsA("GuiObject") then px.ZIndex = 19 end
+	end
+	local devTitle = pixelLabel(devHdrWell, "Title", UDim2.new(1, -40, 1, -6), UDim2.new(0, 34, 0, 3),
+		"ADMIN / DEV CHEAT PANEL  [F2]", MC.Cheater, 15, Enum.TextXAlignment.Left)
+	devTitle.ZIndex = 18
+
+	local devCloseBtn = makeMcButton(devModal, "CloseDev", UDim2.new(0, 34, 0, 34), UDim2.new(1, -48, 0, 12), "X", "REDSTONE", 16)
+	devCloseBtn.ZIndex = 17
+	devCloseBtn.Activated:Connect(function()
+		setDevModalOpen(false)
+		AudioHelper.Play2D("UiClick", 0.5)
+	end)
+
+	local devBody = Instance.new("ScrollingFrame")
+	devBody.Name = "DevScroll"
+	devBody.Size = UDim2.new(1, -28, 1, -68)
+	devBody.Position = UDim2.new(0, 14, 0, 56)
+	devBody.BackgroundTransparency = 1
+	devBody.CanvasSize = UDim2.new(0, 0, 0, 0)
+	devBody.AutomaticCanvasSize = Enum.AutomaticSize.Y
+	devBody.ScrollBarThickness = 5
+	devBody.BorderSizePixel = 0
+	devBody.ZIndex = 17
+	devBody.Parent = devModal
+
+	local devLayout = Instance.new("UIListLayout")
+	devLayout.FillDirection = Enum.FillDirection.Vertical
+	devLayout.SortOrder = Enum.SortOrder.LayoutOrder
+	devLayout.Padding = UDim.new(0, 8)
+	devLayout.Parent = devBody
+
+	local function addDevSection(ord: number, titleTxt: string, col: Color3, buttons: {{Id: string, Label: string, Theme: string, CloseOnClick: boolean?}})
+		local sLbl = pixelLabel(devBody, "Sec_" .. ord, UDim2.new(1, -8, 0, 18), UDim2.new(), titleTxt, col, 12, Enum.TextXAlignment.Left)
+		sLbl.LayoutOrder = ord * 2 - 1
+		sLbl.ZIndex = 18
+
+		local gridFrame = Instance.new("Frame")
+		gridFrame.Name = "Grid_" .. ord
+		gridFrame.LayoutOrder = ord * 2
+		gridFrame.Size = UDim2.new(1, -8, 0, 0)
+		gridFrame.AutomaticSize = Enum.AutomaticSize.Y
+		gridFrame.BackgroundTransparency = 1
+		gridFrame.ZIndex = 18
+		gridFrame.Parent = devBody
+
+		local gl = Instance.new("UIGridLayout")
+		gl.CellSize = UDim2.new(0, 268, 0, 38)
+		gl.CellPadding = UDim2.new(0, 10, 0, 8)
+		gl.SortOrder = Enum.SortOrder.LayoutOrder
+		gl.Parent = gridFrame
+
+		for bIdx, bSpec in ipairs(buttons) do
+			local b, bLbl = makeMcButton(gridFrame, "DevBtn_" .. bSpec.Id, UDim2.new(), UDim2.new(), bSpec.Label, bSpec.Theme, 11)
+			b.LayoutOrder = bIdx
+			b.ZIndex = 19
+			bLbl.ZIndex = 21
+			b.Activated:Connect(function()
+				AudioHelper.Play2D("UiClick", 0.6)
+				ShopActionRequest:FireServer("DEV_ACTION", bSpec.Id)
+				if bSpec.CloseOnClick then
+					setDevModalOpen(false)
+				end
+			end)
+		end
+	end
+
+	addDevSection(1, "1. MATCH & SOLO / EMPTY-SERVER LAUNCHER (BYPASSES 3-PLAYER LIMIT)", MC.Emerald, {
+		{Id = "FORCE_START_ADMIN",   Label = "START AS ADMIN (+AI BOTS)",  Theme = "REDSTONE", CloseOnClick = true},
+		{Id = "FORCE_START_CHEATER", Label = "START SOLO AS CHEATER",      Theme = "AMETHYST", CloseOnClick = true},
+		{Id = "FORCE_START_DIGGER",  Label = "START SOLO AS DIGGER",       Theme = "DIAMOND",  CloseOnClick = true},
+		{Id = "FORCE_START_AUTO",    Label = "FORCE START (AUTO ROLES)",   Theme = "EMERALD",  CloseOnClick = true},
+		{Id = "FORCE_END_ROUND",     Label = "END CURRENT ROUND -> LOBBY", Theme = "GOLD",     CloseOnClick = true},
+	})
+
+	addDevSection(2, "2. SKINS, FREE CASES & 100% ROLE PASSES", MC.Gold, {
+		{Id = "UNLOCK_ALL_SKINS",   Label = "UNLOCK ALL 26 SKINS",        Theme = "EMERALD"},
+		{Id = "RESET_SKINS",        Label = "RESET OWNED SKINS",          Theme = "REDSTONE"},
+		{Id = "FREE_HACKER_CASE",   Label = "FREE OPEN HACKER CASE",      Theme = "DIAMOND",  CloseOnClick = true},
+		{Id = "FREE_TRIBUNAL_CASE", Label = "FREE OPEN TRIBUNAL CASE",    Theme = "GOLD",     CloseOnClick = true},
+		{Id = "ADD_ROLE_TOKENS",    Label = "+1 ADMIN & CHEATER PASS",    Theme = "AMETHYST"},
+	})
+
+	addDevSection(3, "3. COINS & IN-MATCH TRADER GOLD", MC.Digger, {
+		{Id = "ADD_COINS_100",  Label = "+100 LOBBY COINS",        Theme = "GOLD"},
+		{Id = "ADD_COINS_1000", Label = "+1,000 LOBBY COINS",      Theme = "EMERALD"},
+		{Id = "RESET_COINS",    Label = "SET LOBBY COINS = 0",     Theme = "DARK"},
+		{Id = "ADD_MATCH_GOLD", Label = "+500 MATCH TRADER GOLD",  Theme = "DIAMOND"},
+	})
+end
+
+devToggleBtn.Activated:Connect(function()
+	setDevModalOpen(not devModal.Visible)
+	AudioHelper.Play2D("UiClick", 0.55)
+end)
+
+UserInputService.InputBegan:Connect(function(input, gp)
+	if gp then return end
+	if input.KeyCode == Enum.KeyCode.F2 and (currentProfile.IsDev == true or RunService:IsStudio()) then
+		setDevModalOpen(not devModal.Visible)
+		AudioHelper.Play2D("UiClick", 0.55)
+	end
+end)
 
 settingsToggleBtn.Activated:Connect(function()
 	setSettingsModalOpen(not settingsModal.Visible)
@@ -3899,6 +4040,7 @@ ProfileSync.OnClientEvent:Connect(function(prof)
 	lastCoinsSeen = newCoins
 	currentProfile = prof
 	coinsLabel.Text = formatNumber(newCoins)
+	devToggleBtn.Visible = (prof.IsDev == true) or RunService:IsStudio()
 	if shopModal.Visible then rebuildShop() end
 end)
 
