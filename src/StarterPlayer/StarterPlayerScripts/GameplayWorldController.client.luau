@@ -7,6 +7,8 @@ local Workspace = game:GetService("Workspace")
 local Debris = game:GetService("Debris")
 local Lighting = game:GetService("Lighting")
 local TweenService = game:GetService("TweenService")
+local ProximityPromptService = game:GetService("ProximityPromptService")
+local CollectionService = game:GetService("CollectionService")
 
 local localPlayer = Players.LocalPlayer
 local playerGui = localPlayer:WaitForChild("PlayerGui")
@@ -22,6 +24,8 @@ local AdminActionRequest = Remotes:WaitForChild("AdminActionRequest")
 local AdminAttackEffect  = Remotes:WaitForChild("AdminAttackEffect")
 local AdminTelemetrySync = Remotes:WaitForChild("AdminTelemetrySync")
 local EmoteBroadcast     = Remotes:WaitForChild("EmoteBroadcast")
+local ProfileSyncRemote  = Remotes:FindFirstChild("ProfileSync")
+local GameStateRemote    = Remotes:FindFirstChild("GameStateUpdate")
 
 local mineFolder = Workspace:WaitForChild("VoxelMine")
 local botsFolder = Workspace:WaitForChild("BotMiners")
@@ -3158,6 +3162,485 @@ local function updateFirstPersonPickaxeViewModel(dt: number, showVM: boolean, ch
 	end
 end
 
+-- ============================================================
+-- LIVING MINECRAFT VILLAGER PROCEDURAL ANIMATION ENGINE
+-- Animates Lobby Armorer & Underground Mine Trader NPCs at 60 FPS:
+-- breathing, folded-arm sway, periodic eyelid blinking, curious idle look-around,
+-- smooth player eye-contact tracking, friendly greeting nods, & emerald purchase sparkles!
+-- ============================================================
+type VillagerPartRef = {part: BasePart, rel: CFrame, baseSize: Vector3}
+type VillagerRig = {
+	model: Model,
+	baseCF: CFrame,
+	scale: number,
+	phase: number,
+	torsoParts: {VillagerPartRef},
+	armParts: {VillagerPartRef},
+	headParts: {VillagerPartRef},
+	eyelidL: VillagerPartRef?,
+	eyelidR: VillagerPartRef?,
+	unibrow: VillagerPartRef?,
+	emerald: VillagerPartRef?,
+	-- Smoothed state
+	curHeadYaw: number,
+	curHeadPitch: number,
+	curHeadRoll: number,
+	curTorsoYaw: number,
+	curTorsoLean: number,
+	curArmLift: number,
+	curBrowLift: number,
+	-- Event timers
+	blinkCooldown: number,
+	blinkElapsed: number,
+	blinkDouble: boolean,
+	greetTimer: number,
+	greetCooldown: number,
+	celebrateTimer: number,
+	wasNear: boolean,
+}
+
+local villagerRigs: {[Model]: VillagerRig} = {}
+
+local function spawnVillagerHappySparkles(headCenter: Vector3)
+	local host = Instance.new("Part")
+	host.Name = "VillagerSparkleHost"
+	host.Anchored = true
+	host.CanCollide = false
+	host.CanQuery = false
+	host.CanTouch = false
+	host.Transparency = 1
+	host.Size = Vector3.new(2.2, 2.2, 2.2)
+	host.Position = headCenter
+	host.Parent = mineVfxFolder
+	Debris:AddItem(host, 2.2)
+
+	local pe = Instance.new("ParticleEmitter")
+	pe.Name = "HappyVillagerEmerald"
+	pe.Shape = Enum.ParticleEmitterShape.Box
+	pe.Color = ColorSequence.new({
+		ColorSequenceKeypoint.new(0, Color3.fromRGB(115, 255, 148)),
+		ColorSequenceKeypoint.new(0.6, Color3.fromRGB(48, 224, 108)),
+		ColorSequenceKeypoint.new(1, Color3.fromRGB(238, 255, 180)),
+	})
+	pe.LightEmission = 0.75
+	pe.LightInfluence = 0.2
+	pe.Size = NumberSequence.new({
+		NumberSequenceKeypoint.new(0, 0.22),
+		NumberSequenceKeypoint.new(0.45, 0.30),
+		NumberSequenceKeypoint.new(1, 0),
+	})
+	pe.Transparency = NumberSequence.new({
+		NumberSequenceKeypoint.new(0, 0.05),
+		NumberSequenceKeypoint.new(0.7, 0.25),
+		NumberSequenceKeypoint.new(1, 1),
+	})
+	pe.Lifetime = NumberRange.new(0.75, 1.35)
+	pe.Speed = NumberRange.new(1.8, 4.2)
+	pe.SpreadAngle = Vector2.new(75, 75)
+	pe.Acceleration = Vector3.new(0, 2.6, 0)
+	pe.Drag = 2.4
+	pe.RotSpeed = NumberRange.new(-90, 90)
+	pe.Rate = 0
+	pe.Parent = host
+	pe:Emit(16)
+end
+
+local function registerVillagerNPC(npc: Model)
+	if villagerRigs[npc] then return end
+	if npc:GetAttribute("IsVillagerNPC") ~= true then return end
+
+	local root = npc:FindFirstChild("VillagerRoot")
+	local torsoGrp = npc:FindFirstChild("TorsoGroup")
+	local armsGrp  = npc:FindFirstChild("ArmsGroup")
+	local headGrp  = npc:FindFirstChild("HeadGroup")
+	if not (root and root:IsA("BasePart") and torsoGrp and armsGrp and headGrp) then return end
+
+	local s = tonumber(npc:GetAttribute("VillagerScale")) or 1.0
+	local baseCF = root.CFrame * CFrame.new(0, -0.2 * s, 0)
+	local baseTorsoPivot = baseCF * CFrame.new(0, 2.12 * s, 0)
+	local baseArmPivot   = baseCF * CFrame.new(0, 3.68 * s, -0.25 * s)
+	local baseHeadPivot  = baseCF * CFrame.new(0, 4.56 * s, 0)
+
+	local rig: VillagerRig = {
+		model = npc,
+		baseCF = baseCF,
+		scale = s,
+		phase = (math.abs(baseCF.Position.X * 1.7 + baseCF.Position.Z * 2.3) % 6.28),
+		torsoParts = {},
+		armParts = {},
+		headParts = {},
+		eyelidL = nil,
+		eyelidR = nil,
+		unibrow = nil,
+		emerald = nil,
+		curHeadYaw = 0,
+		curHeadPitch = 0,
+		curHeadRoll = 0,
+		curTorsoYaw = 0,
+		curTorsoLean = 0,
+		curArmLift = 0,
+		curBrowLift = 0,
+		blinkCooldown = 2.0 + math.random() * 2.5,
+		blinkElapsed = -1,
+		blinkDouble = false,
+		greetTimer = 0,
+		greetCooldown = 0,
+		celebrateTimer = 0,
+		wasNear = false,
+	}
+
+	for _, d in ipairs(torsoGrp:GetDescendants()) do
+		if d:IsA("BasePart") and d.Transparency < 0.99 then
+			table.insert(rig.torsoParts, {part = d, rel = baseTorsoPivot:ToObjectSpace(d.CFrame), baseSize = d.Size})
+		end
+	end
+	for _, d in ipairs(armsGrp:GetDescendants()) do
+		if d:IsA("BasePart") and d.Transparency < 0.99 then
+			local ref: VillagerPartRef = {part = d, rel = baseArmPivot:ToObjectSpace(d.CFrame), baseSize = d.Size}
+			if d.Name == "OfferedEmerald" then
+				rig.emerald = ref
+			else
+				table.insert(rig.armParts, ref)
+			end
+		end
+	end
+	for _, d in ipairs(headGrp:GetDescendants()) do
+		if d:IsA("BasePart") and d.Transparency < 0.99 then
+			local ref: VillagerPartRef = {part = d, rel = baseHeadPivot:ToObjectSpace(d.CFrame), baseSize = d.Size}
+			if d.Name == "EyelidL" then
+				rig.eyelidL = ref
+			elseif d.Name == "EyelidR" then
+				rig.eyelidR = ref
+			elseif d.Name == "Unibrow" then
+				rig.unibrow = ref
+			else
+				table.insert(rig.headParts, ref)
+			end
+		end
+	end
+
+	if #rig.torsoParts == 0 or #rig.armParts == 0 or #rig.headParts == 0 then
+		-- StreamingEnabled may still be streaming child parts in; retry automatically on next discovery tick!
+		return
+	end
+
+	villagerRigs[npc] = rig
+end
+
+local function scanForVillagerNPCs()
+	for _, tagged in ipairs(CollectionService:GetTagged("VillagerNPC")) do
+		if tagged:IsA("Model") and not villagerRigs[tagged] then
+			registerVillagerNPC(tagged)
+		end
+	end
+	local lobbyF = Workspace:FindFirstChild("Lobby")
+	if lobbyF then
+		local shop = lobbyF:FindFirstChild("ShopStall")
+		local v = shop and shop:FindFirstChild("VillagerNPC")
+		if v and v:IsA("Model") and not villagerRigs[v] then
+			registerVillagerNPC(v)
+		end
+	end
+	local arch = mineFolder and mineFolder:FindFirstChild("MineArchitecture")
+	local trader = arch and arch:FindFirstChild("MineTrader")
+	local tv = trader and trader:FindFirstChild("VillagerNPC")
+	if tv and tv:IsA("Model") and not villagerRigs[tv] then
+		registerVillagerNPC(tv)
+	end
+end
+
+local function triggerNearestVillagerReaction(kind: string)
+	local char = localPlayer.Character
+	local hrp = char and char:FindFirstChild("HumanoidRootPart")
+	if not hrp then return end
+
+	local bestRig: VillagerRig? = nil
+	local bestDist = 26
+	for npc, rig in pairs(villagerRigs) do
+		if npc.Parent then
+			local d = (rig.baseCF.Position - hrp.Position).Magnitude
+			if d < bestDist then
+				bestDist = d
+				bestRig = rig
+			end
+		end
+	end
+	if not bestRig then return end
+
+	if kind == "CELEBRATE" then
+		bestRig.celebrateTimer = 1.45
+		bestRig.greetTimer = 0
+		spawnVillagerHappySparkles((bestRig.baseCF * CFrame.new(0, 6.2 * bestRig.scale, -0.4 * bestRig.scale)).Position)
+	elseif kind == "GREET" then
+		bestRig.greetTimer = 0.95
+	end
+end
+
+-- Initial scan + CollectionService + Streaming-safe automatic registration for Lobby Armorer & Mine Trader NPCs
+scanForVillagerNPCs()
+CollectionService:GetInstanceAddedSignal("VillagerNPC"):Connect(function(inst)
+	if inst:IsA("Model") then
+		task.defer(function()
+			if inst.Parent then registerVillagerNPC(inst) end
+		end)
+	end
+end)
+Workspace.DescendantAdded:Connect(function(desc)
+	if desc:IsA("Model") and desc:GetAttribute("IsVillagerNPC") == true then
+		task.defer(function()
+			task.wait(0.15)
+			if desc.Parent then registerVillagerNPC(desc) end
+		end)
+	end
+end)
+Workspace.DescendantRemoving:Connect(function(desc)
+	if villagerRigs[desc :: any] then
+		villagerRigs[desc :: any] = nil
+	end
+end)
+
+ProximityPromptService.PromptTriggered:Connect(function(prompt, player)
+	if player == localPlayer and (prompt.Name == "OpenShopPrompt" or prompt.Name == "TraderOpenPrompt") then
+		triggerNearestVillagerReaction("GREET")
+	end
+end)
+
+local lastKnownOwnedCount: number? = nil
+if ProfileSyncRemote and ProfileSyncRemote:IsA("RemoteEvent") then
+	ProfileSyncRemote.OnClientEvent:Connect(function(data)
+		if type(data) == "table" and type(data.Owned) == "table" then
+			local cnt = 0
+			for _, v in pairs(data.Owned) do if v then cnt += 1 end end
+			if lastKnownOwnedCount ~= nil and cnt > lastKnownOwnedCount then
+				triggerNearestVillagerReaction("CELEBRATE")
+			end
+			lastKnownOwnedCount = cnt
+		end
+	end)
+end
+
+local lastKnownRoundUpgCount: number? = nil
+if GameStateRemote and GameStateRemote:IsA("RemoteEvent") then
+	GameStateRemote.OnClientEvent:Connect(function(state)
+		if type(state) == "table" then
+			if type(state.roundUpgrades) == "table" then
+				local cnt = 0
+				for _, v in pairs(state.roundUpgrades) do if v then cnt += 1 end end
+				if lastKnownRoundUpgCount ~= nil and cnt > lastKnownRoundUpgCount then
+					triggerNearestVillagerReaction("CELEBRATE")
+				end
+				lastKnownRoundUpgCount = cnt
+			else
+				lastKnownRoundUpgCount = 0
+			end
+		end
+	end)
+end
+
+local villagerAnimTime = 0
+local villagerScanAccum = 0
+local function updateVillagerNPCAnimations(dt: number)
+	villagerAnimTime += dt
+	villagerScanAccum += dt
+	if villagerScanAccum >= 0.75 then
+		villagerScanAccum = 0
+		scanForVillagerNPCs()
+	end
+	local cam = Workspace.CurrentCamera
+	local camPos = cam and cam.CFrame.Position
+	local myChar = localPlayer.Character
+	local myHead = myChar and (myChar:FindFirstChild("Head") or myChar:FindFirstChild("HumanoidRootPart"))
+	local myPos = (myHead and myHead:IsA("BasePart")) and myHead.Position or camPos
+
+	for npc, rig in pairs(villagerRigs) do
+		if not npc.Parent or not rig.headParts[1] or not rig.headParts[1].part.Parent then
+			villagerRigs[npc] = nil
+			continue
+		end
+
+		local s = rig.scale
+		local rootPos = rig.baseCF.Position
+		-- Skip animation math if player is in a completely different zone (> 85 studs away)
+		if camPos and (rootPos - camPos).Magnitude > 85 then
+			continue
+		end
+
+		local t = villagerAnimTime + rig.phase
+		if rig.greetCooldown > 0 then rig.greetCooldown -= dt end
+
+		-- 1. Check nearby player eye-contact tracking (checks localPlayer first, then any other visible player)
+		local targetEyePos: Vector3? = nil
+		local targetDist = 18.0
+		if myPos then
+			local d = (myPos - rootPos).Magnitude
+			if d < targetDist then
+				targetDist = d
+				targetEyePos = myPos
+			end
+		end
+		if not targetEyePos then
+			for _, p in ipairs(Players:GetPlayers()) do
+				if p ~= localPlayer and p.Character then
+					local ph = p.Character:FindFirstChild("Head") or p.Character:FindFirstChild("HumanoidRootPart")
+					if ph and ph:IsA("BasePart") then
+						local d = (ph.Position - rootPos).Magnitude
+						if d < targetDist then
+							targetDist = d
+							targetEyePos = ph.Position
+						end
+					end
+				end
+			end
+		end
+
+		-- Friendly automatic greeting nod when player first walks up to the counter!
+		local isClose = (targetEyePos ~= nil and targetDist <= 11.5)
+		if isClose and not rig.wasNear and rig.greetCooldown <= 0 and rig.celebrateTimer <= 0 then
+			rig.greetTimer = 0.90
+			rig.greetCooldown = 8.5
+		end
+		rig.wasNear = isClose
+
+		-- 2. Target Head & Torso angles (smooth player tracking OR curious Minecraft idle look-around!)
+		local goalHeadYaw = math.sin(t * 0.62) * 16 + math.sin(t * 1.17) * 5
+		local goalHeadPitch = math.sin(t * 0.88) * 3.5
+		local goalHeadRoll = math.sin(t * 0.72) * 3.0
+		local goalTorsoYaw = goalHeadYaw * 0.25
+		local goalTorsoLean = 0
+		local goalArmLift = 0
+		local goalBrowLift = 0
+
+		if targetEyePos then
+			local neckWorld = (rig.baseCF * CFrame.new(0, 5.55 * s, 0)).Position
+			local relVec = rig.baseCF:VectorToObjectSpace(targetEyePos - neckWorld)
+			-- Only look when player is roughly in front/side hemisphere of the stall
+			if relVec.Z < 3.5 then
+				local horiz = math.max(0.5, math.sqrt(relVec.X * relVec.X + relVec.Z * relVec.Z))
+				local yawDeg = math.clamp(math.deg(math.atan2(-relVec.X, math.max(0.2, -relVec.Z))), -54, 54)
+				local pitchDeg = math.clamp(math.deg(math.atan2(relVec.Y, horiz)), -18, 22)
+				goalHeadYaw = yawDeg
+				goalHeadPitch = pitchDeg
+				goalHeadRoll = math.clamp(yawDeg * -0.07, -4.5, 4.5)
+				goalTorsoYaw = math.clamp(yawDeg * 0.30, -16, 16)
+				goalTorsoLean = isClose and -3.5 or -1.5
+				goalArmLift = isClose and 6.5 or 2.5
+				goalBrowLift = isClose and 0.032 or 0.012
+			end
+		end
+
+		-- 3. Overlay Greeting ("Hrmm!") and Trade Celebration ("Hrmm-hmm!" hop + double-nod!)
+		local hopY = 0
+		if rig.celebrateTimer > 0 then
+			rig.celebrateTimer = math.max(0, rig.celebrateTimer - dt)
+			local prog = 1 - (rig.celebrateTimer / 1.45)
+			local env = math.sin(prog * math.pi)
+			hopY = math.abs(math.sin(prog * math.pi * 2)) * 0.34 * s * (0.4 + 0.6 * env)
+			goalHeadPitch += math.sin(prog * math.pi * 4) * -14 * env
+			goalHeadRoll += math.sin(prog * math.pi * 2) * 8 * env
+			goalArmLift += 22 * env + math.sin(prog * math.pi * 4) * 7 * env
+			goalBrowLift += 0.065 * env
+		elseif rig.greetTimer > 0 then
+			rig.greetTimer = math.max(0, rig.greetTimer - dt)
+			local prog = 1 - (rig.greetTimer / 0.90)
+			local nodEnv = math.sin(prog * math.pi)
+			goalHeadPitch += -13 * math.sin(prog * math.pi * 2) * nodEnv
+			goalArmLift += 11 * nodEnv
+			goalBrowLift += 0.055 * nodEnv
+		end
+
+		-- Smooth exponential damping for silky lifelike motion
+		local kHead = math.min(1, dt * 8.5)
+		local kBody = math.min(1, dt * 5.5)
+		rig.curHeadYaw   += (goalHeadYaw   - rig.curHeadYaw)   * kHead
+		rig.curHeadPitch += (goalHeadPitch - rig.curHeadPitch) * kHead
+		rig.curHeadRoll  += (goalHeadRoll  - rig.curHeadRoll)  * kHead
+		rig.curTorsoYaw  += (goalTorsoYaw  - rig.curTorsoYaw)  * kBody
+		rig.curTorsoLean += (goalTorsoLean - rig.curTorsoLean) * kBody
+		rig.curArmLift   += (goalArmLift   - rig.curArmLift)   * kHead
+		rig.curBrowLift  += (goalBrowLift  - rig.curBrowLift)  * math.min(1, dt * 11)
+
+		-- 4. Natural Periodic Eyelid Blinking (with occasional double-blink!)
+		local blinkFrac = 0
+		if rig.blinkElapsed >= 0 then
+			rig.blinkElapsed += dt
+			local blinkDur = 0.13
+			if rig.blinkElapsed >= blinkDur then
+				if rig.blinkDouble then
+					rig.blinkDouble = false
+					rig.blinkElapsed = -0.09 -- tiny open gap before second blink
+				else
+					rig.blinkElapsed = -1
+					rig.blinkCooldown = 2.6 + math.random() * 3.0
+				end
+			else
+				blinkFrac = math.sin((rig.blinkElapsed / blinkDur) * math.pi)
+			end
+		elseif rig.blinkElapsed > -0.5 then
+			-- Gap between double-blink
+			rig.blinkElapsed += dt
+			if rig.blinkElapsed >= 0 then rig.blinkElapsed = 0 end
+		else
+			rig.blinkCooldown -= dt
+			if rig.blinkCooldown <= 0 then
+				rig.blinkElapsed = 0
+				rig.blinkDouble = (math.random() < 0.22)
+			end
+		end
+
+		-- 5. Apply Hierarchical Transforms: Base -> Torso (breath + hop + turn) -> Arms & Head!
+		local breathY = math.sin(t * 2.15) * 0.052 * s
+		local torsoPivotCF = rig.baseCF
+			* CFrame.new(0, 2.12 * s + breathY + hopY, 0)
+			* CFrame.Angles(math.rad(rig.curTorsoLean), math.rad(rig.curTorsoYaw), 0)
+
+		for _, ref in ipairs(rig.torsoParts) do
+			if ref.part.Parent then
+				ref.part.CFrame = torsoPivotCF * ref.rel
+			end
+		end
+
+		local armBreathPitch = math.sin(t * 2.15 - 0.65) * 2.4 + rig.curArmLift
+		local armPivotCF = torsoPivotCF
+			* CFrame.new(0, (3.68 - 2.12) * s, -0.25 * s)
+			* CFrame.Angles(math.rad(armBreathPitch), 0, 0)
+
+		for _, ref in ipairs(rig.armParts) do
+			if ref.part.Parent then
+				ref.part.CFrame = armPivotCF * ref.rel
+			end
+		end
+		if rig.emerald and rig.emerald.part.Parent then
+			local gemBob = math.sin(t * 3.2) * (isClose and 0.09 or 0.04) * s
+			local gemSpin = CFrame.Angles(0, t * (isClose and 1.8 or 0.7), 0)
+			rig.emerald.part.CFrame = armPivotCF * (rig.emerald.rel * CFrame.new(0, gemBob, 0) * gemSpin)
+		end
+
+		local headLocalYaw = rig.curHeadYaw - rig.curTorsoYaw
+		local headPivotCF = torsoPivotCF
+			* CFrame.new(0, (4.56 - 2.12) * s, 0)
+			* CFrame.Angles(math.rad(rig.curHeadPitch - rig.curTorsoLean * 0.6), math.rad(headLocalYaw), math.rad(rig.curHeadRoll))
+
+		for _, ref in ipairs(rig.headParts) do
+			if ref.part.Parent then
+				ref.part.CFrame = headPivotCF * ref.rel
+			end
+		end
+
+		if rig.unibrow and rig.unibrow.part.Parent then
+			rig.unibrow.part.CFrame = headPivotCF * (rig.unibrow.rel * CFrame.new(0, rig.curBrowLift * s, 0))
+		end
+
+		-- Scale & slide upper eyelids cleanly downward over sclera/iris during blink!
+		for _, lidRef in ipairs({rig.eyelidL, rig.eyelidR}) do
+			if lidRef and lidRef.part.Parent then
+				local extraH = blinkFrac * 0.28 * s
+				lidRef.part.Size = Vector3.new(lidRef.baseSize.X, lidRef.baseSize.Y + extraH, lidRef.baseSize.Z)
+				lidRef.part.CFrame = headPivotCF * (lidRef.rel * CFrame.new(0, -extraH * 0.5, 0))
+			end
+		end
+	end
+end
+
 RunService.RenderStepped:Connect(function(dt)
 	updateShredderRotors(dt)
 
@@ -3431,5 +3914,8 @@ RunService.RenderStepped:Connect(function(dt)
 			end
 		end
 	end
+
+	-- 5. Living Procedural Animations for Lobby Armorer & Underground Mine Trader Villagers!
+	updateVillagerNPCAnimations(dt)
 end)
 

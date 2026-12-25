@@ -8,6 +8,7 @@ local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local Debris = game:GetService("Debris")
 
 local GameConfig = require(ReplicatedStorage.Modules:WaitForChild("GameConfig"))
+local ToonyVisualsService = require(script.Parent:WaitForChild("ToonyVisualsService"))
 
 local VoxelMineService = {}
 
@@ -1091,18 +1092,18 @@ function VoxelMineService.GenerateMine()
 	makeShredderPart(traderModel, "CounterTrim", Vector3.new(6.0, 0.22, 0.18), traderCF * CFrame.new(0, 2.85, -1.68), goldTrim, Enum.Material.Metal, false)
 	makeShredderPart(traderModel, "CounterEmerald", Vector3.new(0.75, 0.75, 0.18), traderCF * CFrame.new(0, 1.85, -1.68) * CFrame.Angles(0, 0, math.rad(45)), emBright, Enum.Material.Neon, false)
 
-	-- Corner booth posts + striped emerald/gold voxel awning
+	-- Corner booth posts + striped emerald/gold voxel awning (generous headroom for our animated Mine Trader Villager!)
 	for _, px in ipairs({-2.75, 2.75}) do
-		for _, pz in ipairs({-1.55, 1.55}) do
-			makeShredderPart(traderModel, "BoothPost", Vector3.new(0.42, 7.6, 0.42), traderCF * CFrame.new(px, 4.18, pz), oakDark, Enum.Material.Wood, true)
+		for _, pz in ipairs({-1.55, 1.75}) do
+			makeShredderPart(traderModel, "BoothPost", Vector3.new(0.42, 8.85, 0.42), traderCF * CFrame.new(px, 4.80, pz), oakDark, Enum.Material.Wood, true)
 		end
 	end
-	makeShredderPart(traderModel, "AwningCrossF", Vector3.new(6.1, 0.38, 0.42), traderCF * CFrame.new(0, 7.8, -1.55), oakDark, Enum.Material.Wood, false)
-	makeShredderPart(traderModel, "AwningCrossB", Vector3.new(6.1, 0.38, 0.42), traderCF * CFrame.new(0, 8.2,  1.55), oakDark, Enum.Material.Wood, false)
+	makeShredderPart(traderModel, "AwningCrossF", Vector3.new(6.1, 0.38, 0.42), traderCF * CFrame.new(0, 9.05, -1.55), oakDark, Enum.Material.Wood, false)
+	makeShredderPart(traderModel, "AwningCrossB", Vector3.new(6.1, 0.38, 0.42), traderCF * CFrame.new(0, 9.45,  1.75), oakDark, Enum.Material.Wood, false)
 	for sIdx = -3, 3 do
 		local slatCol = (sIdx % 2 == 0) and emCloth or goldTrim
-		makeShredderPart(traderModel, "AwningSlat", Vector3.new(0.84, 0.24, 4.35),
-			traderCF * CFrame.new(sIdx * 0.88, 8.05, -0.1) * CFrame.Angles(math.rad(11), 0, 0),
+		makeShredderPart(traderModel, "AwningSlat", Vector3.new(0.84, 0.24, 4.65),
+			traderCF * CFrame.new(sIdx * 0.88, 9.30, 0.0) * CFrame.Angles(math.rad(11), 0, 0),
 			slatCol, Enum.Material.Fabric, false)
 	end
 
@@ -1114,26 +1115,10 @@ function VoxelMineService.GenerateMine()
 	makeShredderPart(traderModel, "DispGem",       Vector3.new(0.50, 0.68, 0.50), traderCF * CFrame.new(0.92, 3.60, -0.95) * CFrame.Angles(0, math.rad(45), 0), emBright, Enum.Material.Neon, false)
 	makeShredderPart(traderModel, "DispCoins",     Vector3.new(0.55, 0.36, 0.55), traderCF * CFrame.new(-0.98, 3.45, -1.05), goldTrim, Enum.Material.Metal, false, Enum.PartType.Cylinder)
 
-	-- Blocky Minecraft-Style Villager Merchant NPC standing behind the counter!
-	local npcBaseCF = traderCF * CFrame.new(0, 0.38, 0.55)
-	makeShredderPart(traderModel, "NpcRobeLow",   Vector3.new(1.95, 2.25, 1.15), npcBaseCF * CFrame.new(0, 1.12, 0), Color3.fromRGB(22, 92, 56), Enum.Material.SmoothPlastic, true)
-	makeShredderPart(traderModel, "NpcRobeTorso", Vector3.new(2.15, 2.15, 1.25), npcBaseCF * CFrame.new(0, 3.25, 0), emCloth, Enum.Material.SmoothPlastic, true)
-	makeShredderPart(traderModel, "NpcSash",      Vector3.new(0.55, 2.16, 1.30), npcBaseCF * CFrame.new(0, 3.25, 0), goldTrim, Enum.Material.SmoothPlastic, false)
-	makeShredderPart(traderModel, "NpcBelt",      Vector3.new(2.22, 0.36, 1.32), npcBaseCF * CFrame.new(0, 2.38, 0), Color3.fromRGB(72, 46, 26), Enum.Material.Leather, false)
-	makeShredderPart(traderModel, "NpcBuckle",    Vector3.new(0.48, 0.40, 0.14), npcBaseCF * CFrame.new(0, 2.38, -0.68), goldTrim, Enum.Material.Metal, false)
-	-- Iconic folded merchant arms
-	makeShredderPart(traderModel, "NpcArmL",      Vector3.new(0.72, 1.45, 0.72), npcBaseCF * CFrame.new(-1.38, 3.35, -0.25) * CFrame.Angles(math.rad(42), 0, 0), emCloth, Enum.Material.SmoothPlastic, false)
-	makeShredderPart(traderModel, "NpcArmR",      Vector3.new(0.72, 1.45, 0.72), npcBaseCF * CFrame.new( 1.38, 3.35, -0.25) * CFrame.Angles(math.rad(42), 0, 0), emCloth, Enum.Material.SmoothPlastic, false)
-	makeShredderPart(traderModel, "NpcArmsFold",  Vector3.new(2.55, 0.72, 0.72), npcBaseCF * CFrame.new(0, 2.88, -0.82), Color3.fromRGB(32, 146, 86), Enum.Material.SmoothPlastic, false)
-	-- Blocky head, unibrow, emerald eyes, iconic nose & gold-trimmed merchant hat!
-	makeShredderPart(traderModel, "NpcHead",      Vector3.new(1.75, 2.02, 1.75), npcBaseCF * CFrame.new(0, 5.25, 0), skinTone, Enum.Material.SmoothPlastic, false)
-	makeShredderPart(traderModel, "NpcBrow",      Vector3.new(1.42, 0.24, 0.14), npcBaseCF * CFrame.new(0, 5.66, -0.90), Color3.fromRGB(58, 38, 22), Enum.Material.SmoothPlastic, false)
-	makeShredderPart(traderModel, "NpcEyeL",      Vector3.new(0.32, 0.28, 0.10), npcBaseCF * CFrame.new(-0.38, 5.38, -0.89), emBright, Enum.Material.Neon, false)
-	makeShredderPart(traderModel, "NpcEyeR",      Vector3.new(0.32, 0.28, 0.10), npcBaseCF * CFrame.new( 0.38, 5.38, -0.89), emBright, Enum.Material.Neon, false)
-	makeShredderPart(traderModel, "NpcNose",      Vector3.new(0.42, 0.72, 0.46), npcBaseCF * CFrame.new(0, 4.98, -1.04), Color3.fromRGB(204, 158, 118), Enum.Material.SmoothPlastic, false)
-	makeShredderPart(traderModel, "NpcHatBrim",   Vector3.new(2.25, 0.26, 2.25), npcBaseCF * CFrame.new(0, 6.24, 0), goldTrim, Enum.Material.Metal, false)
-	makeShredderPart(traderModel, "NpcHatTop",    Vector3.new(1.92, 0.72, 1.92), npcBaseCF * CFrame.new(0, 6.68, 0), Color3.fromRGB(20, 102, 62), Enum.Material.Fabric, false)
-	makeShredderPart(traderModel, "NpcHatGem",    Vector3.new(0.42, 0.42, 0.20), npcBaseCF * CFrame.new(0, 6.66, -0.98) * CFrame.Angles(0, 0, math.rad(45)), emBright, Enum.Material.Neon, false)
+	-- Detailed Articulated Minecraft Mine Trader Villager NPC standing on a wooden step riser behind the counter!
+	makeShredderPart(traderModel, "TraderStep", Vector3.new(2.8, 0.74, 1.7), traderCF * CFrame.new(0, 0.77, 1.04), oakLight, Enum.Material.WoodPlanks, true)
+	local npcBaseCF = traderCF * CFrame.new(0, 1.16, 1.04)
+	ToonyVisualsService.BuildVillagerNPC(traderModel, npcBaseCF, "MINE_TRADER", 0.88)
 
 	-- Warm merchant illumination without bulky hanging prop chains
 	spawnCavePointLight(decorFolder, (traderCF * CFrame.new(0, 6.8, -1.6)).Position, Color3.fromRGB(246, 238, 222), 0.62, 20)
@@ -1156,7 +1141,7 @@ function VoxelMineService.GenerateMine()
 	traderPrompt = tPrompt
 
 	-- Overhead Minecraft-Style Trader Sign BillboardGui
-	local tSignAnchor = makeShredderPart(traderModel, "TraderSignAnchor", Vector3.new(0.5, 0.5, 0.5), traderCF * CFrame.new(0, 9.7, -0.4), slateBase, Enum.Material.SmoothPlastic, false)
+	local tSignAnchor = makeShredderPart(traderModel, "TraderSignAnchor", Vector3.new(0.5, 0.5, 0.5), traderCF * CFrame.new(0, 10.35, -0.4), slateBase, Enum.Material.SmoothPlastic, false)
 	tSignAnchor.Transparency = 1
 	tSignAnchor.CastShadow = false
 

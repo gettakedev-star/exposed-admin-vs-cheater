@@ -6,12 +6,13 @@ local Workspace = game:GetService("Workspace")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local MaterialService = game:GetService("MaterialService")
 local Lighting = game:GetService("Lighting")
+local CollectionService = game:GetService("CollectionService")
 
 local GameConfig = require(ReplicatedStorage.Modules:WaitForChild("GameConfig"))
 
 local ToonyVisualsService = {}
 
-local LOBBY_VERSION = 4
+local LOBBY_VERSION = 6
 local TEX = GameConfig.TOONY_TEXTURES
 
 local function ensureMaterialVariant(name: string, baseMat: Enum.Material, colorMap: string, studsPerTile: number?)
@@ -481,6 +482,176 @@ local function makeSurfacePlaque(part: BasePart, face: Enum.NormalId, titleTxt: 
 	end
 end
 
+-- ============================================================
+-- DETAILED ARTICULATED MINECRAFT VILLAGER NPC BUILDER (ZERO OVERLAPS)
+-- Supports "ARMORER" (Lobby Blacksmith/Cosmetics) & "MINE_TRADER" (Underground Master Merchant).
+-- Structured into LegsGroup, TorsoGroup, ArmsGroup, and HeadGroup (with blinking Eyelids & Brows)
+-- so GameplayWorldController can animate smooth eye-contact tracking, blinking, breathing, nods & trade hops!
+-- ============================================================
+function ToonyVisualsService.BuildVillagerNPC(parent: Instance, baseCF: CFrame, style: string, scale: number?): Model
+	local s = scale or 1.0
+	local isTrader = (style == "MINE_TRADER")
+
+	local npc = Instance.new("Model")
+	npc.Name = "VillagerNPC"
+	npc.ModelStreamingMode = Enum.ModelStreamingMode.Atomic
+	npc:SetAttribute("IsVillagerNPC", true)
+	npc:SetAttribute("VillagerStyle", style)
+	npc:SetAttribute("VillagerScale", s)
+	CollectionService:AddTag(npc, "VillagerNPC")
+
+	local function vPart(grp: Instance, name: string, sz: Vector3, relCF: CFrame, col: Color3, mat: Enum.Material, collide: boolean?): Part
+		local scaledCF = CFrame.new(relCF.Position * s) * relCF.Rotation
+		return mkPart(grp, name, sz * s, baseCF * scaledCF, col, mat, collide == true)
+	end
+
+	-- Invisible root anchor storing exact ground origin & forward direction (-Z) for client procedural animation!
+	local rootAnchor = mkPart(npc, "VillagerRoot", Vector3.new(0.4, 0.4, 0.4) * s, baseCF * CFrame.new(0, 0.2 * s, 0), COL.Obsidian, Enum.Material.SmoothPlastic, false)
+	rootAnchor.Transparency = 1
+	rootAnchor.CastShadow = false
+	npc.PrimaryPart = rootAnchor
+
+	-- Palette per profession
+	local skinTone   = Color3.fromRGB(218, 174, 134)
+	local noseTone   = Color3.fromRGB(198, 152, 114)
+	local nostrilCol = Color3.fromRGB(164, 120, 86)
+	local browCol    = Color3.fromRGB(62, 42, 26)
+	local scleraCol  = Color3.fromRGB(238, 240, 244)
+	local irisCol    = isTrader and Color3.fromRGB(46, 194, 102) or Color3.fromRGB(58, 174, 112)
+	local bootCol    = Color3.fromRGB(48, 36, 28)
+	local beltCol    = Color3.fromRGB(82, 52, 30)
+	local buckleCol  = isTrader and Color3.fromRGB(238, 192, 52) or Color3.fromRGB(212, 168, 62)
+
+	local robeLowCol = isTrader and Color3.fromRGB(22, 92, 54)   or Color3.fromRGB(58, 62, 72)
+	local robeTopCol = isTrader and Color3.fromRGB(30, 126, 74)  or Color3.fromRGB(78, 84, 96)
+	local sleeveCol  = isTrader and Color3.fromRGB(26, 114, 66)  or Color3.fromRGB(68, 74, 86)
+	local trimCol    = isTrader and Color3.fromRGB(232, 186, 54) or Color3.fromRGB(110, 116, 128)
+	local cuffCol    = isTrader and Color3.fromRGB(218, 172, 46) or Color3.fromRGB(102, 68, 42)
+	local pouchCol   = Color3.fromRGB(108, 70, 42)
+
+	-- 1. LEGS GROUP (Planted boots & lower villager robe)
+	local legsGrp = Instance.new("Model")
+	legsGrp.Name = "LegsGroup"
+	legsGrp.Parent = npc
+
+	vPart(legsGrp, "BootL",      Vector3.new(0.74, 0.50, 0.94), CFrame.new(-0.44, 0.27, -0.04), bootCol, Enum.Material.SmoothPlastic, true)
+	vPart(legsGrp, "BootR",      Vector3.new(0.74, 0.50, 0.94), CFrame.new( 0.44, 0.27, -0.04), bootCol, Enum.Material.SmoothPlastic, true)
+	vPart(legsGrp, "RobeSkirt",  Vector3.new(1.92, 1.56, 1.12), CFrame.new(0, 1.32, 0),         robeLowCol, Enum.Material.SmoothPlastic, true)
+	-- Disjoint hem trim strips wrapping lower robe border
+	vPart(legsGrp, "HemTrimF",   Vector3.new(1.92, 0.22, 0.06), CFrame.new(0, 0.67, -0.61),     trimCol, Enum.Material.SmoothPlastic, false)
+	vPart(legsGrp, "HemTrimB",   Vector3.new(1.92, 0.22, 0.06), CFrame.new(0, 0.67,  0.61),     trimCol, Enum.Material.SmoothPlastic, false)
+	vPart(legsGrp, "HemTrimL",   Vector3.new(0.06, 0.22, 1.12), CFrame.new(-1.01, 0.67, 0),     trimCol, Enum.Material.SmoothPlastic, false)
+	vPart(legsGrp, "HemTrimR",   Vector3.new(0.06, 0.22, 1.12), CFrame.new( 1.01, 0.67, 0),     trimCol, Enum.Material.SmoothPlastic, false)
+
+	-- 2. TORSO GROUP (Breathes, leans toward customer, hops joyfully on purchase!)
+	local torsoGrp = Instance.new("Model")
+	torsoGrp.Name = "TorsoGroup"
+	torsoGrp.Parent = npc
+
+	local torsoCore = vPart(torsoGrp, "TorsoCore", Vector3.new(2.04, 2.24, 1.20), CFrame.new(0, 3.24, 0), robeTopCol, Enum.Material.SmoothPlastic, true)
+	torsoGrp.PrimaryPart = torsoCore
+	vPart(torsoGrp, "NeckCollar", Vector3.new(1.62, 0.14, 1.16), CFrame.new(0, 4.45, 0), trimCol, Enum.Material.SmoothPlastic, false)
+
+	-- Disjoint leather waist belt + brass buckle + side hip pouches
+	vPart(torsoGrp, "BeltF",      Vector3.new(2.04, 0.30, 0.08), CFrame.new(0, 2.36, -0.66),    beltCol, Enum.Material.SmoothPlastic, false)
+	vPart(torsoGrp, "BeltB",      Vector3.new(2.04, 0.30, 0.08), CFrame.new(0, 2.36,  0.66),    beltCol, Enum.Material.SmoothPlastic, false)
+	vPart(torsoGrp, "BeltL",      Vector3.new(0.08, 0.30, 1.18), CFrame.new(-1.08, 2.36, 0),    beltCol, Enum.Material.SmoothPlastic, false)
+	vPart(torsoGrp, "BeltR",      Vector3.new(0.08, 0.30, 1.18), CFrame.new( 1.08, 2.36, 0),    beltCol, Enum.Material.SmoothPlastic, false)
+	vPart(torsoGrp, "BeltBuckle", Vector3.new(0.46, 0.36, 0.08), CFrame.new(0, 2.36, -0.76),    buckleCol, Enum.Material.Metal, false)
+	vPart(torsoGrp, "HipPouchL",  Vector3.new(0.24, 0.54, 0.44), CFrame.new(-1.26, 2.32, -0.06), pouchCol, Enum.Material.SmoothPlastic, false)
+	vPart(torsoGrp, "HipPouchR",  Vector3.new(0.24, 0.54, 0.44), CFrame.new( 1.26, 2.32, -0.06), pouchCol, Enum.Material.SmoothPlastic, false)
+	vPart(torsoGrp, "RankBadge",  Vector3.new(0.06, 0.24, 0.24), CFrame.new( 1.41, 2.34, -0.06), isTrader and COL.Emerald or COL.Gold, Enum.Material.SmoothPlastic, false)
+
+	if isTrader then
+		-- Emerald Master Merchant gold-trimmed shoulder stole, pendant & mantle caps
+		vPart(torsoGrp, "StoleL",     Vector3.new(0.36, 1.72, 0.08), CFrame.new(-0.50, 3.44, -0.66), trimCol, Enum.Material.SmoothPlastic, false)
+		vPart(torsoGrp, "StoleR",     Vector3.new(0.36, 1.72, 0.08), CFrame.new( 0.50, 3.44, -0.66), trimCol, Enum.Material.SmoothPlastic, false)
+		vPart(torsoGrp, "Medallion",  Vector3.new(0.38, 0.38, 0.08), CFrame.new(0, 3.84, -0.66) * CFrame.Angles(0, 0, math.rad(45)), COL.Emerald, Enum.Material.SmoothPlastic, false)
+		vPart(torsoGrp, "MantleL",    Vector3.new(0.42, 0.28, 1.14), CFrame.new(-1.26, 4.18, 0),     trimCol, Enum.Material.SmoothPlastic, false)
+		vPart(torsoGrp, "MantleR",    Vector3.new(0.42, 0.28, 1.14), CFrame.new( 1.26, 4.18, 0),     trimCol, Enum.Material.SmoothPlastic, false)
+	else
+		-- Blacksmith Armorer oiled leather apron, shoulder straps, tool pocket & iron pauldrons
+		local apronCol = Color3.fromRGB(108, 70, 42)
+		vPart(torsoGrp, "ApronBody",  Vector3.new(1.52, 1.62, 0.08), CFrame.new(0, 3.36, -0.66),    apronCol, Enum.Material.SmoothPlastic, false)
+		vPart(torsoGrp, "ApronStrapL",Vector3.new(0.24, 0.14, 0.08), CFrame.new(-0.54, 4.26, -0.66), beltCol, Enum.Material.SmoothPlastic, false)
+		vPart(torsoGrp, "ApronStrapR",Vector3.new(0.24, 0.14, 0.08), CFrame.new( 0.54, 4.26, -0.66), beltCol, Enum.Material.SmoothPlastic, false)
+		vPart(torsoGrp, "ApronPocket",Vector3.new(0.66, 0.40, 0.06), CFrame.new(0, 2.92, -0.75),    beltCol, Enum.Material.SmoothPlastic, false)
+		vPart(torsoGrp, "PauldronL",  Vector3.new(0.44, 0.32, 1.14), CFrame.new(-1.27, 4.18, 0),    COL.Deepslate, Enum.Material.Metal, false)
+		vPart(torsoGrp, "PauldronR",  Vector3.new(0.44, 0.32, 1.14), CFrame.new( 1.27, 4.18, 0),    COL.Deepslate, Enum.Material.Metal, false)
+	end
+
+	-- 3. ARMS GROUP (Iconic folded crossed Minecraft Villager sleeves that breathe & gesture warmly!)
+	local armsGrp = Instance.new("Model")
+	armsGrp.Name = "ArmsGroup"
+	armsGrp.Parent = npc
+
+	local armPivot = vPart(armsGrp, "ArmsPivot", Vector3.new(0.2, 0.2, 0.2), CFrame.new(0, 3.68, -0.25), COL.Obsidian, Enum.Material.SmoothPlastic, false)
+	armPivot.Transparency = 1
+	armPivot.CastShadow = false
+	armsGrp.PrimaryPart = armPivot
+
+	vPart(armsGrp, "UpperSleeveL", Vector3.new(0.60, 1.14, 0.60), CFrame.new(-1.46, 3.30, -0.32) * CFrame.Angles(math.rad(34), 0, 0), sleeveCol, Enum.Material.SmoothPlastic, false)
+	vPart(armsGrp, "UpperSleeveR", Vector3.new(0.60, 1.14, 0.60), CFrame.new( 1.46, 3.30, -0.32) * CFrame.Angles(math.rad(34), 0, 0), sleeveCol, Enum.Material.SmoothPlastic, false)
+	-- Disjoint 3-part crossed forearms + central tucked cuff seam
+	vPart(armsGrp, "FoldedArmL",   Vector3.new(0.96, 0.62, 0.62), CFrame.new(-0.62, 2.86, -1.16), sleeveCol, Enum.Material.SmoothPlastic, false)
+	vPart(armsGrp, "FoldedSeam",   Vector3.new(0.22, 0.66, 0.66), CFrame.new( 0.00, 2.86, -1.16), cuffCol,   Enum.Material.SmoothPlastic, false)
+	vPart(armsGrp, "FoldedArmR",   Vector3.new(0.96, 0.62, 0.62), CFrame.new( 0.62, 2.86, -1.16), sleeveCol, Enum.Material.SmoothPlastic, false)
+	if isTrader then
+		-- Master Merchant offers a sparkling emerald gem resting cleanly atop his folded sleeves!
+		vPart(armsGrp, "OfferedEmerald", Vector3.new(0.34, 0.42, 0.34), CFrame.new(0, 3.44, -1.18) * CFrame.Angles(0, math.rad(45), 0), COL.Emerald, Enum.Material.SmoothPlastic, false)
+	end
+
+	-- 4. HEAD GROUP (Tall classic Villager head, big dangling nose, 2-tone blinking eyes, expressive brow & headgear!)
+	local headGrp = Instance.new("Model")
+	headGrp.Name = "HeadGroup"
+	headGrp.Parent = npc
+
+	local neckPivot = vPart(headGrp, "NeckPivot", Vector3.new(0.2, 0.2, 0.2), CFrame.new(0, 4.56, 0), COL.Obsidian, Enum.Material.SmoothPlastic, false)
+	neckPivot.Transparency = 1
+	neckPivot.CastShadow = false
+	headGrp.PrimaryPart = neckPivot
+
+	vPart(headGrp, "HeadMain", Vector3.new(1.72, 2.16, 1.72), CFrame.new(0, 5.64, 0), skinTone, Enum.Material.SmoothPlastic, false)
+
+	-- Iconic big dangling Minecraft Villager nose + underside nostril tone
+	vPart(headGrp, "NoseMain", Vector3.new(0.42, 0.78, 0.42), CFrame.new(0, 5.14, -1.09), noseTone,   Enum.Material.SmoothPlastic, false)
+	vPart(headGrp, "NoseTip",  Vector3.new(0.38, 0.10, 0.36), CFrame.new(0, 4.68, -1.09), nostrilCol, Enum.Material.SmoothPlastic, false)
+
+	-- Classic 2-tone Minecraft Villager eyes (outer white sclera + inner emerald iris + blinking skin eyelids!)
+	vPart(headGrp, "ScleraL",  Vector3.new(0.20, 0.26, 0.05), CFrame.new(-0.52, 5.68, -0.905), scleraCol, Enum.Material.SmoothPlastic, false)
+	vPart(headGrp, "IrisL",    Vector3.new(0.20, 0.26, 0.05), CFrame.new(-0.30, 5.68, -0.905), irisCol,   Enum.Material.SmoothPlastic, false)
+	vPart(headGrp, "ScleraR",  Vector3.new(0.20, 0.26, 0.05), CFrame.new( 0.52, 5.68, -0.905), scleraCol, Enum.Material.SmoothPlastic, false)
+	vPart(headGrp, "IrisR",    Vector3.new(0.20, 0.26, 0.05), CFrame.new( 0.30, 5.68, -0.905), irisCol,   Enum.Material.SmoothPlastic, false)
+
+	-- Upper eyelids positioned cleanly in front of the eyes (client scales/slides them down during blinks with zero Z-fighting!)
+	vPart(headGrp, "EyelidL",  Vector3.new(0.44, 0.05, 0.03), CFrame.new(-0.41, 5.85, -0.955), skinTone, Enum.Material.SmoothPlastic, false)
+	vPart(headGrp, "EyelidR",  Vector3.new(0.44, 0.05, 0.03), CFrame.new( 0.41, 5.85, -0.955), skinTone, Enum.Material.SmoothPlastic, false)
+
+	-- Expressive iconic Villager unibrow (client raises slightly when greeting or pondering!)
+	vPart(headGrp, "Unibrow",  Vector3.new(1.42, 0.20, 0.09), CFrame.new(0, 6.02, -0.935), browCol, Enum.Material.SmoothPlastic, false)
+
+	if isTrader then
+		-- Master Miner-Merchant Wide-Brimmed Hat + Leather Band + Emerald Brass Headlamp!
+		vPart(headGrp, "HatBrim",      Vector3.new(2.42, 0.20, 2.42), CFrame.new(0, 6.84, 0),     trimCol, Enum.Material.Metal, false)
+		vPart(headGrp, "HatBand",      Vector3.new(1.94, 0.18, 1.94), CFrame.new(0, 7.05, 0),     beltCol, Enum.Material.SmoothPlastic, false)
+		vPart(headGrp, "HatCrown",     Vector3.new(1.84, 0.54, 1.84), CFrame.new(0, 7.43, 0),     robeLowCol, Enum.Material.SmoothPlastic, false)
+		vPart(headGrp, "HatLampMount", Vector3.new(0.56, 0.44, 0.18), CFrame.new(0, 7.36, -1.03), buckleCol, Enum.Material.Metal, false)
+		vPart(headGrp, "HatLampLens",  Vector3.new(0.36, 0.28, 0.06), CFrame.new(0, 7.36, -1.17), COL.Emerald, Enum.Material.SmoothPlastic, false)
+	else
+		-- Blacksmith Armorer Forged Iron Helmet + Crest + Iconic Flipped-Up Welding Mask!
+		vPart(headGrp, "HelmDome",     Vector3.new(1.92, 0.54, 1.92), CFrame.new(0, 7.01, 0),     COL.StoneDark, Enum.Material.Metal, false)
+		vPart(headGrp, "HelmCrest",    Vector3.new(0.42, 0.20, 1.96), CFrame.new(0, 7.40, 0),     COL.Deepslate, Enum.Material.Metal, false)
+		vPart(headGrp, "WelderVisor",  Vector3.new(1.84, 0.42, 0.18), CFrame.new(0, 6.54, -1.08), COL.Deepslate, Enum.Material.Metal, false)
+		vPart(headGrp, "VisorSlit",    Vector3.new(1.12, 0.12, 0.05), CFrame.new(0, 6.54, -1.22), COL.Obsidian,  Enum.Material.SmoothPlastic, false)
+		vPart(headGrp, "VisorRivetL",  Vector3.new(0.14, 0.14, 0.05), CFrame.new(-0.74, 6.54, -1.22), buckleCol, Enum.Material.Metal, false)
+		vPart(headGrp, "VisorRivetR",  Vector3.new(0.14, 0.14, 0.05), CFrame.new( 0.74, 6.54, -1.22), buckleCol, Enum.Material.Metal, false)
+	end
+
+	-- Parent atomically AFTER every group & part is built so clients receive the complete rig in one snapshot!
+	npc.Parent = parent
+	return npc
+end
+
 local function refitQueueModels(queueBoard: Model?, queueZone: Model?, plazaTopY: number)
 	-- 1. Refit QueueBoard cleanly above NorthPath (plazaTopY = 37.22) with zero corner overlaps and matte SmoothPlastic trims
 	if queueBoard then
@@ -916,17 +1087,10 @@ function ToonyVisualsService.RebuildLobby()
 	mkPart(shop, "DispCyanGem",      Vector3.new(0.92, 1.22, 0.92), shopCF * CFrame.new(2.2, 4.56, -2.5) * CFrame.Angles(0, math.rad(35), 0), COL.Diamond, Enum.Material.SmoothPlastic, false)
 	mkPart(shop, "DispGoldGem",      Vector3.new(0.82, 1.04, 0.82), shopCF * CFrame.new(3.9, 4.48, -2.5) * CFrame.Angles(0, math.rad(15), 0), COL.Gold, Enum.Material.SmoothPlastic, false)
 
-	-- Disjoint Blocky Minecraft Armorer Shopkeeper NPC behind counter
-	local npcCF = shopCF * CFrame.new(0, 0.50, 0.40)
-	mkPart(shop, "ArmorerLegs",  Vector3.new(1.96, 2.24, 1.06), npcCF * CFrame.new(0, 1.12, 0),     COL.Deepslate,                  Enum.Material.SmoothPlastic, true)
-	mkPart(shop, "ArmorerTorso", Vector3.new(2.16, 2.24, 1.26), npcCF * CFrame.new(0, 3.38, 0),     COL.StoneBrick,                 Enum.Material.SmoothPlastic, true)
-	mkPart(shop, "ArmorerApron", Vector3.new(1.66, 2.00, 0.08), npcCF * CFrame.new(0, 3.20, -0.69), COL.OakBark,                    Enum.Material.SmoothPlastic, false)
-	mkPart(shop, "ArmorerArms",  Vector3.new(2.50, 0.76, 0.76), npcCF * CFrame.new(0, 3.10, -1.13), COL.StoneBrick,                 Enum.Material.SmoothPlastic, false)
-	mkPart(shop, "ArmorerHead",  Vector3.new(1.76, 1.92, 1.76), npcCF * CFrame.new(0, 5.48, 0),     Color3.fromRGB(214, 172, 134),  Enum.Material.SmoothPlastic, false)
-	mkPart(shop, "ArmorerNose",  Vector3.new(0.40, 0.68, 0.36), npcCF * CFrame.new(0, 5.24, -1.08), Color3.fromRGB(194, 150, 112),  Enum.Material.SmoothPlastic, false)
-	mkPart(shop, "ArmorerEyeL",  Vector3.new(0.30, 0.26, 0.06), npcCF * CFrame.new(-0.38, 5.58, -0.93), COL.Emerald,                Enum.Material.SmoothPlastic, false)
-	mkPart(shop, "ArmorerEyeR",  Vector3.new(0.30, 0.26, 0.06), npcCF * CFrame.new( 0.38, 5.58, -0.93), COL.Emerald,                Enum.Material.SmoothPlastic, false)
-	mkPart(shop, "ArmorerHelm",  Vector3.new(2.02, 0.80, 2.02), npcCF * CFrame.new(0, 6.86, 0),     COL.StoneDark,                  Enum.Material.Metal, false)
+	-- Detailed Articulated Minecraft Armorer Villager Shopkeeper NPC standing on a sturdy wooden riser behind the counter!
+	mkPart(shop, "ArmorerStep", Vector3.new(3.4, 0.78, 2.4), shopCF * CFrame.new(0, 0.89, 0.40), COL.OakPlank, Enum.Material.WoodPlanks, true)
+	local npcCF = shopCF * CFrame.new(0, 1.30, 0.40)
+	ToonyVisualsService.BuildVillagerNPC(shop, npcCF, "ARMORER", 1.0)
 
 	-- Disjoint Stacked Oak Crates beside ShopStall
 	mkPart(shop, "Crate1", Vector3.new(3.2, 3.2, 3.2), shopCF * CFrame.new(-9.6, 1.60, 0.5), COL.OakPlank, Enum.Material.WoodPlanks, true)
