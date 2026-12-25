@@ -605,6 +605,38 @@ local SPRITE_GRIDS: {[string]: {rows: {string}, pal: {[string]: Color3}}} = {
 			W = Color3.fromRGB(168, 114, 58),
 		},
 	},
+	MUSIC_ON = {
+		rows = {
+			"...MMMMM",
+			"...M..MM",
+			"...M...M",
+			"...M...M",
+			".MMM..MM",
+			"MWMM.MWM",
+			"MMMM.MMM",
+			".MM...M.",
+		},
+		pal = {
+			M = Color3.fromRGB(108, 244, 255),
+			W = Color3.fromRGB(240, 255, 255),
+		},
+	},
+	MUSIC_OFF = {
+		rows = {
+			"R..MMMMM",
+			".R.M..MM",
+			"..RM...M",
+			"...R...M",
+			".MMMR.MM",
+			"MMMM.RMM",
+			"MMMM..RM",
+			".MM....R",
+		},
+		pal = {
+			M = Color3.fromRGB(136, 142, 156),
+			R = Color3.fromRGB(248, 72, 76),
+		},
+	},
 }
 
 local function drawPixelSprite(parent: Instance, name: string, kind: string, size: UDim2, pos: UDim2, headTint: Color3?): (Frame, {Frame})
@@ -755,7 +787,7 @@ local topBar = Instance.new("Frame")
 topBar.Name = "TopBar"
 topBar.AnchorPoint = Vector2.new(0.5, 0)
 topBar.Position = UDim2.new(0.5, 0, 0, 8)
-topBar.Size = UDim2.new(0, 480, 0, 52)
+topBar.Size = UDim2.new(0, 540, 0, 52)
 topBar.BackgroundTransparency = 1
 topBar.Parent = gui
 
@@ -816,6 +848,21 @@ coinsLabel.ZIndex = 4
 -- Raised Minecraft Emerald Shop Button (Lobby/Spectator only)
 local shopToggleBtn = makeMcButton(topRow, "ShopToggleBtn", UDim2.new(0, 88, 0, 30), UDim2.new(), "SHOP", "EMERALD", 14)
 shopToggleBtn.LayoutOrder = 4
+
+-- Raised Minecraft Music Toggle Button (Mute / Unmute randomized soundtrack!)
+local musicToggleBtn, _, _, setMusicBtnTheme = makeMcButton(topRow, "MusicToggleBtn", UDim2.new(0, 34, 0, 30), UDim2.new(), "", "DIAMOND", 12)
+musicToggleBtn.LayoutOrder = 5
+local musicIconOn = drawPixelSprite(musicToggleBtn, "MusicIconOn", "MUSIC_ON", UDim2.new(0, 16, 0, 16), UDim2.new(0.5, -8, 0.5, -8))
+local musicIconOff = drawPixelSprite(musicToggleBtn, "MusicIconOff", "MUSIC_OFF", UDim2.new(0, 16, 0, 16), UDim2.new(0.5, -8, 0.5, -8))
+for _, iconHolder in ipairs({musicIconOn, musicIconOff}) do
+	iconHolder.ZIndex = musicToggleBtn.ZIndex + 3
+	for _, px in ipairs(iconHolder:GetChildren()) do
+		if px:IsA("GuiObject") then
+			px.ZIndex = musicToggleBtn.ZIndex + 4
+		end
+	end
+end
+musicIconOff.Visible = false
 
 -- Minecraft Notched Boss-Bar Countdown Gauge underneath TopPlaqueRow!
 local bossBarTrack, bossBarFill = makeNotchedBar(topBar, "BossTimerBar", UDim2.new(0, 412, 0, 10), UDim2.new(0.5, -206, 0, 36), MC.Lobby, 10)
@@ -2662,5 +2709,22 @@ PlaySFX.OnClientEvent:Connect(function(sfxKey, worldPos)
 		AudioHelper.Play3D(sfxKey, worldPos, 0.75)
 	else
 		AudioHelper.Play2D(sfxKey, 0.75)
+	end
+end)
+
+-- Music Mute/Unmute Toggle Button Handler
+musicToggleBtn.MouseButton1Click:Connect(function()
+	AudioHelper.Play2D("UiClick", 0.65)
+	local nowMuted = AudioHelper.ToggleMusicMuted()
+	musicIconOn.Visible = not nowMuted
+	musicIconOff.Visible = nowMuted
+	setMusicBtnTheme(nowMuted and "DARK" or "DIAMOND")
+	pulsePop(musicToggleBtn, 1.12, 0.20)
+	if nowMuted then
+		showAlert("MUSIC MUTED", MC.Muted)
+	else
+		local st = AudioHelper.GetMusicStatus()
+		local label = (st.trackName ~= "") and ("MUSIC ON: " .. string.upper(st.trackName)) or "MUSIC ON"
+		showAlert(label, MC.Digger)
 	end
 end)

@@ -3917,5 +3917,9 @@ RunService.RenderStepped:Connect(function(dt)
 
 	-- 5. Living Procedural Animations for Lobby Armorer & Underground Mine Trader Villagers!
 	updateVillagerNPCAnimations(dt)
+
+	-- 6. Randomized Phase-Aware Background Music (Lobby / Mining / Courtroom Trial Crossfade!)
+	AudioHelper.SetMusicPhase(phase)
+	AudioHelper.UpdateMusic(dt)
 end)
 

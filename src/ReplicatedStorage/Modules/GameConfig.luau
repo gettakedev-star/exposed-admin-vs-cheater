@@ -261,6 +261,37 @@ GameConfig.SFX = {
 	AlertBeep   = "rbxassetid://78456742583226",
 }
 
+-- Verified Free Roblox Creator Store Music Playlists (Official Licensed APM Music, Randomized Per Phase!)
+GameConfig.MUSIC = {
+	MASTER_VOLUME = 1.0,
+	CROSSFADE_TIME = 1.5,
+	TRIAL_CROSSFADE_TIME = 0.9,
+	END_CROSSFADE_LEAD = 2.6, -- Crossfade smoothly into next random track before track end
+
+	-- Floating Village Lobby (Warm, bright, cozy acoustic & orchestral adventure — shuffled)
+	LOBBY = {
+		{Id = "rbxassetid://1848286011", Name = "The Little Things",   Volume = 0.28},
+		{Id = "rbxassetid://9048747107", Name = "Marvelous Adventure", Volume = 0.25},
+		{Id = "rbxassetid://9042589078", Name = "Summer Dawn",         Volume = 0.26},
+	},
+
+	-- In-Game Underground Mining (Randomized sneaky, mischievous & mysterious themes — zero repeats!)
+	MINING = {
+		{Id = "rbxassetid://9039541948", Name = "Playing It Straight", Volume = 0.26},
+		{Id = "rbxassetid://1839954874", Name = "Your Fault",          Volume = 0.27},
+		{Id = "rbxassetid://9043030066", Name = "Mischief Maker",      Volume = 0.25},
+		{Id = "rbxassetid://1839910880", Name = "Magical Journey",     Volume = 0.26},
+		{Id = "rbxassetid://9043530390", Name = "Feely Touchy",        Volume = 0.24},
+		{Id = "rbxassetid://9044407196", Name = "Back to the Shadows", Volume = 0.26},
+	},
+
+	-- Courtroom Trial Suspense (Randomized dramatic voting tension!)
+	TRIAL = {
+		{Id = "rbxassetid://9040214335", Name = "Growing Tension",     Volume = 0.30},
+		{Id = "rbxassetid://1840028287", Name = "Evasion",             Volume = 0.29},
+	},
+}
+
 function GameConfig.GridToWorld(gx: number, gy: number, gz: number): Vector3
 	local bs = GameConfig.BLOCK_SIZE
 	return GameConfig.MINE_ORIGIN + Vector3.new((gx - 0.5) * bs, (gy - 0.5) * bs, (gz - 0.5) * bs)
