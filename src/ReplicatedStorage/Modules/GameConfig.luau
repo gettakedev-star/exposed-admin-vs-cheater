@@ -261,34 +261,34 @@ GameConfig.SFX = {
 	AlertBeep   = "rbxassetid://78456742583226",
 }
 
--- Verified Free Roblox Creator Store Music Playlists (Official Licensed APM Music, Randomized Per Phase!)
+-- Verified Free Roblox Creator Store Music Playlists (Smooth Lo-Fi, Chillhop & Minecraft-Style Ambient — Zero Annoying Tracks!)
 GameConfig.MUSIC = {
 	MASTER_VOLUME = 1.0,
-	CROSSFADE_TIME = 1.5,
-	TRIAL_CROSSFADE_TIME = 0.9,
-	END_CROSSFADE_LEAD = 2.6, -- Crossfade smoothly into next random track before track end
+	CROSSFADE_TIME = 1.8,
+	TRIAL_CROSSFADE_TIME = 1.1,
+	END_CROSSFADE_LEAD = 3.0, -- Smooth equal-power crossfade into next random track before end
 
-	-- Floating Village Lobby (Warm, bright, cozy acoustic & orchestral adventure — shuffled)
+	-- Floating Village Lobby (Warm, iconic Roblox chill & lo-fi vibes — shuffled)
 	LOBBY = {
-		{Id = "rbxassetid://1848286011", Name = "The Little Things",   Volume = 0.28},
-		{Id = "rbxassetid://9048747107", Name = "Marvelous Adventure", Volume = 0.25},
-		{Id = "rbxassetid://9042589078", Name = "Summer Dawn",         Volume = 0.26},
+		{Id = "rbxassetid://1848354536", Name = "Relaxed Scene",    Volume = 0.20},
+		{Id = "rbxassetid://9043887091", Name = "Lo-fi Chill A",    Volume = 0.19},
+		{Id = "rbxassetid://9043990074", Name = "Chilling Vibes",   Volume = 0.19},
 	},
 
-	-- In-Game Underground Mining (Randomized sneaky, mischievous & mysterious themes — zero repeats!)
+	-- In-Game Underground Mining (Smooth lo-fi beats & dreamy ambient piano/pads — randomized, zero repeats!)
 	MINING = {
-		{Id = "rbxassetid://9039541948", Name = "Playing It Straight", Volume = 0.26},
-		{Id = "rbxassetid://1839954874", Name = "Your Fault",          Volume = 0.27},
-		{Id = "rbxassetid://9043030066", Name = "Mischief Maker",      Volume = 0.25},
-		{Id = "rbxassetid://1839910880", Name = "Magical Journey",     Volume = 0.26},
-		{Id = "rbxassetid://9043530390", Name = "Feely Touchy",        Volume = 0.24},
-		{Id = "rbxassetid://9044407196", Name = "Back to the Shadows", Volume = 0.26},
+		{Id = "rbxassetid://9040069669", Name = "Peace Serenity",   Volume = 0.21},
+		{Id = "rbxassetid://9043887320", Name = "Lo-fi Chill C",    Volume = 0.19},
+		{Id = "rbxassetid://1840047246", Name = "Buzzin Groove",    Volume = 0.18},
+		{Id = "rbxassetid://9039548687", Name = "Sunny Day Drift",  Volume = 0.18},
+		{Id = "rbxassetid://1839904013", Name = "Just Passing By",  Volume = 0.20},
+		{Id = "rbxassetid://9045761990", Name = "Gate of Orion",    Volume = 0.20},
 	},
 
-	-- Courtroom Trial Suspense (Randomized dramatic voting tension!)
+	-- Courtroom Trial (Subtle, sleek minimal piano & ambient synth mystery — calm & focused!)
 	TRIAL = {
-		{Id = "rbxassetid://9040214335", Name = "Growing Tension",     Volume = 0.30},
-		{Id = "rbxassetid://1840028287", Name = "Evasion",             Volume = 0.29},
+		{Id = "rbxassetid://9046884469", Name = "Profound Enigma",  Volume = 0.22},
+		{Id = "rbxassetid://9045782281", Name = "Isolation Days",   Volume = 0.21},
 	},
 }
 
