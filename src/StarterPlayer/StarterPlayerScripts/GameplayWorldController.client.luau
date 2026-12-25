@@ -74,6 +74,7 @@ local swingPendingClick = false
 local lastSendTime = 0
 local lastLocalImpactKey = ""
 local lastLocalImpactTime = 0
+local vmFovKick = 0.0
 local hoveredTargetId = ""
 local hoveredTargetName = ""
 local hoveredModel: Model? = nil
@@ -862,6 +863,26 @@ local function spawnHitChipAndSparkVFX(hitPos: Vector3, hitNormal: Vector3, disp
 	sparks:Emit(14)
 
 	local dustCol = baseCol:Lerp(Color3.fromRGB(210, 206, 198), 0.45)
+	-- Crisp voxel impact flash spark at the exact pickaxe strike point (0.08s tactile pop!)
+	local flashPart = Instance.new("Part")
+	flashPart.Name = "ImpactFlash"
+	flashPart.Anchored = true
+	flashPart.CanCollide = false
+	flashPart.CanQuery = false
+	flashPart.CanTouch = false
+	flashPart.CastShadow = false
+	flashPart.Material = Enum.Material.Neon
+	flashPart.Color = isRare and fleckCol or Color3.fromRGB(255, 244, 196)
+	flashPart.Size = Vector3.new(0.42, 0.42, 0.42)
+	flashPart.Transparency = 0.12
+	flashPart.CFrame = CFrame.new(spawnOrigin) * CFrame.Angles(math.random() * 6, math.random() * 6, math.random() * 6)
+	flashPart.Parent = mineVfxFolder
+	Debris:AddItem(flashPart, 0.14)
+	TweenService:Create(flashPart, TweenInfo.new(0.09, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
+		Size = Vector3.new(0.95, 0.95, 0.95),
+		Transparency = 1,
+	}):Play()
+
 	local hitDust = Instance.new("ParticleEmitter")
 	hitDust.Name = "ImpactDust"
 	hitDust.EmissionDirection = Enum.NormalId.Front
@@ -1043,7 +1064,8 @@ BlockMineFeedback.OnClientEvent:Connect(function(minerPlayer, gx, gy, gz, hp, ma
 			end
 			spawnBlockBreakVFX(wp, displayType)
 			if minerPlayer == localPlayer then
-				triggerMineCameraPunch(1.30)
+				triggerMineCameraPunch(1.38)
+				vmFovKick = math.max(vmFovKick, 3.2)
 			end
 		else
 			updateBlockCrackProgress(gx, gy, gz, hp, maxHp, false, displayType)
@@ -2847,32 +2869,102 @@ local function updateAdminGhostNearCamera()
 end
 
 -- ============================================================
--- FIRST-PERSON BLOCKY ARM + PICKAXE VIEWMODEL & WEIGHTED SWING ENGINE
--- Shows the player clearly holding their equipped pickaxe in 1st-person,
--- winds up on LMB press/hold, and slams forward with synchronized impact VFX & hit-stop!
+-- FIRST-PERSON ARTICULATED CUBIC ARM (SHOULDER -> ELBOW -> WRIST) + PICKAXE VIEWMODEL
+-- True 3-joint blocky Minecraft rig with visible cubic elbow flexion, wrist whip,
+-- tactile hit-stop crunch, FOV strike punch, walk/jump inertia, and equip pop-in!
 -- ============================================================
 local vmModel: Model? = nil
 local vmToolName: string = ""
-local vmParts: {{part: BasePart, rel: CFrame}} = {}
-local vmArmParts: {hand: BasePart?, sleeve: BasePart?} = {}
+local vmPickaxeParts: {{part: BasePart, rel: CFrame}} = {}
+local vmRig: {
+	upperArm: BasePart?,
+	sleeveCuff: BasePart?,
+	elbowJoint: BasePart?,
+	forearm: BasePart?,
+	palm: BasePart?,
+	thumb: BasePart?,
+	fingers: BasePart?,
+} = {}
 
 local vmSwingActive = false
 local vmSwingElapsed = 0
-local vmSwingDuration = 0.28
+local vmSwingDuration = 0.33
 local vmSwingStruck = false
 local vmSwingHitSolid = false
+local vmEquipElapsed = 1.0
 local vmWalkPhase = 0
 local vmIdleTime = 0
 local vmLastCamLook: Vector3? = nil
 local vmSwayX = 0
 local vmSwayY = 0
+local vmVelY = 0
 
 local VM_SCALE = 0.34
--- Clean Minecraft-proportioned poses relative to Camera CFrame (forearm anchored bottom-right, pickaxe head always crisp & visible on strike!)
-local VM_IDLE_CF   = CFrame.new(0.84, -0.66, -1.36) * CFrame.Angles(math.rad(-10), math.rad(18), math.rad(6))
-local VM_WINDUP_CF = CFrame.new(1.02, -0.20, -1.10) * CFrame.Angles(math.rad(44),  math.rad(10), math.rad(18))
-local VM_IMPACT_CF = CFrame.new(0.44, -0.54, -1.68) * CFrame.Angles(math.rad(-56), math.rad(30), math.rad(-16))
-local VM_RECOIL_CF = CFrame.new(0.62, -0.56, -1.50) * CFrame.Angles(math.rad(-34), math.rad(24), math.rad(-4))
+local VM_L1 = 0.44 -- Upper arm length (shoulder -> clearly visible cubic elbow joint!)
+local VM_L2 = 0.44 -- Forearm length (cubic elbow joint -> wrist/pickaxe grip)
+
+type ArmPose = {
+	shPos: Vector3,
+	shPitch: number, shYaw: number, shRoll: number,
+	elFlex: number,  elYaw: number, elRoll: number,
+	wrPitch: number, wrYaw: number, wrRoll: number,
+}
+
+local POSE_IDLE: ArmPose = {
+	shPos   = Vector3.new(1.22, -0.48, -0.74),
+	shPitch = -16, shYaw = 38, shRoll = -14,
+	elFlex  =  46, elYaw = -14, elRoll =  6,
+	wrPitch = -36, wrYaw =   4, wrRoll =  4,
+}
+local POSE_WINDUP: ArmPose = {
+	shPos   = Vector3.new(1.24, -0.26, -0.66),
+	shPitch =  14, shYaw = 24, shRoll = -24,
+	elFlex  =  84, elYaw = -12, elRoll = 14,
+	wrPitch = -50, wrYaw =  -8, wrRoll = 14,
+}
+local POSE_WHIP: ArmPose = {
+	shPos   = Vector3.new(1.08, -0.36, -0.80),
+	shPitch = -10, shYaw = 36, shRoll =  -4,
+	elFlex  =  44, elYaw =  -8, elRoll =  -2,
+	wrPitch = -22, wrYaw =   2, wrRoll =   2,
+}
+local POSE_IMPACT: ArmPose = {
+	shPos   = Vector3.new(0.94, -0.44, -0.90),
+	shPitch = -26, shYaw = 46, shRoll =  12,
+	elFlex  =  14, elYaw =  -6, elRoll = -12,
+	wrPitch = -48, wrYaw =   8, wrRoll = -18,
+}
+local POSE_RECOIL: ArmPose = {
+	shPos   = Vector3.new(1.06, -0.48, -0.80),
+	shPitch = -20, shYaw = 40, shRoll =  -2,
+	elFlex  =  54, elYaw = -10, elRoll =   2,
+	wrPitch = -58, wrYaw =   6, wrRoll =  -4,
+}
+local POSE_EQUIP_START: ArmPose = {
+	shPos   = Vector3.new(1.26, -1.08, -0.64),
+	shPitch = -34, shYaw = 30, shRoll = -22,
+	elFlex  =  76, elYaw = -10, elRoll =  10,
+	wrPitch = -22, wrYaw =   0, wrRoll =  12,
+}
+
+local function lerpNum(a: number, b: number, t: number): number
+	return a + (b - a) * t
+end
+
+local function lerpPose(a: ArmPose, b: ArmPose, t: number): ArmPose
+	return {
+		shPos   = a.shPos:Lerp(b.shPos, t),
+		shPitch = lerpNum(a.shPitch, b.shPitch, t),
+		shYaw   = lerpNum(a.shYaw,   b.shYaw,   t),
+		shRoll  = lerpNum(a.shRoll,  b.shRoll,  t),
+		elFlex  = lerpNum(a.elFlex,  b.elFlex,  t),
+		elYaw   = lerpNum(a.elYaw,   b.elYaw,   t),
+		elRoll  = lerpNum(a.elRoll,  b.elRoll,  t),
+		wrPitch = lerpNum(a.wrPitch, b.wrPitch, t),
+		wrYaw   = lerpNum(a.wrYaw,   b.wrYaw,   t),
+		wrRoll  = lerpNum(a.wrRoll,  b.wrRoll,  t),
+	}
+end
 
 local hiddenRealTool: Tool? = nil
 
@@ -2905,9 +2997,13 @@ local function destroyPickaxeViewModel()
 		vmModel = nil
 	end
 	vmToolName = ""
-	table.clear(vmParts)
-	vmArmParts.hand = nil
-	vmArmParts.sleeve = nil
+	table.clear(vmPickaxeParts)
+	table.clear(vmRig)
+	if vmFovKick > 0.01 then
+		vmFovKick = 0
+		local cam = Workspace.CurrentCamera
+		if cam then cam.FieldOfView = 70 end
+	end
 end
 
 local function getEquippedPickaxeTool(char: Model?): Tool?
@@ -2928,6 +3024,24 @@ local function getEquippedPickaxeTool(char: Model?): Tool?
 	return nil
 end
 
+local function mkVmCube(parent: Instance, name: string, size: Vector3, color: Color3): Part
+	local p = Instance.new("Part")
+	p.Name = name
+	p.Anchored = true
+	p.CanCollide = false
+	p.CanQuery = false
+	p.CanTouch = false
+	p.CastShadow = false
+	p.Massless = true
+	p.Material = Enum.Material.SmoothPlastic
+	p.TopSurface = Enum.SurfaceType.Smooth
+	p.BottomSurface = Enum.SurfaceType.Smooth
+	p.Color = color
+	p.Size = size
+	p.Parent = parent
+	return p
+end
+
 local function buildPickaxeViewModel(toolTemplate: Tool, char: Model?)
 	destroyPickaxeViewModel()
 	local cam = Workspace.CurrentCamera
@@ -2941,8 +3055,9 @@ local function buildPickaxeViewModel(toolTemplate: Tool, char: Model?)
 	model.Parent = cam
 	vmModel = model
 	vmToolName = toolTemplate.Name
+	vmEquipElapsed = 0 -- Play punchy equip pop-in whenever entering mine or upgrading pickaxe!
 
-	-- Pivot around lower-mid handle grip point (Y = -0.68 in source Handle local space)
+	-- Pivot pickaxe around lower-mid handle grip point (Y = -0.68 in source Handle local space)
 	local gripLocalCF = srcHandle.CFrame * CFrame.new(0, -0.68, 0)
 
 	for _, d in ipairs(toolTemplate:GetDescendants()) do
@@ -2964,11 +3079,11 @@ local function buildPickaxeViewModel(toolTemplate: Tool, char: Model?)
 			local rawRel = gripLocalCF:ToObjectSpace(d.CFrame)
 			local scaledRel = CFrame.new(rawRel.Position * VM_SCALE) * rawRel.Rotation
 			clone.Parent = model
-			table.insert(vmParts, {part = clone, rel = scaledRel})
+			table.insert(vmPickaxeParts, {part = clone, rel = scaledRel})
 		end
 	end
 
-	-- Classic blocky Minecraft/Roblox right forearm & hand gripping the pickaxe handle!
+	-- Match player's blocky skin & shirt colors for authentic Minecraft-style articulated cubic arm!
 	local skinCol = Color3.fromRGB(238, 198, 158)
 	local sleeveCol = Color3.fromRGB(48, 156, 192)
 	if char then
@@ -2977,40 +3092,18 @@ local function buildPickaxeViewModel(toolTemplate: Tool, char: Model?)
 		local uTorso = char:FindFirstChild("UpperTorso") or char:FindFirstChild("Torso")
 		if uTorso and uTorso:IsA("BasePart") then sleeveCol = uTorso.Color end
 	end
+	local cuffCol  = sleeveCol:Lerp(Color3.fromRGB(16, 20, 28), 0.24)
+	local elbowCol = skinCol:Lerp(sleeveCol, 0.35)
+	local fistCol  = skinCol:Lerp(Color3.fromRGB(24, 18, 14), 0.08)
 
-	local handPart = Instance.new("Part")
-	handPart.Name = "BlockyHand"
-	handPart.Anchored = true
-	handPart.CanCollide = false
-	handPart.CanQuery = false
-	handPart.CanTouch = false
-	handPart.CastShadow = false
-	handPart.Material = Enum.Material.SmoothPlastic
-	handPart.TopSurface = Enum.SurfaceType.Smooth
-	handPart.BottomSurface = Enum.SurfaceType.Smooth
-	handPart.Color = skinCol
-	handPart.Size = Vector3.new(0.21, 0.21, 0.42)
-	handPart.Parent = model
-	local handRel = CFrame.new(0.06, -0.10, 0.16) * CFrame.Angles(math.rad(26), math.rad(16), math.rad(-8))
-	table.insert(vmParts, {part = handPart, rel = handRel})
-	vmArmParts.hand = handPart
-
-	local sleevePart = Instance.new("Part")
-	sleevePart.Name = "BlockySleeve"
-	sleevePart.Anchored = true
-	sleevePart.CanCollide = false
-	sleevePart.CanQuery = false
-	sleevePart.CanTouch = false
-	sleevePart.CastShadow = false
-	sleevePart.Material = Enum.Material.SmoothPlastic
-	sleevePart.TopSurface = Enum.SurfaceType.Smooth
-	sleevePart.BottomSurface = Enum.SurfaceType.Smooth
-	sleevePart.Color = sleeveCol
-	sleevePart.Size = Vector3.new(0.24, 0.24, 0.66)
-	sleevePart.Parent = model
-	local sleeveRel = handRel * CFrame.new(0, 0, 0.55)
-	table.insert(vmParts, {part = sleevePart, rel = sleeveRel})
-	vmArmParts.sleeve = sleevePart
+	-- 3-Segment Articulated Cubic Arm Rig: UpperArm + SleeveCuff -> Cubic ElbowJoint -> Forearm -> Palm/Thumb/Fingers!
+	vmRig.upperArm   = mkVmCube(model, "CubicUpperArm",   Vector3.new(0.255, 0.255, VM_L1 - 0.04), sleeveCol)
+	vmRig.sleeveCuff = mkVmCube(model, "CubicSleeveCuff", Vector3.new(0.282, 0.282, 0.085),        cuffCol)
+	vmRig.elbowJoint = mkVmCube(model, "CubicElbowJoint", Vector3.new(0.222, 0.222, 0.222),        elbowCol)
+	vmRig.forearm    = mkVmCube(model, "CubicForearm",    Vector3.new(0.214, 0.214, VM_L2 - 0.05), skinCol)
+	vmRig.palm       = mkVmCube(model, "CubicPalm",       Vector3.new(0.228, 0.224, 0.165),        fistCol)
+	vmRig.thumb      = mkVmCube(model, "CubicThumb",      Vector3.new(0.105, 0.095, 0.150),        skinCol)
+	vmRig.fingers    = mkVmCube(model, "CubicFingers",    Vector3.new(0.115, 0.165, 0.125),        skinCol)
 end
 
 local function updateFirstPersonPickaxeViewModel(dt: number, showVM: boolean, char: Model?, hum: Humanoid?, hrp: BasePart?, canMine: boolean)
@@ -3029,7 +3122,7 @@ local function updateFirstPersonPickaxeViewModel(dt: number, showVM: boolean, ch
 		return
 	end
 
-	-- Hide the real 3rd-person Tool parts locally so ONLY our clean 1st-person ViewModel renders (zero double pickaxe!)
+	-- Hide the real 3rd-person Tool parts locally so ONLY our clean 1st-person articulated rig renders (zero double pickaxe!)
 	setRealToolLocalHidden(equippedTool, true)
 
 	-- Rebuild ViewModel automatically if tool upgraded (Wood -> Stone -> Iron -> Gold -> Diamond) or camera reset
@@ -3039,7 +3132,7 @@ local function updateFirstPersonPickaxeViewModel(dt: number, showVM: boolean, ch
 	end
 	if not vmModel then return end
 
-	-- Trigger new full swing cycle (Windup -> BAM Strike -> Recoil -> Recovery) on click or hold!
+	-- Trigger full articulated swing cycle (Elbow-Flex Windup -> Whip -> BAM Strike -> Recoil -> Recovery) on click or hold!
 	if canMine and (not vmSwingActive) and (isMiningHeld or swingPendingClick) then
 		vmSwingActive = true
 		vmSwingElapsed = 0
@@ -3051,48 +3144,77 @@ local function updateFirstPersonPickaxeViewModel(dt: number, showVM: boolean, ch
 		elseif localPlayer:GetAttribute("HasHasteGloves") == true then
 			vmSwingDuration = 0.23
 		else
-			vmSwingDuration = 0.32
+			vmSwingDuration = 0.33
 		end
 	end
 
-	-- Compute smooth camera inertia sway + gentle Minecraft walk bob & idle breathing
+	-- Smooth camera look sway, vertical jump/fall inertia & rhythmic walk elbow bounce
 	vmIdleTime += dt
 	local curLook = cam.CFrame.LookVector
 	if vmLastCamLook then
 		local delta = curLook - vmLastCamLook
 		local rightDelta = delta:Dot(cam.CFrame.RightVector)
 		local upDelta = delta:Dot(cam.CFrame.UpVector)
-		vmSwayX = vmSwayX + (math.clamp(-rightDelta * 0.45, -0.09, 0.09) - vmSwayX) * math.min(1, dt * 14)
-		vmSwayY = vmSwayY + (math.clamp(-upDelta * 0.45, -0.07, 0.07) - vmSwayY) * math.min(1, dt * 14)
+		vmSwayX = vmSwayX + (math.clamp(-rightDelta * 0.48, -0.095, 0.095) - vmSwayX) * math.min(1, dt * 14)
+		vmSwayY = vmSwayY + (math.clamp(-upDelta * 0.48, -0.075, 0.075) - vmSwayY) * math.min(1, dt * 14)
 	end
 	vmLastCamLook = curLook
 
+	local rawVelY = hrp and hrp.AssemblyLinearVelocity.Y or 0
+	vmVelY = vmVelY + (math.clamp(-rawVelY * 0.0045, -0.07, 0.07) - vmVelY) * math.min(1, dt * 10)
+
 	local moveMag = (hum and hum.MoveDirection.Magnitude or 0)
 	if moveMag > 0.08 then
-		vmWalkPhase += dt * (8.5 + math.min(6, (hum and hum.WalkSpeed or 16) * 0.22))
+		vmWalkPhase += dt * (8.8 + math.min(6, (hum and hum.WalkSpeed or 16) * 0.22))
 	end
-	local bobX = (moveMag > 0.08) and (math.cos(vmWalkPhase) * 0.042) or (math.sin(vmIdleTime * 1.8) * 0.008)
-	local bobY = (moveMag > 0.08) and (math.abs(math.sin(vmWalkPhase)) * -0.048) or (math.cos(vmIdleTime * 2.4) * 0.012)
-	local motionCF = CFrame.new(bobX + vmSwayX, bobY + vmSwayY, 0)
+	local bobX = (moveMag > 0.08) and (math.cos(vmWalkPhase) * 0.038) or (math.sin(vmIdleTime * 1.8) * 0.008)
+	local bobY = (moveMag > 0.08) and (math.abs(math.sin(vmWalkPhase)) * -0.044) or (math.cos(vmIdleTime * 2.4) * 0.011)
+	local walkElbowFlex = (moveMag > 0.08) and (math.sin(vmWalkPhase * 2) * 4.5) or (math.sin(vmIdleTime * 2.4) * 1.4)
+	local walkWristFlex = (moveMag > 0.08) and (math.cos(vmWalkPhase) * 3.0) or 0
 
-	local poseCF = VM_IDLE_CF
+	-- Smooth FOV impact kick decay back to base FOV = 70
+	if vmFovKick > 0.01 then
+		vmFovKick = math.max(0, vmFovKick - dt * 22)
+		cam.FieldOfView = 70 + vmFovKick
+	elseif math.abs(cam.FieldOfView - 70) > 0.05 then
+		cam.FieldOfView = 70
+	end
 
+	-- Compute base pose (Equip Pop-In or Idle)
+	local pose = POSE_IDLE
+	if vmEquipElapsed < 0.26 then
+		vmEquipElapsed += dt
+		local t = math.clamp(vmEquipElapsed / 0.26, 0, 1)
+		-- Springy back-out overshoot so equipping / upgrading a pickaxe feels juicy!
+		local c1 = 1.65
+		local c3 = c1 + 1
+		local ease = 1 + c3 * math.pow(t - 1, 3) + c1 * math.pow(t - 1, 2)
+		pose = lerpPose(POSE_EQUIP_START, POSE_IDLE, ease)
+	end
+
+	-- Articulated 5-Phase Mining Swing State Machine!
+	local hitJitter = Vector3.zero
 	if vmSwingActive then
 		vmSwingElapsed += dt
 		local u = math.clamp(vmSwingElapsed / math.max(0.08, vmSwingDuration), 0, 1)
 
-		if u < 0.38 then
-			-- Phase 1: Expressive Windup (pulls pickaxe clearly back & up before slamming!)
-			local t = u / 0.38
+		if u < 0.36 then
+			-- Phase 1: Anticipation Windup (shoulder lifts, cubic elbow flexes hard 40->76 deg, wrist cocks back!)
+			local t = u / 0.36
 			local ease = 1 - (1 - t) * (1 - t)
-			poseCF = VM_IDLE_CF:Lerp(VM_WINDUP_CF, ease)
-		elseif u < 0.54 then
-			-- Phase 2: Snappy Accelerated Downward Slam ("BAM!")
-			local t = (u - 0.38) / 0.16
-			local ease = t * t * t
-			poseCF = VM_WINDUP_CF:Lerp(VM_IMPACT_CF, ease)
+			pose = lerpPose(POSE_IDLE, POSE_WINDUP, ease)
+		elseif u < 0.46 then
+			-- Phase 2a: Whip Transition (shoulder & elbow snap forward while wrist lags behind for juicy whip!)
+			local t = (u - 0.36) / 0.10
+			local ease = t * t
+			pose = lerpPose(POSE_WINDUP, POSE_WHIP, ease)
+		elseif u < 0.55 then
+			-- Phase 2b: Accelerated Downward Strike (elbow extends 40->12 deg + explosive wrist snap!)
+			local t = (u - 0.46) / 0.09
+			local ease = t * t
+			pose = lerpPose(POSE_WHIP, POSE_IMPACT, ease)
 		else
-			-- Exact Contact Moment ("BAM!"): fire server mine hit & instant local impact sparks/chips!
+			-- Exact Contact Moment ("BAM!"): fire server mine hit, FOV kick & zero-latency particles!
 			if not vmSwingStruck then
 				vmSwingStruck = true
 				if canMine and hrp then
@@ -3110,8 +3232,9 @@ local function updateFirstPersonPickaxeViewModel(dt: number, showVM: boolean, ch
 								lastLocalImpactKey = string.format("%d_%d_%d", gx, gy, gz)
 								lastLocalImpactTime = lastSendTime
 								local dispType = tostring(target:GetAttribute("BlockType") or "Stone")
-								-- Instant zero-latency impact feedback synced right to the pickaxe slam!
-								triggerMineCameraPunch(1.02)
+								-- Juicy zero-latency impact punch: camera micro-shake + FOV kick + block pulse + sparks/chips!
+								triggerMineCameraPunch(1.12)
+								vmFovKick = math.max(vmFovKick, 2.2)
 								pulseStruckBlock(gx, gy, gz, hitNormal)
 								spawnHitChipAndSparkVFX(hitPos, hitNormal, dispType)
 								MineBlockRequest:FireServer(gx, gy, gz, hitPos, hitNormal)
@@ -3121,25 +3244,26 @@ local function updateFirstPersonPickaxeViewModel(dt: number, showVM: boolean, ch
 				end
 			end
 
-			if u < 0.64 then
+			if u < 0.65 then
 				-- Phase 3a: Tactile Hit-Stop Crunch on solid rock contact!
 				if vmSwingHitSolid then
-					local vib = math.sin(u * 190) * 0.018
-					poseCF = VM_IMPACT_CF * CFrame.new(vib, -math.abs(vib), 0)
+					pose = POSE_IMPACT
+					local vib = math.sin(u * 210) * 0.019
+					hitJitter = Vector3.new(vib, -math.abs(vib) * 0.8, 0)
 				else
-					local t = (u - 0.54) / 0.10
-					poseCF = VM_IMPACT_CF:Lerp(VM_RECOIL_CF, t)
+					local t = (u - 0.55) / 0.10
+					pose = lerpPose(POSE_IMPACT, POSE_RECOIL, t)
 				end
-			elseif u < 0.76 then
-				-- Phase 3b: Crisp Stone Recoil Bounce
-				local t = (u - 0.64) / 0.12
+			elseif u < 0.78 then
+				-- Phase 3b: Springy Stone Recoil (elbow rebounds 12->48 deg absorbing the shock!)
+				local t = (u - 0.65) / 0.13
 				local ease = 1 - (1 - t) * (1 - t)
-				poseCF = VM_IMPACT_CF:Lerp(VM_RECOIL_CF, ease)
+				pose = lerpPose(POSE_IMPACT, POSE_RECOIL, ease)
 			else
-				-- Phase 4: Smooth Return to Ready Hold Stance
-				local t = (u - 0.76) / 0.24
+				-- Phase 4: Smooth Elastic Recovery to Idle Hold
+				local t = (u - 0.78) / 0.22
 				local ease = 1 - (1 - t) * (1 - t) * (1 - t)
-				poseCF = VM_RECOIL_CF:Lerp(VM_IDLE_CF, ease)
+				pose = lerpPose(POSE_RECOIL, POSE_IDLE, ease)
 			end
 		end
 
@@ -3150,10 +3274,45 @@ local function updateFirstPersonPickaxeViewModel(dt: number, showVM: boolean, ch
 		end
 	end
 
-	local worldRootCF = cam.CFrame * motionCF * poseCF
-	for _, entry in ipairs(vmParts) do
+	-- Forward Kinematics (FK): Camera -> Shoulder -> UpperArm -> Cubic Elbow Joint -> Forearm -> Wrist -> Pickaxe!
+	local swayOffset = Vector3.new(bobX + vmSwayX, bobY + vmSwayY + vmVelY, 0) + hitJitter
+	local shoulderCF = cam.CFrame
+		* CFrame.new(pose.shPos + swayOffset)
+		* CFrame.Angles(math.rad(pose.shPitch), math.rad(pose.shYaw), math.rad(pose.shRoll))
+
+	local elbowFlexDeg = pose.elFlex + walkElbowFlex
+	local elbowBaseCF = shoulderCF * CFrame.new(0, 0, -VM_L1)
+	local elbowMidCF  = elbowBaseCF * CFrame.Angles(math.rad(elbowFlexDeg * 0.5), math.rad(pose.elYaw * 0.5), math.rad(pose.elRoll * 0.5))
+	local elbowCF     = elbowBaseCF * CFrame.Angles(math.rad(elbowFlexDeg), math.rad(pose.elYaw), math.rad(pose.elRoll))
+
+	local wristBaseCF = elbowCF * CFrame.new(0, 0, -VM_L2)
+	local wristCF     = wristBaseCF * CFrame.Angles(math.rad(pose.wrPitch + walkWristFlex), math.rad(pose.wrYaw), math.rad(pose.wrRoll))
+
+	if vmRig.upperArm and vmRig.upperArm.Parent then
+		vmRig.upperArm.CFrame = shoulderCF * CFrame.new(0, 0, -VM_L1 * 0.5)
+	end
+	if vmRig.sleeveCuff and vmRig.sleeveCuff.Parent then
+		vmRig.sleeveCuff.CFrame = shoulderCF * CFrame.new(0, 0, -VM_L1 + 0.085)
+	end
+	if vmRig.elbowJoint and vmRig.elbowJoint.Parent then
+		vmRig.elbowJoint.CFrame = elbowMidCF
+	end
+	if vmRig.forearm and vmRig.forearm.Parent then
+		vmRig.forearm.CFrame = elbowCF * CFrame.new(0, 0, -VM_L2 * 0.5)
+	end
+	if vmRig.palm and vmRig.palm.Parent then
+		vmRig.palm.CFrame = wristCF * CFrame.new(0.02, -0.02, 0.05)
+	end
+	if vmRig.thumb and vmRig.thumb.Parent then
+		vmRig.thumb.CFrame = wristCF * CFrame.new(-0.045, 0.085, -0.02) * CFrame.Angles(math.rad(-10), math.rad(12), math.rad(8))
+	end
+	if vmRig.fingers and vmRig.fingers.Parent then
+		vmRig.fingers.CFrame = wristCF * CFrame.new(0.095, -0.04, -0.04)
+	end
+
+	for _, entry in ipairs(vmPickaxeParts) do
 		if entry.part.Parent then
-			entry.part.CFrame = worldRootCF * entry.rel
+			entry.part.CFrame = wristCF * entry.rel
 		end
 	end
 end
