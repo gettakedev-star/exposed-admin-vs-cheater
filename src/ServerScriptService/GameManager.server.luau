@@ -1049,30 +1049,129 @@ local function updateCourtroomEvidenceBoard(ev: any, guiltyCount: number, innoce
 	local court = Workspace:FindFirstChild("Courtroom")
 	if not court then return end
 	local evBoard = court:FindFirstChild("EvidenceBoard")
-	if not evBoard then return end
-	local sg = evBoard:FindFirstChild("EvidenceGui")
-	if not sg then return end
-	local root = sg:FindFirstChild("Root")
-	if not root then return end
+	if evBoard then
+		local sg = evBoard:FindFirstChild("EvidenceGui")
+		local root = sg and sg:FindFirstChild("Root")
+		if root then
+			local title = root:FindFirstChild("SuspectTitle")
+			local body = root:FindFirstChild("EvidenceBody")
+			local tally = root:FindFirstChild("VoteTally")
+			local innerRim = root:FindFirstChild("InnerPixelRim")
+			local rimStroke = innerRim and innerRim:FindFirstChildOfClass("UIStroke")
 
-	local title = root:FindFirstChild("SuspectTitle")
-	local body = root:FindFirstChild("EvidenceBody")
-	local tally = root:FindFirstChild("VoteTally")
+			local colGold    = Color3.fromRGB(242, 194, 54)
+			local colCrimson = Color3.fromRGB(242, 66, 74)
+			local colEmerald = Color3.fromRGB(62, 230, 114)
+			local colCyan    = Color3.fromRGB(74, 224, 248)
 
-	if title then
-		title.Text = verdictText or ("ON TRIAL: " .. ev.name)
+			if title then
+				title.Text = string.upper(verdictText or ("ON TRIAL: " .. tostring(ev.name)))
+				if verdictText then
+					local isG = string.find(string.upper(verdictText), "GUILTY") or string.find(string.upper(verdictText), "EXPOSED") or string.find(string.upper(verdictText), "FALSE")
+					title.TextColor3 = isG and colCrimson or colEmerald
+					if rimStroke then rimStroke.Color = title.TextColor3 end
+				else
+					title.TextColor3 = colGold
+					if rimStroke then rimStroke.Color = colGold end
+				end
+			end
+
+			if body then
+				local baitFlag = (ev.baitOres > 0) and ("CAUGHT ON " .. ev.baitOres .. " BAIT ORE(S)!") or "0 (Clean)"
+				local speedFlag = (ev.peakBpm >= 2.7) and (ev.peakBpm .. " blk/s [FAST-MINE SPIKE!]") or (ev.peakBpm .. " blk/s (Normal)")
+				body.Text = string.format(
+					"RARE ORES: %d  (Lobby Avg: %.1f)\nPEAK SPEED: %s\nADMIN BAIT ORES: %s\nREPORTS: %d   |   ORES MINED: %d",
+					ev.rareOres, ev.avgRare, speedFlag, baitFlag, ev.reports, ev.oresMined
+				)
+			end
+
+			-- Update 4 Structured Minecraft Evidence Telemetry Cards!
+			local function setCard(cardName: string, valTxt: string, subTxt: string, accentCol: Color3)
+				local card = root:FindFirstChild(cardName)
+				if not card then return end
+				local valLbl = card:FindFirstChild("CardValue")
+				local subLbl = card:FindFirstChild("CardSub")
+				local bar = card:FindFirstChild("AccentBar")
+				local st = card:FindFirstChild("CardStroke")
+				if valLbl and valLbl:IsA("TextLabel") then
+					valLbl.Text = valTxt
+					valLbl.TextColor3 = accentCol
+				end
+				if subLbl and subLbl:IsA("TextLabel") then
+					subLbl.Text = subTxt
+				end
+				if bar and bar:IsA("Frame") then
+					bar.BackgroundColor3 = accentCol
+				end
+				if st and st:IsA("UIStroke") then
+					st.Color = accentCol
+				end
+			end
+
+			local rareSus = (ev.rareOres >= 4) and (ev.rareOres > (ev.avgRare * 1.75 + 1))
+			setCard("CardRare", tostring(ev.rareOres), string.format("Lobby Avg: %.1f", ev.avgRare), rareSus and colCrimson or colCyan)
+
+			local speedSus = (ev.peakBpm >= 2.6)
+			setCard("CardSpeed", string.format("%.1f/s", ev.peakBpm), speedSus and "FAST-MINE SPIKE!" or "Normal Cadence", speedSus and colCrimson or colEmerald)
+
+			local baitSus = (ev.baitOres > 0)
+			setCard("CardBait", baitSus and (tostring(ev.baitOres) .. " BAIT!") or "0 CLEAN", baitSus and "CAUGHT ON BAIT VEIN!" or "No Bait Mined", baitSus and colCrimson or colEmerald)
+
+			local repSus = (ev.reports > 0)
+			setCard("CardReports", tostring(ev.reports) .. (ev.reports == 1 and " FLAG" or " FLAGS"), string.format("%d Total Ores Mined", ev.oresMined), repSus and colGold or colCyan)
+
+			-- Update Giant Wall Verdict Tug-of-War Bar & Tally!
+			local totalV = guiltyCount + innocentCount
+			local redShare = (totalV > 0) and (guiltyCount / totalV) or 0.5
+			local barTrack = root:FindFirstChild("VerdictBarTrack")
+			local redFill = barTrack and barTrack:FindFirstChild("VerdictFillRed")
+			if redFill and redFill:IsA("Frame") then
+				redFill.Size = UDim2.fromScale(redShare, 1)
+			end
+			if tally then
+				tally.Text = string.format("GUILTY: %d   VS   INNOCENT: %d", guiltyCount, innocentCount)
+			end
+		end
 	end
-	if body then
-		local baitFlag = (ev.baitOres > 0) and ("CAUGHT ON " .. ev.baitOres .. " BAIT ORE(S)!") or "0 (Clean)"
-		local speedFlag = (ev.peakBpm >= 2.7) and (ev.peakBpm .. " blk/s [FAST-MINE SPIKE!]") or (ev.peakBpm .. " blk/s (Normal)")
-		body.Text = string.format(
-			"RARE ORES: %d  (Lobby Avg: %.1f)\nPEAK SPEED: %s\nADMIN BAIT ORES: %s\nREPORTS: %d   |   ORES MINED: %d",
-			ev.rareOres, ev.avgRare, speedFlag, baitFlag, ev.reports, ev.oresMined
-		)
+
+	-- Update Walk-On Floor Stage Vote Badges (GuiltyPad & InnocentPad)
+	local function syncPadBadge(padName: string, count: number)
+		local pad = court:FindFirstChild(padName)
+		local sg = pad and pad:FindFirstChild("VotePadGui")
+		local lbl = sg and sg:FindFirstChild("PadCount", true)
+		if lbl and lbl:IsA("TextLabel") then
+			lbl.Text = string.format("%d %s", count, count == 1 and "VOTE" or "VOTES")
+		end
 	end
-	if tally then
-		tally.Text = string.format("GUILTY: %d   |   INNOCENT: %d", guiltyCount, innocentCount)
+	syncPadBadge("GuiltyPad", guiltyCount)
+	syncPadBadge("InnocentPad", innocentCount)
+
+	-- Update Flanking 3D Live Vote Totem Columns (GuiltyTotem & InnocentTotem)
+	local maxScaleVotes = math.max(4, guiltyCount + innocentCount)
+	local function syncTotem(totemName: string, count: number)
+		local tot = court:FindFirstChild(totemName)
+		if not tot then return end
+		local meter = tot:FindFirstChild("MeterFill")
+		if meter and meter:IsA("BasePart") then
+			local baseBottom = tonumber(meter:GetAttribute("BaseBottomY")) or 43.4
+			local maxH = tonumber(meter:GetAttribute("MaxHeight")) or 19.6
+			local frac = math.clamp(count / maxScaleVotes, 0.06, 1.0)
+			local h = math.max(1.0, maxH * frac)
+			meter.Size = Vector3.new(meter.Size.X, h, meter.Size.Z)
+			meter.Position = Vector3.new(meter.Position.X, baseBottom + h * 0.5, meter.Position.Z)
+		end
+		local plaque = tot:FindFirstChild("TotemPlaque")
+		local sg = plaque and plaque:FindFirstChild("MinecraftSignGui")
+		if sg then
+			for _, d in ipairs(sg:GetDescendants()) do
+				if d:IsA("TextLabel") and d.Font == Enum.Font.Code then
+					d.Text = string.format("%d %s", count, count == 1 and "VOTE" or "VOTES")
+				end
+			end
+		end
 	end
+	syncTotem("GuiltyTotem", guiltyCount)
+	syncTotem("InnocentTotem", innocentCount)
 end
 
 local function setTrapdoorClosed(closed: boolean)
@@ -1081,7 +1180,23 @@ local function setTrapdoorClosed(closed: boolean)
 	local td = cage and cage:FindFirstChild("Trapdoor")
 	if td and td:IsA("BasePart") then
 		td.CanCollide = closed
-		td.Transparency = closed and 0.45 or 1
+		-- Keep invisible physics floor when upgraded trap leaves exist; fallback translucent glass for legacy cage
+		local hasLeaves = (cage:FindFirstChild("TrapLeafW") ~= nil)
+		td.Transparency = hasLeaves and 1 or (closed and 0.45 or 1)
+	end
+
+	-- Articulated twin iron-grate trapdoor leaves swing 82 deg downward into the molten abyss!
+	if cage then
+		local CX, CY, CZ = GameConfig.COURT_CENTER.X, GameConfig.COURT_CENTER.Y, GameConfig.COURT_CENTER.Z
+		local leafW = cage:FindFirstChild("TrapLeafW")
+		local leafE = cage:FindFirstChild("TrapLeafE")
+		local targetAng = closed and 0 or 82
+		if leafW and leafW:IsA("Model") and leafW.PrimaryPart then
+			leafW:PivotTo(CFrame.new(CX - 6.05, CY - 0.22, CZ) * CFrame.Angles(0, 0, math.rad(-targetAng)))
+		end
+		if leafE and leafE:IsA("Model") and leafE.PrimaryPart then
+			leafE:PivotTo(CFrame.new(CX + 6.05, CY - 0.22, CZ) * CFrame.Angles(0, 0, math.rad(targetAng)))
+		end
 	end
 end
 
@@ -1093,9 +1208,22 @@ local function animateGiantBanHammer(smash: boolean)
 	local CX, CY, CZ = GameConfig.COURT_CENTER.X, GameConfig.COURT_CENTER.Y, GameConfig.COURT_CENTER.Z
 	local pivotPos = Vector3.new(CX + 13, CY + 13, CZ)
 
+	local cage = court:FindFirstChild("InterrogationCage")
+	local spotPart = cage and cage:FindFirstChild("CageSpotFixture")
+	local spotLight = spotPart and spotPart:FindFirstChildOfClass("SpotLight")
+
 	if not smash then
 		hammer:PivotTo(CFrame.new(pivotPos) * CFrame.Angles(0, 0, math.rad(-22)))
+		if spotLight then
+			spotLight.Color = Color3.fromRGB(255, 244, 214)
+			spotLight.Brightness = 2.2
+		end
 		return
+	end
+
+	if spotLight then
+		spotLight.Color = Color3.fromRGB(255, 58, 64)
+		spotLight.Brightness = 3.4
 	end
 
 	-- Dramatic wind-up and SLAM onto the cage!
@@ -1107,10 +1235,32 @@ local function animateGiantBanHammer(smash: boolean)
 	task.wait(0.12)
 	for i = 1, 8 do
 		local t = i / 8
-		local ang = math.rad(-46 + t * 116) -- slams right onto +70 deg across the glass cage!
+		local ang = math.rad(-46 + t * 116) -- slams right onto +70 deg across the cage crown!
 		hammer:PivotTo(CFrame.new(pivotPos) * CFrame.Angles(0, 0, ang))
 		task.wait(0.02)
 	end
+
+	-- Burst crimson impact shockwave & sparks atop the cage crown!
+	task.spawn(function()
+		local ring = Instance.new("Part")
+		ring.Name = "VerdictImpactRing"
+		ring.Anchored = true
+		ring.CanCollide = false
+		ring.CanQuery = false
+		ring.CanTouch = false
+		ring.Material = Enum.Material.Neon
+		ring.Color = Color3.fromRGB(255, 64, 72)
+		ring.Size = Vector3.new(3, 0.45, 3)
+		ring.CFrame = CFrame.new(CX, CY + 13.4, CZ)
+		ring.Parent = court
+		for s = 1, 10 do
+			local f = s / 10
+			ring.Size = Vector3.new(3 + f * 22, 0.45 * (1 - f * 0.6), 3 + f * 22)
+			ring.Transparency = f
+			task.wait(0.025)
+		end
+		ring:Destroy()
+	end)
 end
 
 local function countVotes(): (number, number)
@@ -2408,7 +2558,7 @@ local function enforceMapBounds()
 					end
 				end
 			elseif currentPhase == "TRIAL" then
-				if math.abs(pos.X - courtC.X) > 38 or math.abs(pos.Z - courtC.Z) > 38 or pos.Y < (courtC.Y - 24) then
+				if math.abs(pos.X - courtC.X) > 42 or math.abs(pos.Z - courtC.Z) > 42 or pos.Y < (courtC.Y - 24) then
 					local dest = (p == adminPlayer) and GameConfig.COURT_JUDGE_POS or GameConfig.COURT_JURY_POS
 					teleportPlayer(p, dest, GameConfig.COURT_SUSPECT_POS)
 				end

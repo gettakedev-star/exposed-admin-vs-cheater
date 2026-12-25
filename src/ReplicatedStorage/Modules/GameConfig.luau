@@ -58,7 +58,7 @@ GameConfig.ADMIN_ATTACK_RANGE = 42
 GameConfig.LOBBY_SPAWN = Vector3.new(0, 41, 28)
 GameConfig.COURT_CENTER = Vector3.new(220, 40, 0)
 GameConfig.COURT_SUSPECT_POS = Vector3.new(220, 43, 0)
-GameConfig.COURT_JUDGE_POS = Vector3.new(220, 49, 29)
+GameConfig.COURT_JUDGE_POS = Vector3.new(220, 49.2, 29.8)
 GameConfig.COURT_JURY_POS = Vector3.new(220, 43, 14)
 
 -- Uploaded 16x16 Bare-Bones / Toony Minecraft Pixel Texture Pack (256x256 Nearest-Neighbor Crisp Assets)

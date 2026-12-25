@@ -1077,24 +1077,58 @@ BlockMineFeedback.OnClientEvent:Connect(function(minerPlayer, gx, gy, gz, hp, ma
 end)
 
 -- ============================================================
--- FULL-BLOCK RESOURCE X-RAY WITH SMOOTH PER-BLOCK DISTANCE FADE
--- Full block BoxHandleAdornments (no 31-Highlight limit!):
--- Cheater: fades smoothly to minimum highlight at 10 blocks; Admin: fades smoothly to minimum highlight at 15 blocks!
+-- FULL-BLOCK RESOURCE X-RAY WITH VIVID INNER GEM CORE & SMOOTH DISTANCE FADE
+-- Dual-layer BoxHandleAdornments (outer glowing block + bright hot inner crystal core, no 31-Highlight limit!):
+-- Holds crisp high brightness across close/mid range and tapers smoothly near max range.
 -- ============================================================
 local XRAY_BLOCK_SIZE = GameConfig.BLOCK_SIZE - 0.04
+local XRAY_CORE_SIZE  = GameConfig.BLOCK_SIZE * 0.52
 local XRAY_STYLES = {
-	Diamond = {Fill = Color3.fromRGB(45, 240, 255),  NearTrans = 0.28, FarTrans = 0.88, ZIndex = 5},
-	Emerald = {Fill = Color3.fromRGB(45, 255, 125),  NearTrans = 0.28, FarTrans = 0.88, ZIndex = 5},
-	Gold    = {Fill = Color3.fromRGB(255, 204, 48),  NearTrans = 0.34, FarTrans = 0.90, ZIndex = 4},
-	Iron    = {Fill = Color3.fromRGB(228, 178, 138), NearTrans = 0.56, FarTrans = 0.93, ZIndex = 2},
-	Coal    = {Fill = Color3.fromRGB(130, 138, 155), NearTrans = 0.68, FarTrans = 0.95, ZIndex = 1},
+	Diamond = {
+		Fill = Color3.fromRGB(55, 250, 255),
+		Core = Color3.fromRGB(215, 255, 255),
+		NearTrans = 0.06, FarTrans = 0.54,
+		CoreNear  = 0.02, CoreFar  = 0.42,
+		ZIndex = 7,
+	},
+	Emerald = {
+		Fill = Color3.fromRGB(50, 255, 130),
+		Core = Color3.fromRGB(210, 255, 228),
+		NearTrans = 0.06, FarTrans = 0.54,
+		CoreNear  = 0.02, CoreFar  = 0.42,
+		ZIndex = 7,
+	},
+	Gold = {
+		Fill = Color3.fromRGB(255, 222, 48),
+		Core = Color3.fromRGB(255, 250, 192),
+		NearTrans = 0.10, FarTrans = 0.58,
+		CoreNear  = 0.04, CoreFar  = 0.46,
+		ZIndex = 5,
+	},
+	Iron = {
+		Fill = Color3.fromRGB(252, 210, 168),
+		Core = Color3.fromRGB(255, 242, 226),
+		NearTrans = 0.22, FarTrans = 0.68,
+		CoreNear  = 0.12, CoreFar  = 0.56,
+		ZIndex = 3,
+	},
+	Coal = {
+		Fill = Color3.fromRGB(170, 186, 214),
+		Core = Color3.fromRGB(224, 234, 250),
+		NearTrans = 0.34, FarTrans = 0.76,
+		CoreNear  = 0.22, CoreFar  = 0.64,
+		ZIndex = 1,
+	},
 }
 
 local wasXRayActive = false
-local activeOreProxies: {[string]: {part: Part, adorn: BoxHandleAdornment, oreType: string, pos: Vector3}} = {}
+local activeOreProxies: {[string]: {part: Part, adorn: BoxHandleAdornment, coreAdorn: BoxHandleAdornment?, oreType: string, pos: Vector3}} = {}
 
 local function clearAllXRayProxies()
 	for _, entry in pairs(activeOreProxies) do
+		if entry.coreAdorn and entry.coreAdorn.Parent then
+			entry.coreAdorn:Destroy()
+		end
 		if entry.adorn and entry.adorn.Parent then
 			entry.adorn:Destroy()
 		end
@@ -1123,16 +1157,23 @@ local function getXRayOriginAndMaxBlocks(): (Vector3?, number)
 	return nil, maxBlocks
 end
 
-local function applyXRayDistanceFade(entry: {adorn: BoxHandleAdornment, oreType: string, pos: Vector3}, originPos: Vector3?, maxBlocks: number)
+local function applyXRayDistanceFade(entry: {adorn: BoxHandleAdornment, coreAdorn: BoxHandleAdornment?, oreType: string, pos: Vector3}, originPos: Vector3?, maxBlocks: number)
 	local style = XRAY_STYLES[entry.oreType]
 	if not style or not entry.adorn then return end
 	if not originPos then
 		entry.adorn.Transparency = style.NearTrans
+		if entry.coreAdorn then
+			entry.coreAdorn.Transparency = style.CoreNear
+		end
 		return
 	end
 	local distBlocks = (entry.pos - originPos).Magnitude / GameConfig.BLOCK_SIZE
-	local t = math.clamp((distBlocks - 1) / math.max(1, maxBlocks - 1), 0, 1)
+	local lin = math.clamp((distBlocks - 2.4) / math.max(1, maxBlocks - 2.4), 0, 1)
+	local t = lin ^ 1.45
 	entry.adorn.Transparency = style.NearTrans + (style.FarTrans - style.NearTrans) * t
+	if entry.coreAdorn then
+		entry.coreAdorn.Transparency = style.CoreNear + (style.CoreFar - style.CoreNear) * t
+	end
 end
 
 local function updateAllXRayDistanceFades()
@@ -1156,8 +1197,8 @@ local function spawnXRayRadarPulse()
 	ring.CanTouch = false
 	ring.Shape = Enum.PartType.Ball
 	ring.Material = Enum.Material.Neon
-	ring.Color = Color3.fromRGB(40, 240, 255)
-	ring.Transparency = 0.72
+	ring.Color = Color3.fromRGB(65, 250, 255)
+	ring.Transparency = 0.54
 	ring.Size = Vector3.new(2, 2, 2)
 	ring.Position = hrp.Position
 	ring.Parent = Workspace
@@ -1166,9 +1207,9 @@ local function spawnXRayRadarPulse()
 		for i = 1, 16 do
 			if not ring.Parent then break end
 			local t = i / 16
-			local d = 2 + t * 76
+			local d = 2 + t * 84
 			ring.Size = Vector3.new(d, d, d)
-			ring.Transparency = 0.72 + t * 0.28
+			ring.Transparency = 0.54 + t * 0.46
 			task.wait(0.025)
 		end
 		if ring.Parent then ring:Destroy() end
@@ -1200,6 +1241,9 @@ XRaySync.OnClientEvent:Connect(function(ores)
 	for k, existing in pairs(activeOreProxies) do
 		local inc = incoming[k]
 		if (not inc) or (inc.oreType ~= existing.oreType) then
+			if existing.coreAdorn and existing.coreAdorn.Parent then
+				existing.coreAdorn:Destroy()
+			end
 			if existing.adorn and existing.adorn.Parent then
 				existing.adorn:Destroy()
 			end
@@ -1240,7 +1284,18 @@ XRaySync.OnClientEvent:Connect(function(ores)
 			adorn.Transparency = style.FarTrans
 			adorn.Parent = proxy
 
-			local entry = {part = proxy, adorn = adorn, oreType = oreType, pos = inc.pos}
+			local coreAdorn = Instance.new("BoxHandleAdornment")
+			coreAdorn.Name = "XRayCore"
+			coreAdorn.Adornee = proxy
+			coreAdorn.Size = Vector3.new(XRAY_CORE_SIZE, XRAY_CORE_SIZE, XRAY_CORE_SIZE)
+			coreAdorn.Color3 = style.Core or Color3.new(1, 1, 1)
+			coreAdorn.Shading = Enum.AdornShading.XRay
+			coreAdorn.AdornCullingMode = Enum.AdornCullingMode.Never
+			coreAdorn.ZIndex = style.ZIndex + 1
+			coreAdorn.Transparency = style.CoreFar or 0.45
+			coreAdorn.Parent = proxy
+
+			local entry = {part = proxy, adorn = adorn, coreAdorn = coreAdorn, oreType = oreType, pos = inc.pos}
 			applyXRayDistanceFade(entry, originPos, maxBlocks)
 			activeOreProxies[k] = entry
 		end
@@ -3726,8 +3781,15 @@ RunService.RenderStepped:Connect(function(dt)
 		if cam and hrp then
 			task.delay(0.12, function()
 				if localPlayer:GetAttribute("GamePhase") == "TRIAL" and Workspace.CurrentCamera and hrp.Parent then
-					local eyePos = hrp.Position + Vector3.new(0, 5, 11)
-					Workspace.CurrentCamera.CFrame = CFrame.lookAt(eyePos, GameConfig.COURT_CENTER + Vector3.new(0, 7, -8))
+					local cc = GameConfig.COURT_CENTER
+					local rawEye = hrp.Position + Vector3.new(0, 6.2, 8.6)
+					-- Clamp camera inside the Grand Tribunal Hall walls & angle cleanly above Judge Throne onto Cage & Evidence Board!
+					local safeEye = Vector3.new(
+						math.clamp(rawEye.X, cc.X - 35.5, cc.X + 35.5),
+						math.clamp(rawEye.Y, cc.Y + 4.0, cc.Y + 34.0),
+						math.clamp(rawEye.Z, cc.Z - 35.0, cc.Z + 38.2)
+					)
+					Workspace.CurrentCamera.CFrame = CFrame.lookAt(safeEye, cc + Vector3.new(0, 4.5, -2))
 				end
 			end)
 		end

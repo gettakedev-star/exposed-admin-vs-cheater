@@ -13,6 +13,7 @@ local GameConfig = require(ReplicatedStorage.Modules:WaitForChild("GameConfig"))
 local ToonyVisualsService = {}
 
 local LOBBY_VERSION = 6
+local COURTROOM_VERSION = 2
 local TEX = GameConfig.TOONY_TEXTURES
 
 local function ensureMaterialVariant(name: string, baseMat: Enum.Material, colorMap: string, studsPerTile: number?)
@@ -1361,10 +1362,770 @@ function ToonyVisualsService.RebuildLobby()
 	lobby:SetAttribute("ToonyVillageVersion", LOBBY_VERSION)
 end
 
+-- ============================================================
+-- GRAND MINECRAFT SUPREME TRIBUNAL COURTROOM BUILDER (ZERO OVERLAPS)
+-- Preserves all gameplay contracts: EvidenceBoard.EvidenceGui, InterrogationCage.Trapdoor (+ hinged TrapLeafW/E),
+-- GiantBanHammer (PrimaryPart = HammerPivot at CX+13, CY+13, CZ), GuiltyPad & InnocentPad, plus 3D Vote Totems!
+-- ============================================================
+function ToonyVisualsService.RebuildCourtroom()
+	local oldCourt = Workspace:FindFirstChild("Courtroom")
+	if oldCourt then
+		oldCourt:Destroy()
+	end
+
+	local court = Instance.new("Model")
+	court.Name = "Courtroom"
+	court.Parent = Workspace
+
+	local CX = GameConfig.COURT_CENTER.X -- 220
+	local CY = GameConfig.COURT_CENTER.Y -- 40 (Main floor top surface!)
+	local CZ = GameConfig.COURT_CENTER.Z -- 0
+
+	-- Ensure CourtLavaFloor safety catch exists below the molten pit
+	local msb = Workspace:FindFirstChild("MapSafetyBarriers")
+	if not msb then
+		msb = Instance.new("Folder")
+		msb.Name = "MapSafetyBarriers"
+		msb.Parent = Workspace
+	end
+	local safetyLava = msb:FindFirstChild("CourtLavaFloor")
+	if not safetyLava or not safetyLava:IsA("Part") then
+		if safetyLava then safetyLava:Destroy() end
+		safetyLava = Instance.new("Part")
+		safetyLava.Name = "CourtLavaFloor"
+		safetyLava.Anchored = true
+		safetyLava.Parent = msb
+	end
+	safetyLava.Size = Vector3.new(26, 4, 26)
+	safetyLava.CFrame = CFrame.new(CX, CY - 20.0, CZ)
+	safetyLava.Color = Color3.fromRGB(235, 72, 18)
+	safetyLava.Material = Enum.Material.CrackedLava
+
+	local C_PAL = {
+		DeepWall    = Color3.fromRGB(52, 56, 68),
+		DeepDark    = Color3.fromRGB(36, 39, 48),
+		Brick       = Color3.fromRGB(118, 124, 136),
+		BrickLight  = Color3.fromRGB(146, 152, 164),
+		FloorStone  = Color3.fromRGB(78, 84, 96),
+		FloorTile   = Color3.fromRGB(96, 102, 116),
+		Obsidian    = Color3.fromRGB(20, 18, 30),
+		Iron        = Color3.fromRGB(54, 58, 68),
+		IronLight   = Color3.fromRGB(92, 98, 112),
+		Spruce      = Color3.fromRGB(96, 64, 38),
+		DarkOak     = Color3.fromRGB(68, 44, 26),
+		Oak         = Color3.fromRGB(152, 110, 66),
+		Gold        = Color3.fromRGB(236, 188, 52),
+		GoldDark    = Color3.fromRGB(172, 126, 28),
+		Crimson     = Color3.fromRGB(176, 36, 44),
+		CrimsonGlow = Color3.fromRGB(238, 64, 72),
+		Emerald     = Color3.fromRGB(36, 158, 76),
+		EmeraldGlow = Color3.fromRGB(62, 228, 114),
+		CyanGlow    = Color3.fromRGB(74, 218, 242),
+		AmberGlow   = Color3.fromRGB(246, 164, 48),
+		Parchment   = Color3.fromRGB(236, 226, 198),
+	}
+
+	local Y_FLR  = CY         -- 40.00
+	local Y_PROP = CY + 0.02  -- 40.02 (0.02 gap above floor -> zero coplanar Z-fights!)
+
+	-- ------------------------------------------------------------
+	-- 1. DISJOINT 4-SLAB HALL FLOOR AROUND 16x16 LAVA ABYSS
+	-- Interior X: [CX-39 .. CX+39] (78w), Z: [CZ-39 .. CZ+39] (78d)
+	-- Pit opening X: [CX-8 .. CX+8], Z: [CZ-8 .. CZ+8]
+	-- ------------------------------------------------------------
+	mkPart(court, "FloorNorth", Vector3.new(78.0, 2.0, 31.0),  CFrame.new(CX, Y_FLR - 1.0, CZ - 23.5), C_PAL.FloorStone, Enum.Material.Cobblestone, true)
+	mkPart(court, "FloorSouth", Vector3.new(78.0, 2.0, 31.0),  CFrame.new(CX, Y_FLR - 1.0, CZ + 23.5), C_PAL.FloorStone, Enum.Material.Cobblestone, true)
+	mkPart(court, "FloorWest",  Vector3.new(31.0, 2.0, 15.96), CFrame.new(CX - 23.5, Y_FLR - 1.0, CZ), C_PAL.FloorStone, Enum.Material.Cobblestone, true)
+	mkPart(court, "FloorEast",  Vector3.new(31.0, 2.0, 15.96), CFrame.new(CX + 23.5, Y_FLR - 1.0, CZ), C_PAL.FloorStone, Enum.Material.Cobblestone, true)
+
+	-- Royal Crimson & Gold Processional Carpet from Judge Dais to Accused Pit (disjoint between GuiltyPad & InnocentPad!)
+	local carpetGrp = Instance.new("Model")
+	carpetGrp.Name = "RoyalProcessionalCarpet"
+	carpetGrp.Parent = court
+	mkPart(carpetGrp, "CarpetRunnerS",  Vector3.new(4.56, 0.06, 18.40), CFrame.new(CX, Y_PROP + 0.03, CZ + 17.95), C_PAL.Crimson, Enum.Material.SmoothPlastic, false)
+	mkPart(carpetGrp, "CarpetGoldRimW", Vector3.new(0.36, 0.06, 18.40), CFrame.new(CX - 2.48, Y_PROP + 0.03, CZ + 17.95), C_PAL.Gold, Enum.Material.SmoothPlastic, false)
+	mkPart(carpetGrp, "CarpetGoldRimE", Vector3.new(0.36, 0.06, 18.40), CFrame.new(CX + 2.48, Y_PROP + 0.03, CZ + 17.95), C_PAL.Gold, Enum.Material.SmoothPlastic, false)
+	mkPart(carpetGrp, "CarpetRunnerN",  Vector3.new(4.56, 0.06, 21.80), CFrame.new(CX, Y_PROP + 0.03, CZ - 19.75), C_PAL.Crimson, Enum.Material.SmoothPlastic, false)
+	mkPart(carpetGrp, "CarpetNorthRimW",Vector3.new(0.36, 0.06, 21.80), CFrame.new(CX - 2.48, Y_PROP + 0.03, CZ - 19.75), C_PAL.Gold, Enum.Material.SmoothPlastic, false)
+	mkPart(carpetGrp, "CarpetNorthRimE",Vector3.new(0.36, 0.06, 21.80), CFrame.new(CX + 2.48, Y_PROP + 0.03, CZ - 19.75), C_PAL.Gold, Enum.Material.SmoothPlastic, false)
+
+	-- Pit Hazard Coping Frame (disjoint 4-piece gold & dark-iron curb framing the 16x16 abyss)
+	mkPart(carpetGrp, "PitCurbN", Vector3.new(17.36, 0.30, 0.64), CFrame.new(CX, Y_PROP + 0.15, CZ - 8.36), C_PAL.GoldDark, Enum.Material.Metal, true)
+	mkPart(carpetGrp, "PitCurbS", Vector3.new(17.36, 0.30, 0.64), CFrame.new(CX, Y_PROP + 0.15, CZ + 8.36), C_PAL.GoldDark, Enum.Material.Metal, true)
+	mkPart(carpetGrp, "PitCurbW", Vector3.new(0.64, 0.30, 15.96), CFrame.new(CX - 8.36, Y_PROP + 0.15, CZ), C_PAL.GoldDark, Enum.Material.Metal, true)
+	mkPart(carpetGrp, "PitCurbE", Vector3.new(0.64, 0.30, 15.96), CFrame.new(CX + 8.36, Y_PROP + 0.15, CZ), C_PAL.GoldDark, Enum.Material.Metal, true)
+
+	-- ------------------------------------------------------------
+	-- 2. BUBBLING MAGMA & LAVA EXECUTION ABYSS (Y = 22 .. 38)
+	-- ------------------------------------------------------------
+	local pitGrp = Instance.new("Model")
+	pitGrp.Name = "LavaExecutionAbyss"
+	pitGrp.Parent = court
+
+	mkPart(pitGrp, "LavaPitWallN", Vector3.new(18.0, 16.0, 1.0), CFrame.new(CX, CY - 10.0, CZ - 8.5), C_PAL.DeepDark, Enum.Material.Basalt, true)
+	mkPart(pitGrp, "LavaPitWallS", Vector3.new(18.0, 16.0, 1.0), CFrame.new(CX, CY - 10.0, CZ + 8.5), C_PAL.DeepDark, Enum.Material.Basalt, true)
+	mkPart(pitGrp, "LavaPitWallW", Vector3.new(1.0, 16.0, 16.0), CFrame.new(CX - 8.5, CY - 10.0, CZ), C_PAL.DeepDark, Enum.Material.Basalt, true)
+	mkPart(pitGrp, "LavaPitWallE", Vector3.new(1.0, 16.0, 16.0), CFrame.new(CX + 8.5, CY - 10.0, CZ), C_PAL.DeepDark, Enum.Material.Basalt, true)
+
+	-- Glowing Magma veins lining the inner abyss walls
+	mkPart(pitGrp, "MagmaVeinN", Vector3.new(15.8, 1.4, 0.14), CFrame.new(CX, CY - 6.5, CZ - 7.91), Color3.fromRGB(235, 92, 24), Enum.Material.CrackedLava, false)
+	mkPart(pitGrp, "MagmaVeinS", Vector3.new(15.8, 1.4, 0.14), CFrame.new(CX, CY - 6.5, CZ + 7.91), Color3.fromRGB(235, 92, 24), Enum.Material.CrackedLava, false)
+	mkPart(pitGrp, "MagmaVeinW", Vector3.new(0.14, 1.4, 15.4), CFrame.new(CX - 7.91, CY - 6.5, CZ), Color3.fromRGB(235, 92, 24), Enum.Material.CrackedLava, false)
+	mkPart(pitGrp, "MagmaVeinE", Vector3.new(0.14, 1.4, 15.4), CFrame.new(CX + 7.91, CY - 6.5, CZ), Color3.fromRGB(235, 92, 24), Enum.Material.CrackedLava, false)
+
+	local lavaSurf = mkPart(court, "LavaSurface", Vector3.new(15.8, 1.8, 15.8), CFrame.new(CX, CY - 15.8, CZ), Color3.fromRGB(255, 96, 18), Enum.Material.CrackedLava, false)
+	local lavaGlow = Instance.new("PointLight")
+	lavaGlow.Color = Color3.fromRGB(255, 108, 32)
+	lavaGlow.Brightness = 1.35
+	lavaGlow.Range = 28
+	lavaGlow.Parent = lavaSurf
+
+	local lavaEmbers = Instance.new("ParticleEmitter")
+	lavaEmbers.Name = "AbyssEmbers"
+	lavaEmbers.Color = ColorSequence.new({
+		ColorSequenceKeypoint.new(0, Color3.fromRGB(255, 232, 120)),
+		ColorSequenceKeypoint.new(0.5, Color3.fromRGB(255, 112, 28)),
+		ColorSequenceKeypoint.new(1, Color3.fromRGB(160, 32, 12)),
+	})
+	lavaEmbers.LightEmission = 1
+	lavaEmbers.Size = NumberSequence.new({
+		NumberSequenceKeypoint.new(0, 0.28),
+		NumberSequenceKeypoint.new(0.7, 0.16),
+		NumberSequenceKeypoint.new(1, 0),
+	})
+	lavaEmbers.Transparency = NumberSequence.new({
+		NumberSequenceKeypoint.new(0, 0.1),
+		NumberSequenceKeypoint.new(0.8, 0.35),
+		NumberSequenceKeypoint.new(1, 1),
+	})
+	lavaEmbers.Lifetime = NumberRange.new(2.2, 3.6)
+	lavaEmbers.Rate = 14
+	lavaEmbers.Speed = NumberRange.new(4.5, 8.5)
+	lavaEmbers.SpreadAngle = Vector2.new(18, 18)
+	lavaEmbers.Parent = lavaSurf
+
+	-- ------------------------------------------------------------
+	-- 3. GRAND CATHEDRAL WALLS, FLUTED COLUMNS, ARCHED STAINED-GLASS WINDOWS & VAULTED CEILING
+	-- ------------------------------------------------------------
+	mkPart(court, "WallNorth", Vector3.new(82.0, 44.0, 2.0), CFrame.new(CX, CY + 20.0, CZ - 40.0), C_PAL.DeepWall, Enum.Material.Basalt, true)
+	mkPart(court, "WallSouth", Vector3.new(82.0, 44.0, 2.0), CFrame.new(CX, CY + 20.0, CZ + 40.0), C_PAL.DeepWall, Enum.Material.Basalt, true)
+	mkPart(court, "WallWest",  Vector3.new(2.0, 44.0, 78.0), CFrame.new(CX - 40.0, CY + 20.0, CZ), C_PAL.DeepWall, Enum.Material.Basalt, true)
+	mkPart(court, "WallEast",  Vector3.new(2.0, 44.0, 78.0), CFrame.new(CX + 40.0, CY + 20.0, CZ), C_PAL.DeepWall, Enum.Material.Basalt, true)
+	mkPart(court, "Ceiling",   Vector3.new(82.0, 2.0, 82.0), CFrame.new(CX, CY + 43.02, CZ),        C_PAL.DeepDark, Enum.Material.Basalt, true)
+
+	local archGrp = Instance.new("Model")
+	archGrp.Name = "CathedralArchitecture"
+	archGrp.Parent = court
+
+	-- Perimeter Stone-Brick Lower Wainscoting Baseboard (Y = 40.02 .. 43.62, strictly disjoint at corners!)
+	mkPart(archGrp, "DadoWest",  Vector3.new(0.76, 3.60, 77.6), CFrame.new(CX - 38.60, Y_PROP + 1.80, CZ), C_PAL.Brick, Enum.Material.Cobblestone, true)
+	mkPart(archGrp, "DadoEast",  Vector3.new(0.76, 3.60, 77.6), CFrame.new(CX + 38.60, Y_PROP + 1.80, CZ), C_PAL.Brick, Enum.Material.Cobblestone, true)
+	mkPart(archGrp, "DadoNorth", Vector3.new(76.3, 3.60, 0.76), CFrame.new(CX, Y_PROP + 1.80, CZ - 38.60), C_PAL.Brick, Enum.Material.Cobblestone, true)
+	mkPart(archGrp, "DadoSouth", Vector3.new(76.3, 3.60, 0.76), CFrame.new(CX, Y_PROP + 1.80, CZ + 38.60), C_PAL.Brick, Enum.Material.Cobblestone, true)
+
+	-- 8 Fluted Stone-Brick & Gold Columns + 4 Transverse Vaulted Spruce/Gold Ceiling Ribs
+	local pillarZs = {-27.0, -9.0, 9.0, 27.0}
+	for idx, pzOff in ipairs(pillarZs) do
+		local pz = CZ + pzOff
+		for sideIdx, sgn in ipairs({-1, 1}) do
+			local px = CX + sgn * 36.2
+			local pModel = Instance.new("Model")
+			pModel.Name = string.format("TribunalColumn_%d_%d", idx, sideIdx)
+			pModel.Parent = archGrp
+
+			mkPart(pModel, "BasePlinth", Vector3.new(3.6, 3.20, 3.6),  CFrame.new(px, Y_PROP + 1.60, pz), C_PAL.BrickLight, Enum.Material.Cobblestone, true)
+			mkPart(pModel, "GoldCollar1",Vector3.new(3.3, 0.56, 3.3),  CFrame.new(px, Y_PROP + 3.50, pz), C_PAL.GoldDark,   Enum.Material.Metal, false)
+			mkPart(pModel, "MainShaft",  Vector3.new(2.7, 31.60, 2.7), CFrame.new(px, Y_PROP + 19.60, pz), C_PAL.Brick,     Enum.Material.Cobblestone, true)
+			mkPart(pModel, "GoldCollar2",Vector3.new(3.3, 0.56, 3.3),  CFrame.new(px, Y_PROP + 35.70, pz), C_PAL.GoldDark,  Enum.Material.Metal, false)
+			mkPart(pModel, "Capital",    Vector3.new(3.8, 2.72, 3.8),  CFrame.new(px, Y_PROP + 37.38, pz), C_PAL.BrickLight, Enum.Material.Cobblestone, true)
+
+			-- Hanging Tribunal Banner on inner face of column (West = Crimson/Gold, East = Emerald/Gold)
+			local inwardX = px - sgn * 1.50
+			local bCol = (sgn < 0) and C_PAL.Crimson or C_PAL.Emerald
+			local bGlow = (sgn < 0) and C_PAL.CrimsonGlow or C_PAL.EmeraldGlow
+			mkPart(pModel, "BannerRod",   Vector3.new(0.20, 0.24, 2.30), CFrame.new(inwardX, CY + 25.4, pz), C_PAL.Gold, Enum.Material.Metal, false)
+			mkPart(pModel, "BannerCloth", Vector3.new(0.12, 9.40, 1.96), CFrame.new(inwardX - sgn * 0.18, CY + 20.4, pz), bCol, Enum.Material.SmoothPlastic, false)
+			mkPart(pModel, "BannerCrest", Vector3.new(0.08, 2.40, 0.88), CFrame.new(inwardX - sgn * 0.30, CY + 21.2, pz), C_PAL.Gold, Enum.Material.SmoothPlastic, false)
+			mkPart(pModel, "BannerGem",   Vector3.new(0.08, 0.88, 0.88), CFrame.new(inwardX - sgn * 0.40, CY + 21.2, pz) * CFrame.Angles(math.rad(45), 0, 0), bGlow, Enum.Material.SmoothPlastic, false)
+		end
+
+		-- Vaulted Ceiling Timber & Gold Rib resting cleanly above Column Capitals (Y = 78.82 .. 80.98)
+		mkPart(archGrp, "CeilingBeam_" .. idx, Vector3.new(66.0, 2.16, 2.20), CFrame.new(CX, CY + 39.90, pz), C_PAL.Spruce, Enum.Material.Wood, false)
+		mkPart(archGrp, "BeamGoldKey_" .. idx, Vector3.new(3.2, 2.16, 2.44), CFrame.new(CX - 34.64, CY + 39.90, pz), C_PAL.GoldDark, Enum.Material.Metal, false)
+		mkPart(archGrp, "BeamGoldKeyE_" .. idx,Vector3.new(3.2, 2.16, 2.44), CFrame.new(CX + 34.64, CY + 39.90, pz), C_PAL.GoldDark, Enum.Material.Metal, false)
+	end
+
+	-- Longitudinal Spine Beam along Ceiling Center (disjoint segments between transverse beams!)
+	for _, segZ in ipairs({-33.15, -18.0, 0.0, 18.0, 33.15}) do
+		local segLen = (math.abs(segZ) > 30) and 9.9 or 15.6
+		mkPart(archGrp, "SpineBeam", Vector3.new(2.0, 1.80, segLen), CFrame.new(CX, CY + 39.90, CZ + segZ), C_PAL.DarkOak, Enum.Material.Wood, false)
+	end
+
+	-- 6 Towering Arched Stained-Glass Cathedral Windows (West = Crimson/Amber Guilty side; East = Emerald/Cyan Innocent side!)
+	local winZs = {-18.0, 0.0, 18.0}
+	for wIdx, wzOff in ipairs(winZs) do
+		local wz = CZ + wzOff
+		for _, sgn in ipairs({-1, 1}) do
+			local wx = CX + sgn * 38.58
+			local isWest = (sgn < 0)
+			local cPrimary = isWest and C_PAL.CrimsonGlow or C_PAL.EmeraldGlow
+			local cAccent  = isWest and C_PAL.AmberGlow   or C_PAL.CyanGlow
+
+			local win = Instance.new("Model")
+			win.Name = (isWest and "StainedWindowW_" or "StainedWindowE_") .. wIdx
+			win.Parent = archGrp
+
+			-- Stone Sill, Jambs & Stepped Gothic Arch Crown
+			mkPart(win, "WinSill",  Vector3.new(0.80, 0.90, 10.6), CFrame.new(wx, CY + 8.45, wz), C_PAL.BrickLight, Enum.Material.Cobblestone, false)
+			mkPart(win, "JambN",    Vector3.new(0.76, 19.6, 1.00), CFrame.new(wx, CY + 18.72, wz - 4.70), C_PAL.Brick, Enum.Material.Cobblestone, false)
+			mkPart(win, "JambS",    Vector3.new(0.76, 19.6, 1.00), CFrame.new(wx, CY + 18.72, wz + 4.70), C_PAL.Brick, Enum.Material.Cobblestone, false)
+			mkPart(win, "ArchLow",  Vector3.new(0.80, 1.40, 10.4), CFrame.new(wx, CY + 29.24, wz), C_PAL.BrickLight, Enum.Material.Cobblestone, false)
+			mkPart(win, "ArchMid",  Vector3.new(0.80, 1.30, 7.60), CFrame.new(wx, CY + 30.62, wz), C_PAL.BrickLight, Enum.Material.Cobblestone, false)
+			mkPart(win, "ArchApex", Vector3.new(0.84, 1.20, 4.20), CFrame.new(wx, CY + 31.90, wz), C_PAL.GoldDark,   Enum.Material.Metal, false)
+
+			-- 3x2 Stained-Glass Mosaic Panes separated by dark spruce mullions (zero overlap!)
+			local glassX = wx + sgn * 0.22
+			local paneRows = {12.0, 18.4, 24.8}
+			local paneCols = {-2.15, 2.15}
+			for rIdx, pyOff in ipairs(paneRows) do
+				for cIdx, pzPane in ipairs(paneCols) do
+					local useAccent = ((rIdx + cIdx) % 2 == 1)
+					local pane = mkPart(win, string.format("Glass_%d_%d", rIdx, cIdx),
+						Vector3.new(0.20, 5.70, 3.80),
+						CFrame.new(glassX, CY + pyOff, wz + pzPane),
+						useAccent and cAccent or cPrimary,
+						Enum.Material.SmoothPlastic,
+						false
+					)
+					pane.Transparency = 0.14
+					if rIdx == 2 and cIdx == 1 then
+						local wLight = Instance.new("PointLight")
+						wLight.Color = cPrimary
+						wLight.Brightness = 0.42
+						wLight.Range = 20
+						wLight.Parent = pane
+					end
+				end
+			end
+			-- Disjoint vertical & split horizontal mullions cleanly in front of panes
+			local mulX = wx - sgn * 0.06
+			mkPart(win, "MullionV",   Vector3.new(0.18, 19.2, 0.34), CFrame.new(mulX, CY + 18.6, wz), C_PAL.DarkOak, Enum.Material.Wood, false)
+			mkPart(win, "MullionH1L", Vector3.new(0.18, 0.34, 3.96), CFrame.new(mulX, CY + 15.2, wz - 2.18), C_PAL.DarkOak, Enum.Material.Wood, false)
+			mkPart(win, "MullionH1R", Vector3.new(0.18, 0.34, 3.96), CFrame.new(mulX, CY + 15.2, wz + 2.18), C_PAL.DarkOak, Enum.Material.Wood, false)
+			mkPart(win, "MullionH2L", Vector3.new(0.18, 0.34, 3.96), CFrame.new(mulX, CY + 21.6, wz - 2.18), C_PAL.DarkOak, Enum.Material.Wood, false)
+			mkPart(win, "MullionH2R", Vector3.new(0.18, 0.34, 3.96), CFrame.new(mulX, CY + 21.6, wz + 2.18), C_PAL.DarkOak, Enum.Material.Wood, false)
+		end
+	end
+
+	-- 4 Hanging Blocky Wrought-Iron & GlowLamp Chandeliers
+	local chandelierCoords = {
+		Vector3.new(CX - 19.0, CY + 31.5, CZ - 14.0),
+		Vector3.new(CX + 19.0, CY + 31.5, CZ - 14.0),
+		Vector3.new(CX - 19.0, CY + 31.5, CZ + 15.0),
+		Vector3.new(CX + 19.0, CY + 31.5, CZ + 15.0),
+	}
+	for cIdx, cPos in ipairs(chandelierCoords) do
+		local ch = Instance.new("Model")
+		ch.Name = "TribunalChandelier_" .. cIdx
+		ch.Parent = archGrp
+
+		local chainTop = CY + 41.8
+		local chainLen = chainTop - (cPos.Y + 1.45)
+		mkPart(ch, "Chain", Vector3.new(0.36, chainLen, 0.36), CFrame.new(cPos.X, cPos.Y + 1.45 + chainLen * 0.5, cPos.Z), C_PAL.Iron, Enum.Material.Metal, false)
+		mkPart(ch, "Hub",   Vector3.new(1.80, 1.10, 1.80), CFrame.new(cPos + Vector3.new(0, 0.85, 0)), C_PAL.GoldDark, Enum.Material.Metal, false)
+		mkPart(ch, "ArmEW", Vector3.new(6.40, 0.46, 0.54), CFrame.new(cPos), C_PAL.Iron, Enum.Material.Metal, false)
+		mkPart(ch, "ArmN",  Vector3.new(0.54, 0.46, 2.90), CFrame.new(cPos + Vector3.new(0, 0, -1.75)), C_PAL.Iron, Enum.Material.Metal, false)
+		mkPart(ch, "ArmS",  Vector3.new(0.54, 0.46, 2.90), CFrame.new(cPos + Vector3.new(0, 0,  1.75)), C_PAL.Iron, Enum.Material.Metal, false)
+
+		local lampOffsets = {
+			Vector3.new(-2.85, -1.05, 0),
+			Vector3.new( 2.85, -1.05, 0),
+			Vector3.new(0, -1.05, -2.85),
+			Vector3.new(0, -1.05,  2.85),
+		}
+		for lIdx, lOff in ipairs(lampOffsets) do
+			local lamp = mkPart(ch, "GlowCube_" .. lIdx, Vector3.new(1.48, 1.48, 1.48), CFrame.new(cPos + lOff), Color3.fromRGB(244, 228, 196), Enum.Material.SmoothPlastic, false)
+			if TEX then
+				addAllFaceTextures(lamp, TEX.GlowLamp, 1.48, Color3.fromRGB(244, 228, 196))
+			end
+			if lIdx == 1 then
+				local pl = Instance.new("PointLight")
+				pl.Color = Color3.fromRGB(250, 228, 192)
+				pl.Brightness = 0.85
+				pl.Range = 36
+				pl.Parent = lamp
+			end
+		end
+	end
+
+	-- ------------------------------------------------------------
+	-- 4. SUSPENDED IRON-BAR & OBSIDIAN INTERROGATION CAGE + ARTICULATED TRAPDOOR
+	-- ------------------------------------------------------------
+	local cage = Instance.new("Model")
+	cage.Name = "InterrogationCage"
+	cage.Parent = court
+
+	-- Invisible physics floor toggled by server setTrapdoorClosed(closed)
+	local trapdoor = mkPart(cage, "Trapdoor", Vector3.new(12.6, 0.76, 12.6), CFrame.new(CX, CY - 0.38, CZ), C_PAL.Iron, Enum.Material.Metal, true)
+	trapdoor.Transparency = 1
+	trapdoor.CastShadow = false
+
+	-- Articulated Twin Iron-Grate Trapdoor Leaves (visibly show glowing lava below & swing open 82 deg downward on GUILTY!)
+	local function buildTrapLeaf(leafName: string, hingeX: number, dirSign: number)
+		local leaf = Instance.new("Model")
+		leaf.Name = leafName
+		leaf.Parent = cage
+
+		local hinge = mkPart(leaf, "HingePivot", Vector3.new(0.3, 0.3, 0.3), CFrame.new(hingeX, CY - 0.22, CZ), C_PAL.Obsidian, Enum.Material.Metal, false)
+		hinge.Transparency = 1
+		hinge.CastShadow = false
+		leaf.PrimaryPart = hinge
+
+		-- Outer frame rails (extending from hingeX inward by dirSign * 6.0)
+		mkPart(leaf, "RailHinge", Vector3.new(0.46, 0.34, 12.0), CFrame.new(hingeX + dirSign * 0.26, CY - 0.22, CZ), C_PAL.Iron, Enum.Material.Metal, false)
+		mkPart(leaf, "RailLip",   Vector3.new(0.46, 0.34, 12.0), CFrame.new(hingeX + dirSign * 5.72, CY - 0.22, CZ), C_PAL.GoldDark, Enum.Material.Metal, false)
+		mkPart(leaf, "RailN",     Vector3.new(4.96, 0.34, 0.46), CFrame.new(hingeX + dirSign * 2.99, CY - 0.22, CZ - 5.77), C_PAL.Iron, Enum.Material.Metal, false)
+		mkPart(leaf, "RailS",     Vector3.new(4.96, 0.34, 0.46), CFrame.new(hingeX + dirSign * 2.99, CY - 0.22, CZ + 5.77), C_PAL.Iron, Enum.Material.Metal, false)
+		-- Open iron grate bars so the suspect sees molten lava glowing right beneath their boots!
+		for _, gz in ipairs({-4.0, -2.0, 0.0, 2.0, 4.0}) do
+			mkPart(leaf, "GrateBar", Vector3.new(4.92, 0.24, 0.36), CFrame.new(hingeX + dirSign * 2.99, CY - 0.22, CZ + gz), C_PAL.IronLight, Enum.Material.Metal, false)
+		end
+	end
+	buildTrapLeaf("TrapLeafW", CX - 6.05,  1)
+	buildTrapLeaf("TrapLeafE", CX + 6.05, -1)
+
+	-- 4 Invisible Collision Walls keeping Suspect securely inside the cage (inset slightly inside the outer iron bars -> zero overlap!)
+	local cwN = mkPart(cage, "CageWallN", Vector3.new(10.6, 10.6, 0.40), CFrame.new(CX, CY + 5.35, CZ - 5.75), C_PAL.CyanGlow, Enum.Material.SmoothPlastic, true)
+	local cwS = mkPart(cage, "CageWallS", Vector3.new(10.6, 10.6, 0.40), CFrame.new(CX, CY + 5.35, CZ + 5.75), C_PAL.CyanGlow, Enum.Material.SmoothPlastic, true)
+	local cwW = mkPart(cage, "CageWallW", Vector3.new(0.40, 10.6, 10.2), CFrame.new(CX - 5.75, CY + 5.35, CZ), C_PAL.CyanGlow, Enum.Material.SmoothPlastic, true)
+	local cwE = mkPart(cage, "CageWallE", Vector3.new(0.40, 10.6, 10.2), CFrame.new(CX + 5.75, CY + 5.35, CZ), C_PAL.CyanGlow, Enum.Material.SmoothPlastic, true)
+	for _, cw in ipairs({cwN, cwS, cwW, cwE}) do
+		cw.Transparency = 1
+		cw.CastShadow = false
+	end
+
+	-- 4 Corner Obsidian & Gold Bastion Posts + Pit-Edge Iron Bridge Girders & Roof Spire Finials (clear sightline to EvidenceBoard!)
+	for _, sx in ipairs({-1, 1}) do
+		for _, sz in ipairs({-1, 1}) do
+			local cpx = CX + sx * 6.20
+			local cpz = CZ + sz * 6.20
+			mkPart(cage, "CornerPost",   Vector3.new(1.16, 11.16, 1.16), CFrame.new(cpx, CY + 5.60, cpz), C_PAL.Obsidian, Enum.Material.Basalt, true)
+			mkPart(cage, "PostGoldCap",  Vector3.new(1.36, 0.56, 1.36),  CFrame.new(cpx, CY + 11.48, cpz), C_PAL.Gold, Enum.Material.Metal, false)
+			mkPart(cage, "BridgeGirder", Vector3.new(1.16, 0.64, 1.10),  CFrame.new(CX + sx * 7.38, CY - 0.36, cpz), C_PAL.Iron, Enum.Material.Metal, true)
+			mkPart(cage, "RoofFinial",   Vector3.new(0.66, 1.10, 0.66),  CFrame.new(cpx, CY + 13.32, cpz), C_PAL.Gold, Enum.Material.Metal, false)
+		end
+	end
+
+	-- Physical Forged Iron Prison Bars on all 4 faces (CanCollide = false, wide spacing so Suspect is clearly visible!)
+	local barOffsets = {-3.6, -1.2, 1.2, 3.6}
+	for _, bo in ipairs(barOffsets) do
+		mkPart(cage, "BarN", Vector3.new(0.28, 10.80, 0.28), CFrame.new(CX + bo, CY + 5.50, CZ - 6.20), C_PAL.Iron, Enum.Material.Metal, false)
+		mkPart(cage, "BarS", Vector3.new(0.28, 10.80, 0.28), CFrame.new(CX + bo, CY + 5.50, CZ + 6.20), C_PAL.Iron, Enum.Material.Metal, false)
+		mkPart(cage, "BarW", Vector3.new(0.28, 10.80, 0.28), CFrame.new(CX - 6.20, CY + 5.50, CZ + bo), C_PAL.Iron, Enum.Material.Metal, false)
+		mkPart(cage, "BarE", Vector3.new(0.28, 10.80, 0.28), CFrame.new(CX + 6.20, CY + 5.50, CZ + bo), C_PAL.Iron, Enum.Material.Metal, false)
+	end
+
+	-- Stepped Obsidian & Gold Cage Crown Canopy + Dramatic Accused Spotlight
+	mkPart(cage, "CageRoofBase",  Vector3.new(13.8, 0.90, 13.8), CFrame.new(CX, CY + 12.28, CZ), C_PAL.Obsidian, Enum.Material.Basalt, true)
+	mkPart(cage, "CageRoofCrown", Vector3.new(10.6, 0.80, 10.6), CFrame.new(CX, CY + 13.16, CZ), C_PAL.GoldDark, Enum.Material.Metal, false)
+	local spotRig = mkPart(cage, "CageSpotFixture", Vector3.new(2.2, 0.30, 2.2), CFrame.new(CX, CY + 11.65, CZ), C_PAL.Gold, Enum.Material.SmoothPlastic, false)
+	local spot = Instance.new("SpotLight")
+	spot.Face = Enum.NormalId.Bottom
+	spot.Angle = 62
+	spot.Brightness = 2.2
+	spot.Range = 22
+	spot.Color = Color3.fromRGB(255, 244, 214)
+	spot.Parent = spotRig
+
+	-- ------------------------------------------------------------
+	-- 5. TWIN CLOCKWORK EXECUTION GANTRY & LEGENDARY GIANT BAN HAMMER
+	-- Pivot MUST stay at (CX + 13, CY + 13, CZ) so GameManager's CFrame.Angles(0,0,ang) slams dead-center onto the Cage!
+	-- ------------------------------------------------------------
+	local gantry = Instance.new("Model")
+	gantry.Name = "ExecutionGantry"
+	gantry.Parent = court
+
+	local pivWorld = Vector3.new(CX + 13.0, CY + 13.0, CZ) -- (233, 53, 0)
+	-- Twin A-frame towers at Z = -3.4 and Z = +3.4 leave a clear central slot for the swinging hammer shaft!
+	for _, gzSign in ipairs({-1, 1}) do
+		local gz = CZ + gzSign * 3.40
+		mkPart(gantry, "GantryBase",   Vector3.new(4.4, 2.20, 2.2),  CFrame.new(pivWorld.X, Y_PROP + 1.10, gz), C_PAL.BrickLight, Enum.Material.Cobblestone, true)
+		mkPart(gantry, "GantryPillar", Vector3.new(2.6, 11.40, 1.56),CFrame.new(pivWorld.X, Y_PROP + 7.92, gz), C_PAL.DeepDark, Enum.Material.Basalt, true)
+		mkPart(gantry, "AxleBearing",  Vector3.new(3.2, 3.20, 0.52), CFrame.new(pivWorld.X, pivWorld.Y, CZ + gzSign * 2.30), C_PAL.Gold, Enum.Material.Metal, false)
+	end
+	mkPart(gantry, "AxlePin", Vector3.new(1.06, 1.06, 4.00), CFrame.new(pivWorld), C_PAL.IronLight, Enum.Material.Metal, false)
+
+	local hammer = Instance.new("Model")
+	hammer.Name = "GiantBanHammer"
+	hammer.Parent = court
+
+	local idlePivotCF = CFrame.new(pivWorld) * CFrame.Angles(0, 0, math.rad(-22))
+	local hPivot = mkPart(hammer, "HammerPivot", Vector3.new(1.2, 1.2, 1.2), idlePivotCF, C_PAL.Iron, Enum.Material.Metal, false)
+	hPivot.Transparency = 1
+	hPivot.CastShadow = false
+	hammer.PrimaryPart = hPivot
+
+	local function hPart(name: string, sz: Vector3, localOffset: Vector3, col: Color3, mat: Enum.Material): Part
+		return mkPart(hammer, name, sz, idlePivotCF * CFrame.new(localOffset), col, mat, false)
+	end
+
+	-- Forged Dark-Oak & Iron Haft + Gold Collars + Monumental Beveled Crimson/Obsidian Warhammer Head (disjoint around AxlePin!)
+	hPart("Pommel",       Vector3.new(2.20, 1.00, 2.20), Vector3.new(0, -1.35, 0),  C_PAL.Gold,        Enum.Material.Metal)
+	hPart("LowerGrip",    Vector3.new(1.56, 2.00, 1.56), Vector3.new(0,  1.65, 0),  C_PAL.DarkOak,     Enum.Material.Wood)
+	hPart("Shaft",        Vector3.new(1.36, 8.06, 1.36), Vector3.new(0,  6.72, 0),  C_PAL.Iron,        Enum.Material.Metal)
+	hPart("NeckCollar",   Vector3.new(2.30, 0.80, 2.30), Vector3.new(0, 11.18, 0),  C_PAL.Gold,        Enum.Material.Metal)
+	hPart("HeadCore",     Vector3.new(5.80, 5.40, 8.20), Vector3.new(0, 14.32, 0),  C_PAL.Obsidian,    Enum.Material.Basalt)
+	hPart("StrikeBandW",  Vector3.new(0.76, 5.80, 8.60), Vector3.new(-3.30, 14.32, 0), C_PAL.Gold,     Enum.Material.Metal)
+	hPart("StrikeFaceW",  Vector3.new(0.44, 5.00, 7.60), Vector3.new(-3.92, 14.32, 0), C_PAL.Crimson,  Enum.Material.Metal)
+	hPart("StrikeBandE",  Vector3.new(0.76, 5.80, 8.60), Vector3.new( 3.30, 14.32, 0), C_PAL.Gold,     Enum.Material.Metal)
+	hPart("StrikeFaceE",  Vector3.new(0.44, 5.00, 7.60), Vector3.new( 3.92, 14.32, 0), C_PAL.Crimson,  Enum.Material.Metal)
+	hPart("HeadCrestTop", Vector3.new(4.40, 0.72, 6.80), Vector3.new(0, 17.40, 0),  C_PAL.GoldDark,    Enum.Material.Metal)
+	local runeS = hPart("RuneS", Vector3.new(3.60, 1.80, 0.16), Vector3.new(0, 14.32,  4.20), C_PAL.CrimsonGlow, Enum.Material.SmoothPlastic)
+	hPart("RuneN", Vector3.new(3.60, 1.80, 0.16), Vector3.new(0, 14.32, -4.20), C_PAL.CrimsonGlow, Enum.Material.SmoothPlastic)
+	local runeLight = Instance.new("PointLight")
+	runeLight.Color = C_PAL.CrimsonGlow
+	runeLight.Brightness = 0.9
+	runeLight.Range = 16
+	runeLight.Parent = runeS
+
+	-- ------------------------------------------------------------
+	-- 6. NORTH TRIBUNAL SHRINE, MINECRAFT EVIDENCE BOARD & 3D LIVE VOTE TOTEMS
+	-- ------------------------------------------------------------
+	local shrine = Instance.new("Model")
+	shrine.Name = "TribunalEvidenceShrine"
+	shrine.Parent = court
+
+	-- North Sanctuary Step Plinth (disjoint from DadoNorth at Z = -38.22)
+	mkPart(shrine, "SanctuaryStep", Vector3.new(62.0, 1.20, 7.00), CFrame.new(CX, Y_PROP + 0.60, CZ - 34.65), C_PAL.Brick, Enum.Material.Cobblestone, true)
+	mkPart(shrine, "StepGoldTrim",  Vector3.new(62.0, 0.28, 0.34), CFrame.new(CX, Y_PROP + 1.06, CZ - 30.94), C_PAL.Gold, Enum.Material.Metal, false)
+
+	-- Twin Pedestals & Chiseled Obsidian-Gold Frame around EvidenceBoard (42 x 17 at Y = 62.0, Z = -34.2 -> 100% clear above Cage!)
+	local ebY = CY + 22.0 -- 62.0
+	local ebZ = CZ - 34.2
+	mkPart(shrine, "PedestalW",   Vector3.new(3.4, 11.10, 2.6), CFrame.new(CX - 17.5, Y_PROP + 6.77, ebZ), C_PAL.BrickLight, Enum.Material.Cobblestone, true)
+	mkPart(shrine, "PedestalE",   Vector3.new(3.4, 11.10, 2.6), CFrame.new(CX + 17.5, Y_PROP + 6.77, ebZ), C_PAL.BrickLight, Enum.Material.Cobblestone, true)
+	mkPart(shrine, "FrameBot",    Vector3.new(44.4, 1.10, 1.8), CFrame.new(CX, ebY - 9.07, ebZ), C_PAL.GoldDark, Enum.Material.Metal, false)
+	mkPart(shrine, "FrameTop",    Vector3.new(44.4, 1.10, 1.8), CFrame.new(CX, ebY + 9.07, ebZ), C_PAL.GoldDark, Enum.Material.Metal, false)
+	mkPart(shrine, "FrameLeft",   Vector3.new(1.10, 17.0, 1.8), CFrame.new(CX - 21.65, ebY, ebZ), C_PAL.GoldDark, Enum.Material.Metal, false)
+	mkPart(shrine, "FrameRight",  Vector3.new(1.10, 17.0, 1.8), CFrame.new(CX + 21.65, ebY, ebZ), C_PAL.GoldDark, Enum.Material.Metal, false)
+
+	-- 3D Voxel Golden Balance Scale Sculpture atop the Evidence Shrine!
+	local scY = ebY + 9.65
+	mkPart(shrine, "ScaleBase",   Vector3.new(6.8, 0.80, 1.6),  CFrame.new(CX, scY + 0.40, ebZ), C_PAL.Obsidian, Enum.Material.Basalt, false)
+	mkPart(shrine, "ScaleMast",   Vector3.new(0.9, 5.20, 0.9),  CFrame.new(CX, scY + 3.42, ebZ), C_PAL.Gold, Enum.Material.Metal, false)
+	mkPart(shrine, "ScaleBeam",   Vector3.new(11.6, 0.66, 0.7), CFrame.new(CX, scY + 5.60, ebZ), C_PAL.Gold, Enum.Material.Metal, false)
+	mkPart(shrine, "ScaleChainW", Vector3.new(0.24, 2.40, 0.24),CFrame.new(CX - 5.1, scY + 4.05, ebZ), C_PAL.GoldDark, Enum.Material.Metal, false)
+	mkPart(shrine, "ScaleChainE", Vector3.new(0.24, 2.40, 0.24),CFrame.new(CX + 5.1, scY + 4.05, ebZ), C_PAL.GoldDark, Enum.Material.Metal, false)
+	mkPart(shrine, "ScalePanW",   Vector3.new(3.2, 0.46, 1.6),  CFrame.new(CX - 5.1, scY + 2.60, ebZ), C_PAL.CrimsonGlow, Enum.Material.SmoothPlastic, false)
+	mkPart(shrine, "ScalePanE",   Vector3.new(3.2, 0.46, 1.6),  CFrame.new(CX + 5.1, scY + 2.60, ebZ), C_PAL.EmeraldGlow, Enum.Material.SmoothPlastic, false)
+
+	-- Main EvidenceBoard Screen Part + Minecraft Pixel-Art SurfaceGui!
+	local evBoard = mkPart(court, "EvidenceBoard", Vector3.new(42.0, 17.0, 1.2), CFrame.new(CX, ebY, ebZ), C_PAL.Obsidian, Enum.Material.SmoothPlastic, true)
+	local evGui = Instance.new("SurfaceGui")
+	evGui.Name = "EvidenceGui"
+	evGui.Face = Enum.NormalId.Back -- Faces +Z (South) toward Cage, Jury & Judge!
+	evGui.SizingMode = Enum.SurfaceGuiSizingMode.FixedSize
+	evGui.CanvasSize = Vector2.new(1260, 510)
+	evGui.LightInfluence = 0
+	evGui.Parent = evBoard
+
+	local evRoot = Instance.new("Frame")
+	evRoot.Name = "Root"
+	evRoot.Size = UDim2.fromScale(1, 1)
+	evRoot.BackgroundColor3 = Color3.fromRGB(16, 13, 24)
+	evRoot.BorderSizePixel = 0
+	evRoot.Parent = evGui
+
+	local evOuterSt = Instance.new("UIStroke")
+	evOuterSt.Color = Color3.fromRGB(8, 8, 12)
+	evOuterSt.Thickness = 6
+	evOuterSt.LineJoinMode = Enum.LineJoinMode.Miter
+	evOuterSt.Parent = evRoot
+
+	local evInnerRim = Instance.new("Frame")
+	evInnerRim.Name = "InnerPixelRim"
+	evInnerRim.Size = UDim2.new(1, -20, 1, -20)
+	evInnerRim.Position = UDim2.new(0, 10, 0, 10)
+	evInnerRim.BackgroundTransparency = 1
+	evInnerRim.Parent = evRoot
+	local evRimSt = Instance.new("UIStroke")
+	evRimSt.Color = C_PAL.Gold
+	evRimSt.Thickness = 4
+	evRimSt.LineJoinMode = Enum.LineJoinMode.Miter
+	evRimSt.Parent = evInnerRim
+
+	local function mkEvLabel(parent: Instance, name: string, sz: UDim2, pos: UDim2, txt: string, col: Color3, font: Enum.Font, alignX: Enum.TextXAlignment?): TextLabel
+		local l = Instance.new("TextLabel")
+		l.Name = name
+		l.Size = sz
+		l.Position = pos
+		l.BackgroundTransparency = 1
+		l.Text = txt
+		l.TextColor3 = col
+		l.TextStrokeColor3 = Color3.fromRGB(8, 8, 12)
+		l.TextStrokeTransparency = 0.08
+		l.Font = font
+		l.TextScaled = true
+		if alignX then l.TextXAlignment = alignX end
+		l.Parent = parent
+		return l
+	end
+
+	mkEvLabel(evRoot, "TribunalHeader", UDim2.new(1, -60, 0, 26), UDim2.new(0, 30, 0, 22),
+		"SUPREME ADMIN TRIBUNAL  //  LIVE CASE EVIDENCE", Color3.fromRGB(168, 174, 192), Enum.Font.Code, Enum.TextXAlignment.Center)
+
+	mkEvLabel(evRoot, "SuspectTitle", UDim2.new(1, -60, 0, 58), UDim2.new(0, 30, 0, 52),
+		"SUPREME COURT READY", C_PAL.Gold, Enum.Font.Arcade, Enum.TextXAlignment.Center)
+
+	-- 4 Structured Minecraft Evidence Telemetry Cards!
+	local cardDefs = {
+		{Name = "CardRare",    Title = "RARE ORES",    DefaultVal = "0",       DefaultSub = "Lobby Avg: 0.0", Col = C_PAL.CyanGlow},
+		{Name = "CardSpeed",   Title = "PEAK SPEED",   DefaultVal = "0.0/s",   DefaultSub = "Normal Cadence", Col = C_PAL.Gold},
+		{Name = "CardBait",    Title = "ADMIN BAIT",   DefaultVal = "0 HIT",   DefaultSub = "No Bait Mined",  Col = C_PAL.EmeraldGlow},
+		{Name = "CardReports", Title = "PLAYER FLAGS", DefaultVal = "0 FLAGS", DefaultSub = "0 Total Ores",   Col = C_PAL.AmberGlow},
+	}
+	for i, cd in ipairs(cardDefs) do
+		local cw = 282
+		local gap = 18
+		local startX = 39 + (i - 1) * (cw + gap)
+		local card = Instance.new("Frame")
+		card.Name = cd.Name
+		card.Size = UDim2.new(0, cw, 0, 222)
+		card.Position = UDim2.new(0, startX, 0, 128)
+		card.BackgroundColor3 = Color3.fromRGB(30, 32, 42)
+		card.BorderSizePixel = 0
+		card.Parent = evRoot
+
+		local cst = Instance.new("UIStroke")
+		cst.Name = "CardStroke"
+		cst.Color = cd.Col
+		cst.Thickness = 4
+		cst.LineJoinMode = Enum.LineJoinMode.Miter
+		cst.Parent = card
+
+		local topBar = Instance.new("Frame")
+		topBar.Name = "AccentBar"
+		topBar.Size = UDim2.new(1, -16, 0, 8)
+		topBar.Position = UDim2.new(0, 8, 0, 8)
+		topBar.BackgroundColor3 = cd.Col
+		topBar.BorderSizePixel = 0
+		topBar.Parent = card
+
+		mkEvLabel(card, "CardTitle", UDim2.new(1, -24, 0, 30), UDim2.new(0, 12, 0, 26), cd.Title, Color3.fromRGB(205, 210, 226), Enum.Font.Arcade)
+		mkEvLabel(card, "CardValue", UDim2.new(1, -24, 0, 74), UDim2.new(0, 12, 0, 70), cd.DefaultVal, cd.Col, Enum.Font.Arcade)
+		mkEvLabel(card, "CardSub",   UDim2.new(1, -24, 0, 36), UDim2.new(0, 12, 0, 162), cd.DefaultSub, Color3.fromRGB(232, 236, 246), Enum.Font.Code)
+	end
+
+	-- Hidden fallback EvidenceBody label preserved for compatibility
+	local compatBody = mkEvLabel(evRoot, "EvidenceBody", UDim2.new(0, 10, 0, 10), UDim2.new(0, 0, 0, 0), "", Color3.new(1, 1, 1), Enum.Font.Code)
+	compatBody.Visible = false
+
+	-- Giant Wall Tug-of-War Verdict Bar & VoteTally!
+	local wallBarTrack = Instance.new("Frame")
+	wallBarTrack.Name = "VerdictBarTrack"
+	wallBarTrack.Size = UDim2.new(1, -78, 0, 34)
+	wallBarTrack.Position = UDim2.new(0, 39, 0, 372)
+	wallBarTrack.BackgroundColor3 = Color3.fromRGB(36, 164, 78)
+	wallBarTrack.BorderSizePixel = 0
+	wallBarTrack.Parent = evRoot
+	local wbSt = Instance.new("UIStroke")
+	wbSt.Color = Color3.fromRGB(8, 8, 12)
+	wbSt.Thickness = 4
+	wbSt.LineJoinMode = Enum.LineJoinMode.Miter
+	wbSt.Parent = wallBarTrack
+
+	local wallRedFill = Instance.new("Frame")
+	wallRedFill.Name = "VerdictFillRed"
+	wallRedFill.Size = UDim2.fromScale(0.5, 1)
+	wallRedFill.BackgroundColor3 = Color3.fromRGB(218, 44, 52)
+	wallRedFill.BorderSizePixel = 0
+	wallRedFill.Parent = wallBarTrack
+
+	for nIdx = 1, 9 do
+		local notch = Instance.new("Frame")
+		notch.Size = UDim2.new(0, 4, 1, 0)
+		notch.Position = UDim2.new(nIdx / 10, -2, 0, 0)
+		notch.BackgroundColor3 = Color3.fromRGB(8, 8, 12)
+		notch.BackgroundTransparency = 0.35
+		notch.BorderSizePixel = 0
+		notch.ZIndex = 3
+		notch.Parent = wallBarTrack
+	end
+
+	mkEvLabel(evRoot, "VoteTally", UDim2.new(1, -78, 0, 46), UDim2.new(0, 39, 0, 422),
+		"GUILTY: 0   VS   INNOCENT: 0", Color3.fromRGB(255, 252, 235), Enum.Font.Arcade, Enum.TextXAlignment.Center)
+
+	-- Flanking 3D Live Vote Totem Columns (GuiltyTotem on West, InnocentTotem on East!)
+	local function buildVoteTotem(totemName: string, tx: number, labelTxt: string, glowCol: Color3)
+		local tot = Instance.new("Model")
+		tot.Name = totemName
+		tot.Parent = court
+
+		local baseTop = Y_PROP + 1.22 -- sits atop SanctuaryStep
+		mkPart(tot, "TotemBase",  Vector3.new(4.8, 2.0, 3.2),  CFrame.new(tx, baseTop + 1.00, ebZ), C_PAL.BrickLight, Enum.Material.Cobblestone, true)
+		mkPart(tot, "TotemBack",  Vector3.new(3.8, 21.0, 1.4), CFrame.new(tx, baseTop + 12.52, ebZ - 0.5), C_PAL.Obsidian, Enum.Material.Basalt, true)
+		mkPart(tot, "TotemCrown", Vector3.new(5.0, 1.6, 3.2),  CFrame.new(tx, baseTop + 23.84, ebZ), C_PAL.GoldDark, Enum.Material.Metal, false)
+
+		-- Rising 3D glowing vote meter bar inside the totem channel (Server scales MeterFill height dynamically!)
+		local meter = mkPart(tot, "MeterFill", Vector3.new(2.2, 1.2, 0.8), CFrame.new(tx, baseTop + 2.8, ebZ + 0.65), glowCol, Enum.Material.SmoothPlastic, false)
+		meter:SetAttribute("BaseBottomY", baseTop + 2.2)
+		meter:SetAttribute("MaxHeight", 19.6)
+
+		local signPart = mkPart(tot, "TotemPlaque", Vector3.new(4.6, 2.2, 0.3), CFrame.new(tx, baseTop + 26.0, ebZ + 0.8) * CFrame.Angles(0, math.rad(180), 0), C_PAL.Obsidian, Enum.Material.SmoothPlastic, false)
+		makeSurfacePlaque(signPart, Enum.NormalId.Front, labelTxt, "0 VOTES", glowCol, 280, 130)
+	end
+	buildVoteTotem("GuiltyTotem",   CX - 27.2, "GUILTY",   C_PAL.CrimsonGlow)
+	buildVoteTotem("InnocentTotem", CX + 27.2, "INNOCENT", C_PAL.EmeraldGlow)
+
+	-- ------------------------------------------------------------
+	-- 7. STEPPED MINECRAFT WALK-ON JURY VOTING STAGES (GuiltyPad & InnocentPad) + SIDE CHOIR PEWS
+	-- Exact hitboxes preserved: GuiltyPad at (CX-14, CY+0.26, CZ+20) 22x14; InnocentPad at (CX+14, CY+0.26, CZ+20) 22x14
+	-- ------------------------------------------------------------
+	local function buildVotingStage(padName: string, px: number, pz: number, titleTxt: string, subTxt: string, baseCol: Color3, rimCol: Color3)
+		local pad = mkPart(court, padName, Vector3.new(22.0, 0.52, 14.0), CFrame.new(px, Y_PROP + 0.26, pz) * CFrame.Angles(0, math.rad(180), 0), baseCol, Enum.Material.SmoothPlastic, true)
+
+		local sg = Instance.new("SurfaceGui")
+		sg.Name = "VotePadGui"
+		sg.Face = Enum.NormalId.Top
+		sg.SizingMode = Enum.SurfaceGuiSizingMode.FixedSize
+		sg.CanvasSize = Vector2.new(660, 420)
+		sg.LightInfluence = 0.15
+		sg.Parent = pad
+
+		local bg = Instance.new("Frame")
+		bg.Size = UDim2.fromScale(1, 1)
+		bg.BackgroundColor3 = baseCol
+		bg.BorderSizePixel = 0
+		bg.Parent = sg
+
+		local rim = Instance.new("Frame")
+		rim.Size = UDim2.new(1, -24, 1, -24)
+		rim.Position = UDim2.new(0, 12, 0, 12)
+		rim.BackgroundColor3 = Color3.fromRGB(18, 16, 26)
+		rim.BackgroundTransparency = 0.25
+		rim.BorderSizePixel = 0
+		rim.Parent = bg
+
+		local rst = Instance.new("UIStroke")
+		rst.Color = rimCol
+		rst.Thickness = 8
+		rst.LineJoinMode = Enum.LineJoinMode.Miter
+		rst.Parent = rim
+
+		mkEvLabel(rim, "PadTitle", UDim2.new(1, -40, 0, 96), UDim2.new(0, 20, 0, 46), titleTxt, rimCol, Enum.Font.Arcade)
+		mkEvLabel(rim, "PadSub",   UDim2.new(1, -40, 0, 48), UDim2.new(0, 20, 0, 156), subTxt, Color3.fromRGB(232, 236, 246), Enum.Font.Code)
+		mkEvLabel(rim, "PadCount", UDim2.new(1, -40, 0, 88), UDim2.new(0, 20, 0, 236), "0 VOTES", Color3.fromRGB(255, 252, 232), Enum.Font.Arcade)
+
+		-- Low Chiseled Stone Corner Bollards cleanly outside the 22x14 pad edges
+		local trimGrp = Instance.new("Model")
+		trimGrp.Name = padName .. "_Posts"
+		trimGrp.Parent = court
+		for _, sx in ipairs({-1, 1}) do
+			for _, sz in ipairs({-1, 1}) do
+				local bx = px + sx * 10.65
+				local bz = pz + sz * 6.65
+				mkPart(trimGrp, "Bollard",    Vector3.new(0.9, 1.30, 0.9), CFrame.new(bx, Y_PROP + 0.54 + 0.65, bz), C_PAL.DeepDark, Enum.Material.Basalt, false)
+				mkPart(trimGrp, "BollardGem", Vector3.new(0.7, 0.34, 0.7), CFrame.new(bx, Y_PROP + 0.54 + 1.49, bz), rimCol, Enum.Material.SmoothPlastic, false)
+			end
+		end
+	end
+
+	buildVotingStage("GuiltyPad",   CX - 14.0, CZ + 20.0, "GUILTY [BAN]",    "STEP ON STAGE TO VOTE BAN",   Color3.fromRGB(64, 22, 28), C_PAL.CrimsonGlow)
+	buildVotingStage("InnocentPad", CX + 14.0, CZ + 20.0, "INNOCENT [SPARE]", "STEP ON STAGE TO VOTE SPARE", Color3.fromRGB(20, 58, 36), C_PAL.EmeraldGlow)
+
+	-- Side Courtroom Spectator / Jury Choir Pews facing the central Accused Cage
+	for _, pewZ in ipairs({-4.5, 4.5}) do
+		spawnParkBench(court, Vector3.new(CX - 31.0, Y_PROP, CZ + pewZ),  90)
+		spawnParkBench(court, Vector3.new(CX + 31.0, Y_PROP, CZ + pewZ), -90)
+	end
+
+	-- ------------------------------------------------------------
+	-- 8. SOUTH ELEVATED HIGH JUDGE THRONE DAIS, TWIN STAIRCASES & GAVEL LECTERN
+	-- Admin spawns at COURT_JUDGE_POS = (220, 49.2, 30.6) -> stands cleanly behind JudgeDesk & in front of Royal Throne!
+	-- ------------------------------------------------------------
+	local judgeGrp = Instance.new("Model")
+	judgeGrp.Name = "HighJudgeTribunalDais"
+	judgeGrp.Parent = court
+
+	-- Main Judge Dais Platform (X: CX-11 .. CX+11 = 22w, Z: CZ+27.25 .. CZ+38.05 = 10.8d, Y: 40.02 .. 46.02)
+	local daisH = 5.82
+	mkPart(judgeGrp, "DaisCore",     Vector3.new(22.0, daisH, 10.8), CFrame.new(CX, Y_PROP + daisH * 0.5, CZ + 32.65), C_PAL.Brick, Enum.Material.Cobblestone, true)
+	mkPart(judgeGrp, "DaisWoodDeck", Vector3.new(21.6, 0.16, 10.4),  CFrame.new(CX, CY + 5.94, CZ + 32.65), C_PAL.Spruce, Enum.Material.WoodPlanks, false)
+
+	-- Twin Walkable 6-Step Stone Staircases on West (X = CX-13.6) and East (X = CX+13.6) flanks!
+	for _, sgn in ipairs({-1, 1}) do
+		local stairX = CX + sgn * 13.6
+		for step = 1, 6 do
+			local stepH = step * 0.98
+			local stepZ = CZ + 27.6 + (step - 0.5) * 1.45
+			mkPart(judgeGrp, string.format("Stair_%d_%d", sgn, step),
+				Vector3.new(4.8, stepH, 1.41),
+				CFrame.new(stairX, Y_PROP + stepH * 0.5, stepZ),
+				(step % 2 == 0) and C_PAL.BrickLight or C_PAL.Brick,
+				Enum.Material.Cobblestone,
+				true
+			)
+		end
+	end
+
+	-- Carved Dark-Oak & Gold Judge Desk / Balustrade at front edge of Dais (Z = CZ + 27.90, leaving Z = 28.8..33.0 open for Admin!)
+	local Y_DAIS = CY + 6.04
+	mkPart(judgeGrp, "JudgeDeskBody", Vector3.new(16.4, 2.50, 1.10), CFrame.new(CX, Y_DAIS + 1.25, CZ + 27.90), C_PAL.DarkOak, Enum.Material.Wood, true)
+	mkPart(judgeGrp, "JudgeDeskTop",  Vector3.new(17.2, 0.34, 1.60), CFrame.new(CX, Y_DAIS + 2.69, CZ + 27.90), C_PAL.Oak, Enum.Material.WoodPlanks, true)
+	local deskPlaque = mkPart(judgeGrp, "JudgePlaque", Vector3.new(9.2, 1.56, 0.14), CFrame.new(CX, Y_DAIS + 1.28, CZ + 27.24), C_PAL.Obsidian, Enum.Material.SmoothPlastic, false)
+	makeSurfacePlaque(deskPlaque, Enum.NormalId.Front, "CHIEF ADMIN", "2X VOTE WEIGHT", C_PAL.Gold, 460, 110)
+
+	-- 3D Blocky Judge Gavel + Sounding Block + Open Law Tome + Twin Brass Desk Lamps!
+	local Y_DESK = Y_DAIS + 2.88
+	mkPart(judgeGrp, "SoundingBlock", Vector3.new(1.20, 0.24, 1.10), CFrame.new(CX + 2.4, Y_DESK + 0.12, CZ + 27.90), C_PAL.DarkOak, Enum.Material.Wood, false)
+	mkPart(judgeGrp, "GavelHandle",   Vector3.new(1.40, 0.20, 0.20), CFrame.new(CX + 1.45, Y_DESK + 0.40, CZ + 27.95) * CFrame.Angles(0, math.rad(-18), math.rad(12)), C_PAL.Oak, Enum.Material.Wood, false)
+	mkPart(judgeGrp, "GavelHead",     Vector3.new(0.46, 0.46, 0.90), CFrame.new(CX + 2.25, Y_DESK + 0.54, CZ + 27.72) * CFrame.Angles(0, math.rad(-18), 0), C_PAL.Gold, Enum.Material.Metal, false)
+
+	mkPart(judgeGrp, "LawTomeCover",  Vector3.new(2.10, 0.14, 1.30), CFrame.new(CX - 2.1, Y_DESK + 0.07, CZ + 27.90) * CFrame.Angles(0, math.rad(8), 0), C_PAL.Crimson, Enum.Material.SmoothPlastic, false)
+	mkPart(judgeGrp, "LawTomePageL",  Vector3.new(0.92, 0.12, 1.14), CFrame.new(CX - 2.60, Y_DESK + 0.23, CZ + 27.96) * CFrame.Angles(0, math.rad(8), math.rad(-5)), C_PAL.Parchment, Enum.Material.SmoothPlastic, false)
+	mkPart(judgeGrp, "LawTomePageR",  Vector3.new(0.92, 0.12, 1.14), CFrame.new(CX - 1.60, Y_DESK + 0.23, CZ + 27.84) * CFrame.Angles(0, math.rad(8), math.rad( 5)), C_PAL.Parchment, Enum.Material.SmoothPlastic, false)
+
+	for _, lxSign in ipairs({-1, 1}) do
+		local lx = CX + lxSign * 6.8
+		mkPart(judgeGrp, "DeskLampBase", Vector3.new(0.84, 0.24, 0.84), CFrame.new(lx, Y_DESK + 0.12, CZ + 27.90), C_PAL.GoldDark, Enum.Material.Metal, false)
+		local dl = mkPart(judgeGrp, "DeskLampCube", Vector3.new(0.90, 0.90, 0.90), CFrame.new(lx, Y_DESK + 0.72, CZ + 27.90), Color3.fromRGB(246, 232, 198), Enum.Material.SmoothPlastic, false)
+		if TEX then
+			addAllFaceTextures(dl, TEX.GlowLamp, 0.90, Color3.fromRGB(246, 232, 198))
+		end
+	end
+
+	-- Regal Carved High Judge Throne flush at rear of Dais (low-profile backrest <= Y 51.03 so Judge 3rd-person camera never clips!)
+	mkPart(judgeGrp, "ThroneSeat",   Vector3.new(4.4, 1.40, 2.60), CFrame.new(CX, Y_DAIS + 0.70, CZ + 35.80), C_PAL.Crimson, Enum.Material.SmoothPlastic, true)
+	mkPart(judgeGrp, "ThroneArmW",   Vector3.new(0.76, 2.30, 2.60),CFrame.new(CX - 2.62, Y_DAIS + 1.15, CZ + 35.80), C_PAL.DarkOak, Enum.Material.Wood, true)
+	mkPart(judgeGrp, "ThroneArmE",   Vector3.new(0.76, 2.30, 2.60),CFrame.new(CX + 2.62, Y_DAIS + 1.15, CZ + 35.80), C_PAL.DarkOak, Enum.Material.Wood, true)
+	mkPart(judgeGrp, "ThroneBack",   Vector3.new(5.4, 4.10, 0.76), CFrame.new(CX, Y_DAIS + 2.05, CZ + 37.54), C_PAL.DarkOak, Enum.Material.Wood, true)
+	mkPart(judgeGrp, "ThroneVelvet", Vector3.new(3.8, 2.50, 0.16), CFrame.new(CX, Y_DAIS + 2.72, CZ + 37.05), C_PAL.Crimson, Enum.Material.SmoothPlastic, true)
+	mkPart(judgeGrp, "ThroneCrown",  Vector3.new(3.2, 0.86, 0.88), CFrame.new(CX, Y_DAIS + 4.56, CZ + 37.54), C_PAL.Gold, Enum.Material.Metal, true)
+
+	-- Grand Royal Wall Tapestries & Illuminated Golden Tribunal Crest on WallSouth behind the High Judge!
+	for _, tSign in ipairs({-1, 1}) do
+		local tx = CX + tSign * 11.5
+		mkPart(judgeGrp, "RoyalBannerRod",   Vector3.new(4.8, 0.34, 0.34),  CFrame.new(tx, CY + 28.4, CZ + 38.55), C_PAL.Gold, Enum.Material.Metal, false)
+		mkPart(judgeGrp, "RoyalBannerCloth", Vector3.new(4.0, 15.6, 0.16),  CFrame.new(tx, CY + 20.2, CZ + 38.55), C_PAL.Crimson, Enum.Material.SmoothPlastic, false)
+		mkPart(judgeGrp, "RoyalBannerTrim",  Vector3.new(2.2, 13.4, 0.12),  CFrame.new(tx, CY + 20.2, CZ + 38.36), C_PAL.GoldDark, Enum.Material.SmoothPlastic, false)
+		mkPart(judgeGrp, "RoyalBannerCore",  Vector3.new(1.4, 12.6, 0.10),  CFrame.new(tx, CY + 20.2, CZ + 38.22), C_PAL.CrimsonGlow, Enum.Material.SmoothPlastic, false)
+	end
+	local crestHub = mkPart(judgeGrp, "SouthCrestDiamond", Vector3.new(4.2, 4.2, 0.36), CFrame.new(CX, CY + 25.5, CZ + 38.55) * CFrame.Angles(0, 0, math.rad(45)), C_PAL.Gold, Enum.Material.Metal, false)
+	mkPart(judgeGrp, "SouthCrestGem", Vector3.new(2.2, 2.2, 0.24), CFrame.new(CX, CY + 25.5, CZ + 38.22) * CFrame.Angles(0, 0, math.rad(45)), C_PAL.CrimsonGlow, Enum.Material.SmoothPlastic, false)
+	local judgeLight = Instance.new("PointLight")
+	judgeLight.Color = Color3.fromRGB(255, 232, 188)
+	judgeLight.Brightness = 1.05
+	judgeLight.Range = 28
+	judgeLight.Parent = crestHub
+
+	court:SetAttribute("ToonyCourtVersion", COURTROOM_VERSION)
+end
+
 function ToonyVisualsService.ApplyAll()
 	ToonyVisualsService.InstallMaterials()
 	ToonyVisualsService.InstallOreTemplates()
 	ToonyVisualsService.RebuildLobby()
+	ToonyVisualsService.RebuildCourtroom()
 end
 
 function ToonyVisualsService.EnsureInstalled()
@@ -1374,6 +2135,10 @@ function ToonyVisualsService.EnsureInstalled()
 	local lobby = Workspace:FindFirstChild("Lobby")
 	if not lobby or lobby:GetAttribute("ToonyVillageVersion") ~= LOBBY_VERSION then
 		ToonyVisualsService.RebuildLobby()
+	end
+	local court = Workspace:FindFirstChild("Courtroom")
+	if not court or court:GetAttribute("ToonyCourtVersion") ~= COURTROOM_VERSION then
+		ToonyVisualsService.RebuildCourtroom()
 	end
 end
 
