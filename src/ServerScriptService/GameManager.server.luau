@@ -3040,12 +3040,23 @@ ShopActionRequest.OnServerEvent:Connect(function(player, action, itemId)
 		markProfileDirtyAndSave(player)
 		updateLobbyQueueVisuals()
 		broadcastGameState()
-		task.spawn(saveProfile, player)
 
 	elseif action == "PROMPT_ROBUX" then
 		local productKey = tostring(itemId)
 		local prod = GameConfig.ROBUX_PRODUCTS[productKey]
 		if not prod then return end
+		if prod.Kind == "ROLE" then
+			local inLobby = (currentPhase == "INTERMISSION" or currentPhase == "ROUND_END")
+				or (player ~= adminPlayer and playerToActorId[player] == nil)
+			if not inLobby then
+				AdminAlert:FireClient(player, {
+					kind = "INFO",
+					text = "100% Admin & Hacker Passes can only be bought in the Lobby!",
+				})
+				PlaySFX:FireClient(player, "MetalClang")
+				return
+			end
+		end
 		if prod.Kind == "CASE" and paidRandomRestricted[player] == true then
 			AdminAlert:FireClient(player, {
 				kind = "INFO",

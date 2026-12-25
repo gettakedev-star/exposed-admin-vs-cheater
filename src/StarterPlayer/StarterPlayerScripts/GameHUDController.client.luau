@@ -1640,6 +1640,8 @@ local shopCloseBtn = makeMcButton(shopModal, "CloseShop", UDim2.new(0, 34, 0, 34
 shopCloseBtn.ZIndex = 17
 local rebuildShop: () -> ()
 local closeShopSubOverlays: () -> ()
+local isLocalPlayerInLobby: () -> boolean
+local initiateRobuxPurchase: (productKey: string) -> ()
 
 do
 local shopHeaderWell = makeRecessedSlot(shopModal, "HeaderWell", UDim2.new(0, 392, 0, 34), UDim2.new(0, 14, 0, 12))
@@ -1769,9 +1771,21 @@ scCancelBtn.Activated:Connect(function()
 	AudioHelper.Play2D("UiClick", 0.5)
 end)
 
-local function initiateRobuxPurchase(productKey: string)
+isLocalPlayerInLobby = function(): boolean
+	local ph = (currentState and currentState.phase) or "INTERMISSION"
+	local rl = (currentState and currentState.role) or "LOBBY"
+	return (ph == "INTERMISSION" or ph == "ROUND_END" or rl == "LOBBY" or rl == "SPECTATOR")
+end
+
+initiateRobuxPurchase = function(productKey: string)
 	local prod = GameConfig.ROBUX_PRODUCTS and GameConfig.ROBUX_PRODUCTS[productKey]
 	if not prod then return end
+
+	if prod.Kind == "ROLE" and not isLocalPlayerInLobby() then
+		showAlert("100% ROLE PASSES CAN ONLY BE BOUGHT IN LOBBY!", MC.Admin)
+		AudioHelper.Play2D("MetalClang", 0.55)
+		return
+	end
 
 	if prod.Kind == "CASE" and currentProfile.PaidRandomRestricted == true then
 		showAlert("ROBUX CRATES RESTRICTED IN YOUR REGION — USE COINS!", MC.Admin)
@@ -2264,6 +2278,7 @@ rebuildShop = function()
 				rp.Desc, MC.White, 11, Enum.TextXAlignment.Left, true)
 			desc.ZIndex = 19
 
+			local canBuyRoleNow = isLocalPlayerInLobby()
 			if tokens > 0 then
 				local armTxt = isArmed and "ARMED (TAP TO HOLD)" or "ARM FOR NEXT ROUND"
 				local armTheme = isArmed and "GOLD" or "STONE"
@@ -2274,15 +2289,20 @@ rebuildShop = function()
 					ShopActionRequest:FireServer("TOGGLE_ROLE_PASS", rp.Role)
 				end)
 
-				local buyMoreBtn, buyMoreLbl = makeMcButton(rCard, "BuyRole_" .. rp.Role, UDim2.new(0, 122, 0, 34), UDim2.new(1, -132, 1, -44), "+1  R$ " .. tostring(rp.RobuxPrice), "EMERALD", 12)
+				local buyMoreTxt = canBuyRoleNow and ("+1  R$ " .. tostring(rp.RobuxPrice)) or "LOBBY ONLY"
+				local buyMoreTheme = canBuyRoleNow and "EMERALD" or "DARK"
+				local buyMoreBtn, buyMoreLbl = makeMcButton(rCard, "BuyRole_" .. rp.Role, UDim2.new(0, 122, 0, 34), UDim2.new(1, -132, 1, -44), buyMoreTxt, buyMoreTheme, 12)
 				buyMoreBtn.ZIndex = 19
 				buyMoreLbl.ZIndex = 21
 				buyMoreBtn.Activated:Connect(function()
 					initiateRobuxPurchase(rp.ProductKey)
 				end)
 			else
-				local buyBtn, buyLbl = makeMcButton(rCard, "BuyRole_" .. rp.Role, UDim2.new(1, -20, 0, 36), UDim2.new(0, 10, 1, -46),
-					"BUY 100% " .. rp.Role .. "  —  R$ " .. tostring(rp.RobuxPrice), (rp.Role == "ADMIN") and "REDSTONE" or "AMETHYST", 13)
+				local buyTxt = canBuyRoleNow
+					and ("BUY 100% " .. rp.Role .. "  —  R$ " .. tostring(rp.RobuxPrice))
+					or "LOBBY ONLY"
+				local buyTheme = canBuyRoleNow and ((rp.Role == "ADMIN") and "REDSTONE" or "AMETHYST") or "DARK"
+				local buyBtn, buyLbl = makeMcButton(rCard, "BuyRole_" .. rp.Role, UDim2.new(1, -20, 0, 36), UDim2.new(0, 10, 1, -46), buyTxt, buyTheme, 13)
 				buyBtn.ZIndex = 19
 				buyLbl.ZIndex = 21
 				buyBtn.Activated:Connect(function()
@@ -4042,7 +4062,13 @@ GameStateSync.OnClientEvent:Connect(function(st)
 	abilitySlots.Report.Button.Visible     = (inMining and st.role == "DIGGER")
 
 	adminMini.Visible = (inMining and st.role == "ADMIN")
-	quickRolePanel.Position = adminMini.Visible and UDim2.new(1, -14, 0.62, 0) or UDim2.new(1, -14, 0.42, 0)
+	local inLobbyNow = isLocalPlayerInLobby()
+	local quickWasVis = quickRolePanel.Visible
+	quickRolePanel.Visible = inLobbyNow
+	quickRolePanel.Position = UDim2.new(1, -14, 0.42, 0)
+	if quickWasVis ~= inLobbyNow and shopModal.Visible then
+		rebuildShop()
+	end
 
 	local showTeamQuota = inMining and (st.role == "CHEATER" or st.role == "DIGGER") and (st.teamQuotaTarget ~= nil)
 	quotaFrame.Visible = showTeamQuota
