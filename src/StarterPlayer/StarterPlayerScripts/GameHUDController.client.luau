@@ -3230,6 +3230,104 @@ UserInputService.InputBegan:Connect(function(input, gp)
 	end
 end)
 
+-- ============================================================
+-- RIGHT-SIDE QUICK-BUY BUTTONS: "BECOME HACKER 100%" & "BECOME ADMIN 100%"
+-- ============================================================
+local quickRolePanel = Instance.new("Frame")
+quickRolePanel.Name = "QuickRoleBuyPanel"
+quickRolePanel.AnchorPoint = Vector2.new(1, 0.5)
+quickRolePanel.Position = UDim2.new(1, -14, 0.42, 0)
+quickRolePanel.Size = UDim2.new(0, 224, 0, 126)
+quickRolePanel.BackgroundTransparency = 1
+quickRolePanel.ZIndex = 6
+quickRolePanel.Parent = gui
+
+local refreshQuickRoleButtons: () -> ()
+do
+	local qLayout = Instance.new("UIListLayout")
+	qLayout.FillDirection = Enum.FillDirection.Vertical
+	qLayout.SortOrder = Enum.SortOrder.LayoutOrder
+	qLayout.Padding = UDim.new(0, 10)
+	qLayout.Parent = quickRolePanel
+
+	local subRefs: {[string]: {Label: TextLabel, Price: number, RoleKey: string}} = {}
+
+	local function buildQuickRoleBtn(order: number, name: string, titleText: string, spriteKey: string, spriteTint: Color3, theme: string, productKey: string, roleKey: string)
+		local prod = GameConfig.ROBUX_PRODUCTS and GameConfig.ROBUX_PRODUCTS[productKey]
+		local price = (prod and prod.RobuxPrice) or ((roleKey == "ADMIN") and 39 or 35)
+
+		local btn, baseLbl = makeMcButton(quickRolePanel, name, UDim2.new(1, 0, 0, 58), UDim2.new(), "", theme, 12)
+		btn.LayoutOrder = order
+		btn.ZIndex = 7
+		baseLbl.Visible = false
+
+		-- Left recessed pixel-art icon well
+		local iconWell = makeRecessedSlot(btn, "IconWell", UDim2.new(0, 38, 0, 38), UDim2.new(0, 8, 0.5, -19))
+		iconWell.ZIndex = 8
+		local sp = drawPixelSprite(iconWell, "RoleSprite", spriteKey, UDim2.new(0, 24, 0, 24), UDim2.new(0.5, -12, 0.5, -12), spriteTint)
+		sp.ZIndex = 9
+		for _, px in ipairs(sp:GetChildren()) do
+			if px:IsA("GuiObject") then px.ZIndex = 10 end
+		end
+
+		-- Top title line
+		local tLbl = pixelLabel(btn, "Title", UDim2.new(1, -56, 0, 20), UDim2.new(0, 52, 0, 8),
+			titleText, MC.White, 12, Enum.TextXAlignment.Left)
+		tLbl.ZIndex = 9
+
+		-- Bottom Robux price / armed status line
+		local subLbl = pixelLabel(btn, "PriceSub", UDim2.new(1, -56, 0, 18), UDim2.new(0, 52, 0, 30),
+			string.format("R$ %d  |  BUY NOW", price), MC.Gold, 11, Enum.TextXAlignment.Left)
+		subLbl.ZIndex = 9
+
+		subRefs[roleKey] = {Label = subLbl, Price = price, RoleKey = roleKey}
+
+		btn.Activated:Connect(function()
+			initiateRobuxPurchase(productKey)
+		end)
+	end
+
+	buildQuickRoleBtn(
+		1,
+		"QuickBuyHackerBtn",
+		"BECOME HACKER 100%",
+		"SKULL",
+		MC.Cheater,
+		"AMETHYST",
+		"Role_GuaranteedCheater",
+		"CHEATER"
+	)
+
+	buildQuickRoleBtn(
+		2,
+		"QuickBuyAdminBtn",
+		"BECOME ADMIN 100%",
+		"CROWN",
+		MC.Gold,
+		"REDSTONE",
+		"Role_GuaranteedAdmin",
+		"ADMIN"
+	)
+
+	refreshQuickRoleButtons = function()
+		local tokens = currentProfile.RoleTokens or {}
+		local armedRole = currentProfile.ActiveGuaranteedRole or ""
+		for roleKey, ref in pairs(subRefs) do
+			local cnt = tokens[roleKey] or 0
+			if cnt > 0 and armedRole == roleKey then
+				ref.Label.Text = string.format("ARMED x%d | +R$ %d", cnt, ref.Price)
+				ref.Label.TextColor3 = MC.Emerald
+			elseif cnt > 0 then
+				ref.Label.Text = string.format("OWNED x%d | +R$ %d", cnt, ref.Price)
+				ref.Label.TextColor3 = MC.HoverYel
+			else
+				ref.Label.Text = string.format("R$ %d  |  BUY NOW", ref.Price)
+				ref.Label.TextColor3 = MC.Gold
+			end
+		end
+	end
+end
+
 settingsToggleBtn.Activated:Connect(function()
 	setSettingsModalOpen(not settingsModal.Visible)
 	AudioHelper.Play2D("UiClick", 0.5)
@@ -3944,6 +4042,7 @@ GameStateSync.OnClientEvent:Connect(function(st)
 	abilitySlots.Report.Button.Visible     = (inMining and st.role == "DIGGER")
 
 	adminMini.Visible = (inMining and st.role == "ADMIN")
+	quickRolePanel.Position = adminMini.Visible and UDim2.new(1, -14, 0.62, 0) or UDim2.new(1, -14, 0.42, 0)
 
 	local showTeamQuota = inMining and (st.role == "CHEATER" or st.role == "DIGGER") and (st.teamQuotaTarget ~= nil)
 	quotaFrame.Visible = showTeamQuota
@@ -4041,6 +4140,7 @@ ProfileSync.OnClientEvent:Connect(function(prof)
 	currentProfile = prof
 	coinsLabel.Text = formatNumber(newCoins)
 	devToggleBtn.Visible = (prof.IsDev == true) or RunService:IsStudio()
+	refreshQuickRoleButtons()
 	if shopModal.Visible then rebuildShop() end
 end)
 
