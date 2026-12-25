@@ -3095,5 +3095,25 @@ RunService.RenderStepped:Connect(function(dt)
 	else
 		selBox.Adornee = nil
 	end
+
+	-- 4. Gentle Minecraft Voxel Cloud Drift over the Floating Village Lobby!
+	if hrp and hrp.Position.Y > 0 then
+		local lobbyFolder = Workspace:FindFirstChild("Lobby")
+		local cloudsFolder = lobbyFolder and lobbyFolder:FindFirstChild("MinecraftSkyClouds")
+		if cloudsFolder then
+			for _, cm in ipairs(cloudsFolder:GetChildren()) do
+				if cm:IsA("Model") then
+					local spd = tonumber(cm:GetAttribute("DriftSpeed")) or 2.2
+					local piv = cm:GetPivot()
+					local nextX = piv.Position.X + spd * dt
+					if nextX > 245 then
+						cm:PivotTo(piv + Vector3.new(-490 + spd * dt, 0, 0))
+					else
+						cm:PivotTo(piv + Vector3.new(spd * dt, 0, 0))
+					end
+				end
+			end
+		end
+	end
 end)
 

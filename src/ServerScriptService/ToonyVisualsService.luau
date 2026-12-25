@@ -11,7 +11,7 @@ local GameConfig = require(ReplicatedStorage.Modules:WaitForChild("GameConfig"))
 
 local ToonyVisualsService = {}
 
-local LOBBY_VERSION = 3
+local LOBBY_VERSION = 4
 local TEX = GameConfig.TOONY_TEXTURES
 
 local function ensureMaterialVariant(name: string, baseMat: Enum.Material, colorMap: string, studsPerTile: number?)
@@ -32,19 +32,14 @@ local function ensureMaterialVariant(name: string, baseMat: Enum.Material, color
 end
 
 function ToonyVisualsService.ConfigureLighting()
-	-- 1. Deduplicate Sky, Atmosphere & Post-Processing Effects in game.Lighting
-	local keptSky: Sky? = nil
+	-- 1. Replace any default/duplicate Skies with one crisp blocky MinecraftSky and deduplicate Atmosphere/PostFX
 	local keptAtmo: Atmosphere? = nil
 	local keptBloom: BloomEffect? = nil
 	local keptCC: ColorCorrectionEffect? = nil
 
 	for _, child in ipairs(Lighting:GetChildren()) do
 		if child:IsA("Sky") then
-			if not keptSky then
-				keptSky = child
-			else
-				child:Destroy()
-			end
+			child:Destroy()
 		elseif child:IsA("Atmosphere") then
 			if not keptAtmo then
 				keptAtmo = child
@@ -71,17 +66,42 @@ function ToonyVisualsService.ConfigureLighting()
 		end
 	end
 
+	-- Clean blocky Minecraft Skybox + Square Pixel Sun & Moon (no photorealistic wispy clouds!)
+	local mcSky = Instance.new("Sky")
+	mcSky.Name = "MinecraftSky"
+	mcSky.CelestialBodiesShown = true
+	mcSky.StarCount = 1200
+	mcSky.SunAngularSize = 15
+	mcSky.MoonAngularSize = 12
+	if TEX and TEX.SkySide then
+		mcSky.SkyboxBk = TEX.SkySide
+		mcSky.SkyboxFt = TEX.SkySide
+		mcSky.SkyboxLf = TEX.SkySide
+		mcSky.SkyboxRt = TEX.SkySide
+		mcSky.SkyboxUp = TEX.SkyUp
+		mcSky.SkyboxDn = TEX.SkyDn
+		mcSky.SunTextureId = TEX.SkySun
+		mcSky.MoonTextureId = TEX.SkyMoon
+	end
+	mcSky.Parent = Lighting
+
+	-- Remove any photorealistic Terrain Clouds so only our crisp 3D blocky Minecraft voxel clouds appear
+	local terrainClouds = Workspace.Terrain:FindFirstChildOfClass("Clouds")
+	if terrainClouds then
+		terrainClouds:Destroy()
+	end
+
 	if not keptAtmo then
 		keptAtmo = Instance.new("Atmosphere")
 		keptAtmo.Name = "Atmosphere"
 		keptAtmo.Parent = Lighting
 	end
-	keptAtmo.Density = 0.20
-	keptAtmo.Offset = 0.15
+	keptAtmo.Density = 0.12
+	keptAtmo.Offset = 0.22
 	keptAtmo.Haze = 0
 	keptAtmo.Glare = 0
-	keptAtmo.Color = Color3.fromRGB(192, 208, 226)
-	keptAtmo.Decay = Color3.fromRGB(145, 162, 186)
+	keptAtmo.Color = Color3.fromRGB(190, 218, 252)
+	keptAtmo.Decay = Color3.fromRGB(148, 178, 224)
 
 	if not keptBloom then
 		keptBloom = Instance.new("BloomEffect")
@@ -89,7 +109,7 @@ function ToonyVisualsService.ConfigureLighting()
 		keptBloom.Parent = Lighting
 	end
 	keptBloom.Enabled = true
-	keptBloom.Intensity = 0.06
+	keptBloom.Intensity = 0.05
 	keptBloom.Threshold = 3.0
 	keptBloom.Size = 12
 
@@ -99,22 +119,22 @@ function ToonyVisualsService.ConfigureLighting()
 		keptCC.Parent = Lighting
 	end
 	keptCC.Enabled = true
-	keptCC.Brightness = -0.02
+	keptCC.Brightness = -0.01
 	keptCC.Contrast = 0.04
-	keptCC.Saturation = -0.08
-	keptCC.TintColor = Color3.fromRGB(255, 252, 246)
+	keptCC.Saturation = -0.06
+	keptCC.TintColor = Color3.fromRGB(255, 252, 248)
 
-	-- 2. Grounded, pleasant Bare-Bones daylight without overexposure or neon glare
+	-- 2. Grounded, pleasant Bare-Bones daylight with the square Minecraft Sun framed cleanly above the Lobby horizon!
 	Lighting.Brightness = 1.05
-	Lighting.ExposureCompensation = -0.26
-	Lighting.EnvironmentDiffuseScale = 0.35
+	Lighting.ExposureCompensation = -0.24
+	Lighting.EnvironmentDiffuseScale = 0.36
 	Lighting.EnvironmentSpecularScale = 0.18
-	Lighting.OutdoorAmbient = Color3.fromRGB(106, 112, 122)
-	Lighting.Ambient = Color3.fromRGB(44, 48, 58)
+	Lighting.OutdoorAmbient = Color3.fromRGB(116, 124, 136)
+	Lighting.Ambient = Color3.fromRGB(46, 52, 64)
 	Lighting.ColorShift_Top = Color3.fromRGB(0, 0, 0)
 	Lighting.ColorShift_Bottom = Color3.fromRGB(0, 0, 0)
-	Lighting.ClockTime = 14.2
-	Lighting.GeographicLatitude = 36
+	Lighting.ClockTime = 10.2
+	Lighting.GeographicLatitude = -25
 	Lighting.GlobalShadows = true
 end
 
@@ -1042,6 +1062,122 @@ function ToonyVisualsService.RebuildLobby()
 			fSeed += 1
 			spawnVoxelFlower(gardens, mc + off, fSeed, (fSeed * 67) % 360)
 		end
+	end
+
+	-- ============================================================
+	-- 8. BLOCKY 3D MINECRAFT VOXEL CLOUD CANOPY OVERHEAD (ZERO OVERLAPS!)
+	-- ============================================================
+	local skyClouds = Instance.new("Folder")
+	skyClouds.Name = "MinecraftSkyClouds"
+	skyClouds.Parent = lobby
+
+	-- 6 classic Minecraft stepped cloud silhouettes built from strictly disjoint 12-stud Z-rows (0.04 seam -> zero Z-fighting!)
+	local CLOUD_SHAPES: {{{xMin: number, xMax: number, zRow: number}}} = {
+		-- 1: Long Stepped Cruiser
+		{
+			{xMin = -12, xMax = 24, zRow = -1},
+			{xMin = -30, xMax = 30, zRow =  0},
+			{xMin = -24, xMax = 12, zRow =  1},
+		},
+		-- 2: Classic Minecraft L-Cloud
+		{
+			{xMin = -24, xMax = 24, zRow = -1},
+			{xMin = -24, xMax = 12, zRow =  0},
+			{xMin = -12, xMax =  6, zRow =  1},
+		},
+		-- 3: Broad Mesa Plateau
+		{
+			{xMin = -18, xMax = 18, zRow = -1},
+			{xMin = -36, xMax = 30, zRow =  0},
+			{xMin = -30, xMax = 36, zRow =  1},
+			{xMin = -12, xMax = 18, zRow =  2},
+		},
+		-- 4: Blocky Plus Cloud
+		{
+			{xMin = -12, xMax = 12, zRow = -1},
+			{xMin = -24, xMax = 24, zRow =  0},
+			{xMin = -12, xMax = 12, zRow =  1},
+		},
+		-- 5: Slender Drift Bar
+		{
+			{xMin = -24, xMax = 24, zRow =  0},
+			{xMin =  -6, xMax = 18, zRow =  1},
+		},
+		-- 6: Compact Voxel Cloudlet
+		{
+			{xMin = -12, xMax = 12, zRow =  0},
+			{xMin =  -6, xMax = 12, zRow =  1},
+		},
+	}
+
+	local function spawnMinecraftCloud(idx: number, cx: number, cy: number, cz: number, shapeIdx: number, thickness: number, trans: number, speed: number)
+		local cm = Instance.new("Model")
+		cm.Name = "Cloud_" .. tostring(idx)
+		cm:SetAttribute("DriftSpeed", speed)
+		cm.Parent = skyClouds
+
+		local rows = CLOUD_SHAPES[((shapeIdx - 1) % #CLOUD_SHAPES) + 1]
+		local rowDepth = 11.96 -- 0.04 gap between adjacent Z rows (step = 12.00) guarantees zero coplanar overlap!
+		local isUpper = (trans > 0.12)
+		local col = isUpper and Color3.fromRGB(246, 250, 255) or Color3.fromRGB(255, 255, 255)
+		local bottomCol = isUpper and Color3.fromRGB(214, 228, 248) or Color3.fromRGB(226, 237, 252)
+		for rIdx, r in ipairs(rows) do
+			local w = r.xMax - r.xMin
+			local px = cx + (r.xMin + r.xMax) * 0.5
+			local pz = cz + r.zRow * 12.0
+			local slab = mkPart(cm, "VoxelBar_" .. rIdx, Vector3.new(w, thickness, rowDepth), CFrame.new(px, cy, pz), col, Enum.Material.SmoothPlastic, false)
+			slab.CastShadow = false
+			slab.Transparency = 0
+			-- Classic Minecraft bright pale-sky underside shading (prevents shadowy dark grey cloud bellies without using Neon!)
+			local bGui = Instance.new("SurfaceGui")
+			bGui.Name = "CloudUnderside"
+			bGui.Face = Enum.NormalId.Bottom
+			bGui.SizingMode = Enum.SurfaceGuiSizingMode.FixedSize
+			bGui.CanvasSize = Vector2.new(4, 4)
+			bGui.LightInfluence = 0.30
+			bGui.Brightness = 1
+			bGui.MaxDistance = 550
+			bGui.Parent = slab
+			local bFrame = Instance.new("Frame")
+			bFrame.Size = UDim2.fromScale(1, 1)
+			bFrame.BackgroundColor3 = bottomCol
+			bFrame.BorderSizePixel = 0
+			bFrame.Parent = bGui
+			if rIdx == 1 then
+				cm.PrimaryPart = slab
+			end
+		end
+	end
+
+	-- Main Minecraft Cloud Sheet at Y = 108 (staggered well-spaced grid, framing an open sightline around the Square Sun!)
+	local mainClouds = {
+		-- Far North skyline framing the Grand Portal Arch & Square Sun
+		{x = -165, z = -165, sh = 1}, {x =  -68, z = -155, sh = 2}, {x =  115, z = -160, sh = 3}, {x =  198, z = -140, sh = 5},
+		-- Mid-North sky directly visible above the Village Courtyard!
+		{x = -135, z =  -88, sh = 3}, {x =  -38, z =  -86, sh = 4}, {x =  142, z =  -82, sh = 1},
+		-- Overhead Center Canopy
+		{x = -185, z =  -12, sh = 5}, {x =  -88, z =  -18, sh = 2}, {x =   14, z =  -24, sh = 6}, {x =  102, z =  -14, sh = 4}, {x =  195, z =   -6, sh = 6},
+		-- Mid-South sky over the Arrival Terrace & Wishing Well
+		{x = -142, z =   64, sh = 1}, {x =  -42, z =   58, sh = 3}, {x =   58, z =   66, sh = 2}, {x =  158, z =   62, sh = 5},
+		-- Far South & Horizon flanks
+		{x = -170, z =  145, sh = 4}, {x =  -72, z =  142, sh = 5}, {x =   32, z =  148, sh = 1}, {x =  136, z =  144, sh = 3},
+	}
+	local cIdx = 0
+	for _, mc in ipairs(mainClouds) do
+		cIdx += 1
+		spawnMinecraftCloud(cIdx, mc.x, 108.0, mc.z, mc.sh, 4.6, 0.08, 2.4)
+	end
+
+	-- Subtle Upper Minecraft Cloud Layer at Y = 128 for crisp multi-tier voxel sky depth!
+	local upperClouds = {
+		{x = -110, z = -125, sh = 5}, {x =   62, z = -128, sh = 6},
+		{x =  -12, z =  -56, sh = 5}, {x =  152, z =  -44, sh = 6},
+		{x = -112, z =   24, sh = 6}, {x =   92, z =   26, sh = 5},
+		{x =  -22, z =  106, sh = 6}, {x =  172, z =  110, sh = 6},
+	}
+	for _, uc in ipairs(upperClouds) do
+		cIdx += 1
+		spawnMinecraftCloud(cIdx, uc.x, 128.0, uc.z, uc.sh, 3.2, 0.16, 1.5)
 	end
 
 	lobby:SetAttribute("ToonyVillageVersion", LOBBY_VERSION)

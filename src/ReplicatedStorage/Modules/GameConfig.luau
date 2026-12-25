@@ -82,6 +82,11 @@ GameConfig.TOONY_TEXTURES = {
 	OreGold       = "rbxassetid://99348109772147",
 	OreDiamond    = "rbxassetid://90154121019883",
 	OreEmerald    = "rbxassetid://121335753811477",
+	SkySun        = "rbxassetid://113336415858640",
+	SkyMoon       = "rbxassetid://107195087765864",
+	SkySide       = "rbxassetid://110017481616136",
+	SkyUp         = "rbxassetid://103731597944136",
+	SkyDn         = "rbxassetid://95865133269942",
 }
 
 -- Block Definitions
