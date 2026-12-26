@@ -1554,7 +1554,7 @@ createAbilitySlot("Report",     "REPORT",   "R",   Color3.fromRGB(255, 128, 46),
 -- ============================================================
 -- 5. BOTTOM-CENTER LOBBY DOCK: MINECRAFT QUEUE PLAQUE (Roles are assigned randomly at round start!)
 -- ============================================================
-local queueBox, queuePillStroke = makeTooltipBox(gui, "QueueStatusPill", UDim2.new(0, 476, 0, 32), UDim2.new(0.5, 0, 1, -18), MC.Emerald)
+local queueBox, queuePillStroke = makeTooltipBox(gui, "QueueStatusPill", UDim2.new(0, 548, 0, 34), UDim2.new(0.5, 0, 1, -18), MC.Emerald)
 queueBox.AnchorPoint = Vector2.new(0.5, 1)
 queueBox.Visible = false
 local queueStatusLbl = pixelLabel(queueBox, "QueueText", UDim2.new(1, -16, 1, -6), UDim2.new(0, 8, 0, 3), "STEP INTO PLAY ZONE [0/10]", MC.White, 13)
@@ -1772,6 +1772,10 @@ scCancelBtn.Activated:Connect(function()
 end)
 
 isLocalPlayerInLobby = function(): boolean
+	local sm = (currentState and currentState.serverMode) or "HUB"
+	if sm ~= "HUB" then
+		return false
+	end
 	local ph = (currentState and currentState.phase) or "INTERMISSION"
 	local rl = (currentState and currentState.role) or "LOBBY"
 	return (ph == "INTERMISSION" or ph == "ROUND_END" or rl == "LOBBY" or rl == "SPECTATOR")
@@ -2715,7 +2719,10 @@ settingsModal.AnchorPoint = Vector2.new(0.5, 0.5)
 settingsModal.Visible = false
 settingsModal.ZIndex = 16
 local settingsScale = ensureScale(settingsModal)
+local refreshSettingsUI: () -> ()
+local setSettingsModalOpen: (boolean) -> ()
 
+do
 local settingsHeaderWell = makeRecessedSlot(settingsModal, "HeaderWell", UDim2.new(1, -64, 0, 34), UDim2.new(0, 14, 0, 12))
 settingsHeaderWell.ZIndex = 17
 local settingsHdrIcon = drawPixelSprite(settingsHeaderWell, "GearHdrIcon", "GEAR", UDim2.new(0, 18, 0, 18), UDim2.new(0, 10, 0.5, -9))
@@ -2913,8 +2920,6 @@ local function makeMcSlider(
 	}
 end
 
-local refreshSettingsUI: () -> ()
-
 local musicVolSlider = makeMcSlider(
 	settingsModal, "MusicVolSlider", 127, "MUSIC VOLUME", MC.Digger,
 	0, 100, 5, 100,
@@ -3035,6 +3040,58 @@ refreshSettingsUI = function()
 end
 refreshSettingsUI()
 
+settingsCloseBtn.Activated:Connect(function()
+	setSettingsModalOpen(false)
+	AudioHelper.Play2D("UiClick", 0.5)
+end)
+settingsDoneBtn.Activated:Connect(function()
+	setSettingsModalOpen(false)
+	AudioHelper.Play2D("UiClick", 0.5)
+end)
+settingsMuteBtn.Activated:Connect(function()
+	AudioHelper.Play2D("UiClick", 0.55)
+	local nowMuted = AudioHelper.ToggleMusicMuted()
+	if not nowMuted and clientSettings.musicVol <= 0.01 then
+		clientSettings.musicVol = AudioHelper.GetMusicVolume()
+		musicVolSlider.SetValue(math.floor(clientSettings.musicVol * 100 + 0.5), false)
+	end
+	pulsePop(settingsMuteBtn, 1.07, 0.16)
+	refreshSettingsUI()
+end)
+settingsNextBtn.Activated:Connect(function()
+	AudioHelper.Play2D("UiClick", 0.55)
+	AudioHelper.SkipMusicTrack()
+	pulsePop(settingsNextBtn, 1.08, 0.18)
+	refreshSettingsUI()
+end)
+settingsResetBtn.Activated:Connect(function()
+	clientSettings.musicVol = 1.0
+	clientSettings.sfxVol = 1.0
+	clientSettings.fov = 70
+	clientSettings.cameraShake = true
+	clientSettings.lowParticles = false
+	clientSettings.blockCracks = true
+	clientSettings.skyClouds = true
+	clientSettings.globalShadows = true
+	clientSettings.trackAlerts = false
+
+	AudioHelper.SetMusicMuted(false)
+	AudioHelper.SetMusicVolume(1.0)
+	AudioHelper.SetSfxVolume(1.0)
+	musicVolSlider.SetValue(100, false)
+	sfxVolSlider.SetValue(100, false)
+	fovSlider.SetValue(70, false)
+	local cam = Workspace.CurrentCamera
+	if cam then cam.FieldOfView = 70 end
+
+	syncSettingsAttributes()
+	refreshSettingsUI()
+	AudioHelper.Play2D("UiClick", 0.6)
+	pulsePop(settingsResetBtn, 1.07, 0.18)
+	showAlert("SETTINGS RESET TO DEFAULTS", MC.Emerald)
+end)
+end
+
 local devModal = makeStonePanel(gui, "DevCheatModal", UDim2.new(0, 584, 0, 464), UDim2.new(0.5, 0, 0.5, 0),
 	MC.WinBg, MC.WinHi, MC.WinSh)
 devModal.AnchorPoint = Vector2.new(0.5, 0.5)
@@ -3060,7 +3117,7 @@ local function refreshBackdrop()
 	end
 end
 
-local function setSettingsModalOpen(open: boolean)
+setSettingsModalOpen = function(open: boolean)
 	localPlayer:SetAttribute("SettingsModalOpen", open)
 	if open then
 		if shopModal.Visible then shopModal.Visible = false end
@@ -3348,59 +3405,161 @@ do
 	end
 end
 
+-- ============================================================
+-- CUSTOM MINECRAFT TELEPORT GUI + ISOLATED MATCH SERVER RETURN / REMATCH BAR
+-- ============================================================
+local updateMatchServerHUD: (st: any) -> ()
+do
+	local TeleportService = game:GetService("TeleportService")
+	local HubTeleportRequest = Remotes:WaitForChild("HubTeleportRequest")
+	local TeleportStatus = Remotes:WaitForChild("TeleportStatus")
+
+	local function buildTeleportScreen(name: string, parent: Instance?): (ScreenGui, Frame, TextLabel, TextLabel)
+		local sg = Instance.new("ScreenGui")
+		sg.Name = name
+		sg.IgnoreGuiInset = true
+		sg.ResetOnSpawn = false
+		sg.DisplayOrder = 120
+		if parent then
+			sg.Parent = parent
+		end
+
+		local bg = Instance.new("Frame")
+		bg.Name = "Backdrop"
+		bg.Size = UDim2.fromScale(1, 1)
+		bg.BackgroundColor3 = Color3.fromRGB(11, 13, 20)
+		bg.BorderSizePixel = 0
+		bg.ZIndex = 90
+		bg.Parent = sg
+
+		local card = makeStonePanel(bg, "TeleportCard", UDim2.new(0, 520, 0, 176), UDim2.new(0.5, 0, 0.5, 0),
+			MC.WinBg, MC.WinHi, MC.WinSh)
+		card.AnchorPoint = Vector2.new(0.5, 0.5)
+		card.ZIndex = 92
+
+		local topTag = pixelLabel(card, "GameBrand", UDim2.new(1, -32, 0, 22), UDim2.new(0, 16, 0, 18),
+			"EXPOSED!  ADMIN VS. CHEATER", MC.Gold, 15, Enum.TextXAlignment.Center)
+		topTag.ZIndex = 94
+
+		local mainTitle = pixelLabel(card, "StatusTitle", UDim2.new(1, -32, 0, 28), UDim2.new(0, 16, 0, 54),
+			"CONNECTING TO SERVER...", MC.XpGreen, 16, Enum.TextXAlignment.Center)
+		mainTitle.ZIndex = 94
+
+		local subTitle = pixelLabel(card, "StatusSub", UDim2.new(1, -36, 0, 22), UDim2.new(0, 18, 0, 92),
+			"Teleporting via Roblox TeleportService...", MC.White, 12, Enum.TextXAlignment.Center, true)
+		subTitle.ZIndex = 94
+
+		local barTrack = makeRecessedSlot(card, "LoadBar", UDim2.new(1, -64, 0, 16), UDim2.new(0, 32, 1, -38))
+		barTrack.ZIndex = 94
+		local barFill = Instance.new("Frame")
+		barFill.Name = "Fill"
+		barFill.Size = UDim2.new(0.68, 0, 1, -4)
+		barFill.Position = UDim2.new(0, 2, 0, 2)
+		barFill.BackgroundColor3 = MC.Emerald
+		barFill.BorderSizePixel = 0
+		barFill.ZIndex = 95
+		barFill.Parent = barTrack
+
+		return sg, bg, mainTitle, subTitle
+	end
+
+	-- 1. Static ScreenGui handed to Roblox Engine during cross-server handoff
+	local handoffGui, _, handoffTitle, handoffSub = buildTeleportScreen("ExposedTeleportHandoffGui", nil)
+	pcall(function()
+		TeleportService:SetTeleportGui(handoffGui)
+	end)
+
+	-- 2. Live Pre-Teleport Overlay shown the instant a Match Portal or Hub Return starts
+	local liveTpGui, liveTpBg, liveTpTitle, liveTpSub = buildTeleportScreen("ExposedLiveTeleportOverlay", playerGui)
+	liveTpGui.Enabled = false
+	liveTpBg.BackgroundTransparency = 0.08
+
+	TeleportStatus.OnClientEvent:Connect(function(payload)
+		if type(payload) == "table" and payload.active == true then
+			local t = tostring(payload.title or "CONNECTING TO SERVER...")
+			local s = tostring(payload.subtitle or "Please wait...")
+			handoffTitle.Text = t
+			handoffSub.Text = s
+			liveTpTitle.Text = t
+			liveTpSub.Text = s
+			pcall(function()
+				TeleportService:SetTeleportGui(handoffGui)
+			end)
+			liveTpGui.Enabled = true
+		else
+			liveTpGui.Enabled = false
+		end
+	end)
+
+	-- 3. Post-Match / Spectator Hub Return & Rematch Bar on Isolated Match Servers!
+	local returnBar = makeStonePanel(gui, "MatchReturnBar", UDim2.new(0, 504, 0, 54), UDim2.new(0.5, 0, 1, -14),
+		MC.WinBg, MC.WinHi, MC.WinSh)
+	returnBar.AnchorPoint = Vector2.new(0.5, 1)
+	returnBar.Visible = false
+	returnBar.ZIndex = 12
+
+	local hubBtn, hubBtnLbl = makeMcButton(returnBar, "ReturnHubBtn", UDim2.new(0, 236, 0, 38), UDim2.new(0, 10, 0.5, -19),
+		"<< RETURN TO HUB LOBBY", "GOLD", 12)
+	hubBtn.ZIndex = 13
+	hubBtnLbl.ZIndex = 15
+
+	local rematchBtn, rematchBtnLbl, _, setRematchTheme = makeMcButton(returnBar, "VoteRematchBtn", UDim2.new(0, 236, 0, 38), UDim2.new(1, -246, 0.5, -19),
+		"PLAY AGAIN  [0 / 3]", "DIAMOND", 12)
+	rematchBtn.ZIndex = 13
+	rematchBtnLbl.ZIndex = 15
+
+	hubBtn.Activated:Connect(function()
+		AudioHelper.Play2D("UiClick", 0.6)
+		HubTeleportRequest:FireServer("RETURN_HUB")
+	end)
+
+	rematchBtn.Activated:Connect(function()
+		AudioHelper.Play2D("UiClick", 0.6)
+		HubTeleportRequest:FireServer("VOTE_REMATCH")
+	end)
+
+	updateMatchServerHUD = function(st: any)
+		local sm = st.serverMode or "HUB"
+		local ph = st.phase or "INTERMISSION"
+		local rl = st.role or "LOBBY"
+		local minP = st.minRoundPlayers or (GameConfig.MIN_PLAYERS_TO_START or 3)
+
+		if sm == "MATCH" and ph == "ROUND_END" then
+			returnBar.Visible = true
+			returnBar.Size = UDim2.new(0, 504, 0, 54)
+			returnBar.Position = UDim2.new(0.5, 0, 1, -14)
+			hubBtn.Size = UDim2.new(0, 236, 0, 38)
+			hubBtn.Position = UDim2.new(0, 10, 0.5, -19)
+			hubBtnLbl.Text = string.format("<< HUB LOBBY (%ds)", math.max(0, st.timer or 0))
+
+			rematchBtn.Visible = true
+			local votes = st.rematchVotes or 0
+			local voted = (st.rematchVoted == true)
+			setRematchTheme(voted and "EMERALD" or "DIAMOND", MC.White)
+			rematchBtnLbl.Text = voted
+				and string.format("VOTED REMATCH [%d/%d]", votes, minP)
+				or string.format("PLAY AGAIN [%d/%d]", votes, minP)
+		elseif sm == "MATCH" and (ph == "MINING" or ph == "TRIAL") and rl == "SPECTATOR" then
+			-- Eliminated / banned spectator on an isolated Match Server can hop back to Hub anytime!
+			returnBar.Visible = true
+			returnBar.Size = UDim2.new(0, 246, 0, 50)
+			returnBar.Position = UDim2.new(1, -14, 1, -14)
+			returnBar.AnchorPoint = Vector2.new(1, 1)
+			hubBtn.Size = UDim2.new(1, -16, 0, 34)
+			hubBtn.Position = UDim2.new(0, 8, 0.5, -17)
+			hubBtnLbl.Text = "<< RETURN TO HUB"
+			rematchBtn.Visible = false
+			return
+		else
+			returnBar.Visible = false
+		end
+		returnBar.AnchorPoint = Vector2.new(0.5, 1)
+	end
+end
+
 settingsToggleBtn.Activated:Connect(function()
 	setSettingsModalOpen(not settingsModal.Visible)
 	AudioHelper.Play2D("UiClick", 0.5)
-end)
-settingsCloseBtn.Activated:Connect(function()
-	setSettingsModalOpen(false)
-	AudioHelper.Play2D("UiClick", 0.5)
-end)
-settingsDoneBtn.Activated:Connect(function()
-	setSettingsModalOpen(false)
-	AudioHelper.Play2D("UiClick", 0.5)
-end)
-settingsMuteBtn.Activated:Connect(function()
-	AudioHelper.Play2D("UiClick", 0.55)
-	local nowMuted = AudioHelper.ToggleMusicMuted()
-	if not nowMuted and clientSettings.musicVol <= 0.01 then
-		clientSettings.musicVol = AudioHelper.GetMusicVolume()
-		musicVolSlider.SetValue(math.floor(clientSettings.musicVol * 100 + 0.5), false)
-	end
-	pulsePop(settingsMuteBtn, 1.07, 0.16)
-	refreshSettingsUI()
-end)
-settingsNextBtn.Activated:Connect(function()
-	AudioHelper.Play2D("UiClick", 0.55)
-	AudioHelper.SkipMusicTrack()
-	pulsePop(settingsNextBtn, 1.08, 0.18)
-	refreshSettingsUI()
-end)
-settingsResetBtn.Activated:Connect(function()
-	clientSettings.musicVol = 1.0
-	clientSettings.sfxVol = 1.0
-	clientSettings.fov = 70
-	clientSettings.cameraShake = true
-	clientSettings.lowParticles = false
-	clientSettings.blockCracks = true
-	clientSettings.skyClouds = true
-	clientSettings.globalShadows = true
-	clientSettings.trackAlerts = false
-
-	AudioHelper.SetMusicMuted(false)
-	AudioHelper.SetMusicVolume(1.0)
-	AudioHelper.SetSfxVolume(1.0)
-	musicVolSlider.SetValue(100, false)
-	sfxVolSlider.SetValue(100, false)
-	fovSlider.SetValue(70, false)
-	local cam = Workspace.CurrentCamera
-	if cam then cam.FieldOfView = 70 end
-
-	syncSettingsAttributes()
-	refreshSettingsUI()
-	AudioHelper.Play2D("UiClick", 0.6)
-	pulsePop(settingsResetBtn, 1.07, 0.18)
-	showAlert("SETTINGS RESET TO DEFAULTS", MC.Emerald)
 end)
 
 AudioHelper.OnMusicTrackChanged(function(playlistKey, trackName)
@@ -3890,17 +4049,19 @@ end)
 -- 10. REMOTE LISTENERS & STATE UPDATES
 -- ============================================================
 local PHASE_DISPLAY: {[string]: string} = {
-	INTERMISSION = "LOBBY",
-	MINING       = "MINE",
-	TRIAL        = "COURT",
-	ROUND_END    = "END",
+	INTERMISSION  = "HUB",
+	MATCH_ARRIVAL = "READY",
+	MINING        = "MINE",
+	TRIAL         = "COURT",
+	ROUND_END     = "END",
 }
 
 local PHASE_MAX_DURATION: {[string]: number} = {
-	INTERMISSION = GameConfig.INTERMISSION_TIME or 12,
-	MINING       = GameConfig.ROUND_TIME or 600,
-	TRIAL        = GameConfig.TRIAL_TIME or 18,
-	ROUND_END    = GameConfig.ROUND_END_TIME or 7,
+	INTERMISSION  = GameConfig.PORTAL_COUNTDOWN_TIME or 12,
+	MATCH_ARRIVAL = GameConfig.MATCH_ARRIVAL_TIMEOUT or 15,
+	MINING        = GameConfig.ROUND_TIME or 600,
+	TRIAL         = GameConfig.TRIAL_TIME or 18,
+	ROUND_END     = GameConfig.MATCH_RETURN_TIME or 12,
 }
 
 GameStateSync.OnClientEvent:Connect(function(st)
@@ -3976,17 +4137,20 @@ GameStateSync.OnClientEvent:Connect(function(st)
 		pulsePop(roleBox, 1.12, 0.24)
 	end
 
-	local inLobby = (st.phase == "INTERMISSION" or st.phase == "ROUND_END")
-	local canUseLobbyShop = (st.role == "LOBBY" or st.role == "SPECTATOR")
+	local isHubMode = ((st.serverMode or "HUB") == "HUB")
+	local canUseLobbyShop = isHubMode and (st.role == "LOBBY" or st.role == "SPECTATOR")
 	lobbyBar.Visible = false
 	shopToggleBtn.Visible = canUseLobbyShop
+	updateMatchServerHUD(st)
 
-	queueBox.Visible = (st.phase == "INTERMISSION")
+	queueBox.Visible = (isHubMode and st.phase == "INTERMISSION")
 	if queueBox.Visible then
 		local qCount = st.queueCount or 0
+		local myPid = st.portalId or 0
+		local pTimer = st.portalTimer or (GameConfig.PORTAL_COUNTDOWN_TIME or 12)
 		local minP = st.minRoundPlayers or (GameConfig.MIN_PLAYERS_TO_START or 3)
 		local maxP = st.maxRoundPlayers or (GameConfig.MAX_ROUND_PLAYERS or 10)
-		local inQ = (st.inQueue == true)
+		local inQ = (st.inQueue == true and myPid > 0)
 		if lastInQueueSeen ~= nil and inQ ~= lastInQueueSeen then
 			pulsePop(queueBox, 1.07, 0.22)
 		end
@@ -3998,20 +4162,22 @@ GameStateSync.OnClientEvent:Connect(function(st)
 
 		if inQ then
 			if qCount < minP then
-				queueStatusLbl.Text = string.format("IN PLAY ZONE [%d/%d] — NEED %d MORE%s", qCount, minP, minP - qCount, armedSuffix)
+				queueStatusLbl.Text = string.format("IN PORTAL #%d [%d/%d] — NEED %d MORE%s", myPid, qCount, minP, minP - qCount, armedSuffix)
 				queueStatusLbl.TextColor3 = (armedTokens > 0) and MC.Gold or MC.HoverYel
 				queuePillStroke.Color = MC.Gold
 			else
-				queueStatusLbl.Text = string.format("READY IN PLAY ZONE  [%d / %d]%s", qCount, maxP, armedSuffix)
+				queueStatusLbl.Text = string.format("PORTAL #%d TELEPORTING IN %ds  [%d/%d]%s", myPid, pTimer, qCount, maxP, armedSuffix)
 				queueStatusLbl.TextColor3 = (armedTokens > 0) and MC.Gold or MC.XpGreen
 				queuePillStroke.Color = (armedTokens > 0) and MC.Gold or MC.Emerald
 			end
-		elseif qCount >= maxP then
-			queueStatusLbl.Text = string.format("PLAY ZONE FULL  [%d / %d]%s", qCount, maxP, armedSuffix)
-			queueStatusLbl.TextColor3 = MC.Admin
-			queuePillStroke.Color = MC.Admin
 		else
-			queueStatusLbl.Text = string.format("STEP INTO GREEN PLAY ZONE  [%d / %d  MIN %d]%s", qCount, maxP, minP, armedSuffix)
+			local ps = st.portalsSummary
+			if type(ps) == "table" and #ps >= 3 then
+				queueStatusLbl.Text = string.format("MATCH PORTALS:  #1 [%d/%d]   #2 [%d/%d]   #3 [%d/%d]%s",
+					ps[1].count or 0, maxP, ps[2].count or 0, maxP, ps[3].count or 0, maxP, armedSuffix)
+			else
+				queueStatusLbl.Text = string.format("ENTER ANY MATCH PORTAL (#1 - #3)  [MIN %d]%s", minP, armedSuffix)
+			end
 			queueStatusLbl.TextColor3 = MC.HoverYel
 			queuePillStroke.Color = MC.Gold
 		end

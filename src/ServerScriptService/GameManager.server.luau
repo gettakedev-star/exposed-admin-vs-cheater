@@ -6,10 +6,24 @@ local DataStoreService = game:GetService("DataStoreService")
 local RunService = game:GetService("RunService")
 local MarketplaceService = game:GetService("MarketplaceService")
 local PolicyService = game:GetService("PolicyService")
+local TeleportService = game:GetService("TeleportService")
+local HttpService = game:GetService("HttpService")
+local MemoryStoreService = game:GetService("MemoryStoreService")
+local SocialService = game:GetService("SocialService")
 
 local GameConfig = require(ReplicatedStorage.Modules:WaitForChild("GameConfig"))
+
+-- Detect whether this cloud server instance is a Public/VIP Hub Lobby ("HUB") or an Isolated Match Server ("MATCH")!
+local isDedicatedMatchPlace = (GameConfig.MATCH_PLACE_ID and GameConfig.HUB_PLACE_ID
+	and GameConfig.MATCH_PLACE_ID > 0
+	and GameConfig.MATCH_PLACE_ID ~= GameConfig.HUB_PLACE_ID
+	and game.PlaceId == GameConfig.MATCH_PLACE_ID)
+local isReservedCloudServer = (not RunService:IsStudio())
+	and (game.PrivateServerId ~= "" and game.PrivateServerOwnerId == 0)
+local SERVER_MODE: string = (isDedicatedMatchPlace or isReservedCloudServer) and "MATCH" or "HUB"
+
 local ToonyVisualsService = require(script.Parent:WaitForChild("ToonyVisualsService"))
-ToonyVisualsService.EnsureInstalled()
+ToonyVisualsService.EnsureInstalledForMode(SERVER_MODE == "MATCH")
 local VoxelMineService = require(script.Parent:WaitForChild("VoxelMineService"))
 local BotMinerService = require(script.Parent:WaitForChild("BotMinerService"))
 
@@ -41,6 +55,118 @@ if not CaseRollResult then
 	CaseRollResult.Name = "CaseRollResult"
 	CaseRollResult.Parent = Remotes
 end
+
+local HubTeleportRequest = Remotes:FindFirstChild("HubTeleportRequest")
+if not HubTeleportRequest then
+	HubTeleportRequest = Instance.new("RemoteEvent")
+	HubTeleportRequest.Name = "HubTeleportRequest"
+	HubTeleportRequest.Parent = Remotes
+end
+
+local TeleportStatus = Remotes:FindFirstChild("TeleportStatus")
+if not TeleportStatus then
+	TeleportStatus = Instance.new("RemoteEvent")
+	TeleportStatus.Name = "TeleportStatus"
+	TeleportStatus.Parent = Remotes
+end
+
+local matchManifestMap = nil
+pcall(function()
+	matchManifestMap = MemoryStoreService:GetSortedMap("ExposedMatchManifests_v1")
+end)
+
+-- Multi-Portal Hub State & Match Server Arrival/Return State
+type HubPortalState = {
+	id: number,
+	players: {Player},
+	timer: number,
+	launching: boolean,
+}
+local portalStates: {[number]: HubPortalState} = {}
+for idx, pCfg in ipairs(GameConfig.HUB_PORTALS or {}) do
+	local pid = pCfg.Id or idx
+	portalStates[pid] = {
+		id = pid,
+		players = {},
+		timer = GameConfig.PORTAL_COUNTDOWN_TIME or 12,
+		launching = false,
+	}
+end
+
+local studioFallbackSquad: {Player}? = nil
+local teleportingOut: {[Player]: boolean} = {}
+local rematchVoters: {[Player]: boolean} = {}
+local matchOriginVipServerId = ""
+local matchExpectedSquadCount = 0
+local minePreGenerated = false
+
+-- Official 2026 Roblox SafeTeleport + TeleportInitFailed Retry Handler
+local TELEPORT_ATTEMPT_LIMIT = 4
+local TELEPORT_RETRY_DELAY = 1.2
+local TELEPORT_FLOOD_DELAY = 10.0
+
+local function safeTeleportPlayers(targetPlaceId: number, targetPlayers: {Player}, options: TeleportOptions?): (boolean, any)
+	local valid: {Player} = {}
+	for _, p in ipairs(targetPlayers) do
+		if p and p.Parent then
+			table.insert(valid, p)
+		end
+	end
+	if #valid == 0 then
+		return false, "No valid players"
+	end
+
+	local attempt = 0
+	local success = false
+	local result: any = nil
+	repeat
+		attempt += 1
+		success, result = pcall(function()
+			if options then
+				return TeleportService:TeleportAsync(targetPlaceId, valid, options)
+			else
+				return TeleportService:TeleportAsync(targetPlaceId, valid)
+			end
+		end)
+		if not success and attempt < TELEPORT_ATTEMPT_LIMIT then
+			if RunService:IsStudio() and tostring(result):lower():find("studio", 1, true) then
+				break
+			end
+			task.wait(TELEPORT_RETRY_DELAY)
+		end
+	until success or attempt >= TELEPORT_ATTEMPT_LIMIT
+
+	if not success then
+		warn(string.format("[GameManager] TeleportAsync failed (place %d): %s", targetPlaceId, tostring(result)))
+	end
+	return success, result
+end
+
+TeleportService.TeleportInitFailed:Connect(function(player, teleportResult, errorMessage, targetPlaceId, teleportOptions)
+	warn(string.format("[GameManager] TeleportInitFailed for %s [%s]: %s", player.Name, teleportResult.Name, tostring(errorMessage)))
+	if not player or not player.Parent then
+		return
+	end
+	if teleportResult == Enum.TeleportResult.Flooded then
+		task.wait(TELEPORT_FLOOD_DELAY)
+	elseif teleportResult == Enum.TeleportResult.Failure then
+		task.wait(TELEPORT_RETRY_DELAY)
+	else
+		-- Non-retryable failure (e.g. restricted expired VIP server): clear lock & fall back cleanly
+		teleportingOut[player] = nil
+		TeleportStatus:FireClient(player, {active = false})
+		if SERVER_MODE == "MATCH" and targetPlaceId == (GameConfig.HUB_PLACE_ID or game.PlaceId) then
+			-- Fallback to public Hub server if origin VIP server became inaccessible
+			local pubOpts = Instance.new("TeleportOptions")
+			pubOpts.ForcePublicServer = true
+			safeTeleportPlayers(targetPlaceId, {player}, pubOpts)
+		end
+		return
+	end
+	if player and player.Parent then
+		safeTeleportPlayers(targetPlaceId, {player}, teleportOptions)
+	end
+end)
 
 -- DataStores (uses Player.UserId key with RTBF userIds metadata; gracefully falls back in unpublished local Studio places)
 local profileStore = nil
@@ -853,7 +979,7 @@ end
 -- BROADCAST GAME STATE & TELEMETRY
 -- ============================================================
 local function getPlayerRole(player: Player): string
-	if currentPhase == "INTERMISSION" or currentPhase == "ROUND_END" then
+	if currentPhase == "INTERMISSION" or currentPhase == "ROUND_END" or currentPhase == "MATCH_ARRIVAL" then
 		return "LOBBY"
 	end
 	if player == adminPlayer then
@@ -865,27 +991,45 @@ local function getPlayerRole(player: Player): string
 		if not act.alive then return "SPECTATOR" end
 		return act.role
 	end
-	return "SPECTATOR"
+	return (SERVER_MODE == "HUB") and "LOBBY" or "SPECTATOR"
+end
+
+local function getPlayerPortalId(player: Player): number
+	for pid, ps in pairs(portalStates) do
+		for _, qp in ipairs(ps.players) do
+			if qp == player then
+				return pid
+			end
+		end
+	end
+	return 0
 end
 
 local function isPlayerQueued(player: Player): boolean
-	for _, qp in ipairs(queuedPlayers) do
-		if qp == player then return true end
-	end
-	return false
+	return getPlayerPortalId(player) > 0
 end
 
-local function isPlayerInQueueZone(player: Player): boolean
+local function isPlayerInsidePortalBox(player: Player, pCfg: any): boolean
 	local char = player.Character
 	local hrp = char and char:FindFirstChild("HumanoidRootPart")
 	if not hrp or not hrp:IsA("BasePart") then return false end
-	local c = GameConfig.QUEUE_ZONE_CENTER or Vector3.new(1.5, 38.0, 2.0)
-	local hs = GameConfig.QUEUE_ZONE_HALF_SIZE or Vector3.new(7.0, 10.0, 7.0)
+	local c = pCfg.Center
+	local hs = pCfg.HalfSize
 	local pos = hrp.Position
 	return math.abs(pos.X - c.X) <= hs.X
 		and math.abs(pos.Z - c.Z) <= hs.Z
 		and pos.Y >= (c.Y - 3.0)
 		and pos.Y <= (c.Y + hs.Y)
+end
+
+local function findStandingPortalId(player: Player): number
+	for idx, pCfg in ipairs(GameConfig.HUB_PORTALS or {}) do
+		local pid = pCfg.Id or idx
+		if isPlayerInsidePortalBox(player, pCfg) then
+			return pid
+		end
+	end
+	return 0
 end
 
 local ROLE_PREF_BADGES: {[string]: {text: string, col: Color3}} = {
@@ -895,196 +1039,477 @@ local ROLE_PREF_BADGES: {[string]: {text: string, col: Color3}} = {
 	DIGGER  = {text = "[T] DIGGER", col = Color3.fromRGB(68, 226, 255)},
 }
 
+local function getPlayerPartyIdSafe(player: Player): string
+	local ok, pid = pcall(function()
+		return player.PartyId
+	end)
+	if ok and type(pid) == "string" then
+		return pid
+	end
+	return ""
+end
+
 local function updateLobbyQueueVisuals()
+	if SERVER_MODE == "MATCH" then return end
 	local lobbyFolder = Workspace:FindFirstChild("Lobby")
 	if not lobbyFolder then return end
+	local portalsFolder = lobbyFolder:FindFirstChild("HubPortals")
+	if not portalsFolder then return end
 
 	local minP = GameConfig.MIN_PLAYERS_TO_START or 3
 	local maxP = GameConfig.MAX_ROUND_PLAYERS or 10
-	local count = #queuedPlayers
-	local hasEnough = (count >= minP)
-	local isFull = (count >= maxP)
-	local isIntermission = (currentPhase == "INTERMISSION")
 
-	local accentCol = Color3.fromRGB(58, 178, 104)
-	if not isIntermission then
-		accentCol = Color3.fromRGB(214, 152, 54)
-	elseif isFull then
-		accentCol = Color3.fromRGB(206, 74, 78)
-	elseif hasEnough and phaseTimer <= 4 then
-		accentCol = Color3.fromRGB(72, 184, 212)
-	elseif count > 0 and not hasEnough then
-		accentCol = Color3.fromRGB(224, 174, 58)
-	end
+	for idx, pCfg in ipairs(GameConfig.HUB_PORTALS or {}) do
+		local pid = pCfg.Id or idx
+		local ps = portalStates[pid]
+		local pModel = portalsFolder:FindFirstChild("Portal_" .. tostring(pid))
+		if ps and pModel then
+			local count = #ps.players
+			local hasEnough = (count >= minP)
+			local isFull = (count >= maxP)
+			local pTimer = math.max(1, math.ceil(ps.timer))
 
-	-- 1. Update 3D QueueBoard 10-Player Roster Screen
-	local qb = lobbyFolder:FindFirstChild("QueueBoard")
-	if qb then
-		for _, partName in ipairs({"BoardTrimTop", "BoardTrimBot", "BoardTrimL", "BoardTrimR"}) do
-			local p = qb:FindFirstChild(partName)
-			if p and p:IsA("BasePart") then
-				p.Color = accentCol
+			local accentCol = pCfg.Accent or Color3.fromRGB(58, 224, 118)
+			if ps.launching then
+				accentCol = Color3.fromRGB(198, 92, 255)
+			elseif isFull then
+				accentCol = Color3.fromRGB(238, 76, 82)
+			elseif count > 0 and not hasEnough then
+				accentCol = Color3.fromRGB(242, 188, 56)
 			end
-		end
-		local screenBody = qb:FindFirstChild("ScreenBody")
-		local sGui = screenBody and screenBody:FindFirstChild("QueueScreenGui")
-		local root = sGui and sGui:FindFirstChild("Root")
-		if root then
-			local hdr = root:FindFirstChild("Header")
-			local countBadge = hdr and hdr:FindFirstChild("CountBadge")
-			local statusLbl = root:FindFirstChild("StatusLabel")
-			local slotsGrid = root:FindFirstChild("SlotsGrid")
 
-			if countBadge and countBadge:IsA("TextLabel") then
-				countBadge.Text = string.format("%d / %d", count, maxP)
-				countBadge.TextColor3 = isFull and Color3.fromRGB(255, 105, 110) or Color3.fromRGB(255, 224, 82)
-			end
-			if statusLbl and statusLbl:IsA("TextLabel") then
-				if currentPhase == "MINING" or currentPhase == "TRIAL" then
-					statusLbl.Text = string.format("MATCH IN PROGRESS (%02d:%02d) — QUEUE OPENS NEXT INTERMISSION!", math.floor(math.max(0, phaseTimer) / 60), math.max(0, math.ceil(phaseTimer)) % 60)
-					statusLbl.TextColor3 = Color3.fromRGB(255, 198, 86)
-				elseif currentPhase == "ROUND_END" then
-					statusLbl.Text = "ROUND FINISHED — RESETTING LOBBY QUEUE..."
-					statusLbl.TextColor3 = Color3.fromRGB(255, 215, 95)
-				elseif count == 0 then
-					statusLbl.Text = string.format("STEP INTO THE GREEN PLAY ZONE! NEED AT LEAST %d PLAYERS TO START!", minP)
-					statusLbl.TextColor3 = Color3.fromRGB(210, 234, 248)
-				elseif not hasEnough then
-					statusLbl.Text = string.format("WAITING FOR PLAYERS (%d/%d) — NEED %d MORE TO START!", count, minP, minP - count)
-					statusLbl.TextColor3 = Color3.fromRGB(255, 212, 92)
-				elseif isFull then
-					statusLbl.Text = string.format("QUEUE FULL (%d/%d)! STARTING IN %ds...", count, maxP, math.max(1, math.ceil(phaseTimer)))
-					statusLbl.TextColor3 = Color3.fromRGB(255, 118, 122)
-				else
-					statusLbl.Text = string.format("STARTING IN %ds! STEP IN TO JOIN (%d/%d)", math.max(1, math.ceil(phaseTimer)), count, maxP)
-					statusLbl.TextColor3 = Color3.fromRGB(115, 255, 178)
+			local qb = pModel:FindFirstChild("QueueBoard")
+			if qb then
+				for _, partName in ipairs({"BoardTrimTop", "BoardTrimBot", "BoardTrimL", "BoardTrimR"}) do
+					local p = qb:FindFirstChild(partName)
+					if p and p:IsA("BasePart") then
+						p.Color = accentCol
+					end
+				end
+				local screenBody = qb:FindFirstChild("ScreenBody")
+				local sGui = screenBody and screenBody:FindFirstChild("QueueScreenGui")
+				local root = sGui and sGui:FindFirstChild("Root")
+				if root then
+					local hdr = root:FindFirstChild("Header")
+					local countBadge = hdr and hdr:FindFirstChild("CountBadge")
+					local statusLbl = root:FindFirstChild("StatusLabel")
+					local slotsGrid = root:FindFirstChild("SlotsGrid")
+
+					if countBadge and countBadge:IsA("TextLabel") then
+						countBadge.Text = string.format("%d / %d", count, maxP)
+						countBadge.TextColor3 = isFull and Color3.fromRGB(255, 105, 110) or Color3.fromRGB(255, 224, 82)
+					end
+					if statusLbl and statusLbl:IsA("TextLabel") then
+						if ps.launching then
+							statusLbl.Text = "LAUNCHING ISOLATED MATCH SERVER..."
+							statusLbl.TextColor3 = Color3.fromRGB(216, 138, 255)
+						elseif count == 0 then
+							statusLbl.Text = string.format("STEP INTO PORTAL #%d! (MIN %d PLAYERS)", pid, minP)
+							statusLbl.TextColor3 = Color3.fromRGB(214, 234, 248)
+						elseif not hasEnough then
+							statusLbl.Text = string.format("WAITING (%d/%d) — NEED %d MORE TO LAUNCH!", count, minP, minP - count)
+							statusLbl.TextColor3 = Color3.fromRGB(255, 214, 92)
+						elseif isFull then
+							statusLbl.Text = string.format("PORTAL FULL (%d/%d)! TELEPORTING IN %ds...", count, maxP, pTimer)
+							statusLbl.TextColor3 = Color3.fromRGB(255, 118, 122)
+						else
+							statusLbl.Text = string.format("TELEPORTING TO MATCH IN %ds! (%d/%d)", pTimer, count, maxP)
+							statusLbl.TextColor3 = Color3.fromRGB(115, 255, 178)
+						end
+					end
+
+					if slotsGrid then
+						for i = 1, maxP do
+							local slot = slotsGrid:FindFirstChild("Slot_" .. tostring(i))
+							if slot then
+								local p = ps.players[i]
+								local numLbl = slot:FindFirstChild("Num")
+								local nameLbl = slot:FindFirstChild("PlayerName")
+								local roleTag = slot:FindFirstChild("RoleTag")
+								local st = slot:FindFirstChild("SlotStroke")
+
+								if p and p.Parent then
+									slot.BackgroundColor3 = Color3.fromRGB(22, 42, 46)
+									if st and st:IsA("UIStroke") then st.Color = accentCol end
+									if numLbl and numLbl:IsA("TextLabel") then
+										numLbl.BackgroundColor3 = Color3.fromRGB(34, 152, 88)
+										numLbl.TextColor3 = Color3.new(1, 1, 1)
+									end
+									if nameLbl and nameLbl:IsA("TextLabel") then
+										nameLbl.Text = p.DisplayName or p.Name
+										nameLbl.TextColor3 = Color3.new(1, 1, 1)
+									end
+									if roleTag and roleTag:IsA("TextLabel") then
+										roleTag.Visible = true
+										local pr = profiles[p]
+										local armed = pr and pr.ActiveGuaranteedRole or ""
+										local tok = (pr and pr.RoleTokens and armed ~= "" and pr.RoleTokens[armed]) or 0
+										local partyId = getPlayerPartyIdSafe(p)
+										if armed == "ADMIN" and tok > 0 then
+											roleTag.Text = "[100% ADMIN]"
+											roleTag.TextColor3 = Color3.fromRGB(255, 102, 108)
+										elseif armed == "CHEATER" and tok > 0 then
+											roleTag.Text = "[100% HACKER]"
+											roleTag.TextColor3 = Color3.fromRGB(212, 116, 255)
+										elseif partyId ~= "" then
+											roleTag.Text = "[PARTY SQUAD]"
+											roleTag.TextColor3 = Color3.fromRGB(98, 245, 162)
+										else
+											roleTag.Text = "[?] RANDOM"
+											roleTag.TextColor3 = Color3.fromRGB(165, 228, 255)
+										end
+									end
+								else
+									slot.BackgroundColor3 = Color3.fromRGB(20, 25, 38)
+									if st and st:IsA("UIStroke") then st.Color = Color3.fromRGB(52, 62, 84) end
+									if numLbl and numLbl:IsA("TextLabel") then
+										numLbl.BackgroundColor3 = Color3.fromRGB(30, 38, 56)
+										numLbl.TextColor3 = Color3.fromRGB(130, 146, 176)
+									end
+									if nameLbl and nameLbl:IsA("TextLabel") then
+										nameLbl.Text = "-- EMPTY --"
+										nameLbl.TextColor3 = Color3.fromRGB(98, 110, 134)
+									end
+									if roleTag and roleTag:IsA("TextLabel") then
+										roleTag.Visible = false
+									end
+								end
+							end
+						end
+					end
 				end
 			end
 
-			if slotsGrid then
-				for i = 1, maxP do
-					local slot = slotsGrid:FindFirstChild("Slot_" .. tostring(i))
-					if slot then
-						local p = queuedPlayers[i]
-						local numLbl = slot:FindFirstChild("Num")
-						local nameLbl = slot:FindFirstChild("PlayerName")
-						local roleTag = slot:FindFirstChild("RoleTag")
-						local st = slot:FindFirstChild("SlotStroke")
-
-						if p and p.Parent then
-							slot.BackgroundColor3 = Color3.fromRGB(22, 42, 46)
-							if st and st:IsA("UIStroke") then st.Color = Color3.fromRGB(48, 245, 138) end
-							if numLbl and numLbl:IsA("TextLabel") then
-								numLbl.BackgroundColor3 = Color3.fromRGB(34, 152, 88)
-								numLbl.TextColor3 = Color3.new(1, 1, 1)
-							end
-							if nameLbl and nameLbl:IsA("TextLabel") then
-								nameLbl.Text = p.DisplayName or p.Name
-								nameLbl.TextColor3 = Color3.new(1, 1, 1)
-							end
-							if roleTag and roleTag:IsA("TextLabel") then
-								roleTag.Visible = true
-								roleTag.Text = "[?] RANDOM"
-								roleTag.TextColor3 = Color3.fromRGB(165, 228, 255)
-							end
-						else
-							slot.BackgroundColor3 = Color3.fromRGB(20, 25, 38)
-							if st and st:IsA("UIStroke") then st.Color = Color3.fromRGB(52, 62, 84) end
-							if numLbl and numLbl:IsA("TextLabel") then
-								numLbl.BackgroundColor3 = Color3.fromRGB(30, 38, 56)
-								numLbl.TextColor3 = Color3.fromRGB(130, 146, 176)
-							end
-							if nameLbl and nameLbl:IsA("TextLabel") then
-								nameLbl.Text = "-- EMPTY SLOT --"
-								nameLbl.TextColor3 = Color3.fromRGB(98, 110, 134)
-							end
-							if roleTag and roleTag:IsA("TextLabel") then
-								roleTag.Visible = false
-							end
+			local qz = pModel:FindFirstChild("QueueZone")
+			if qz then
+				for _, child in qz:GetChildren() do
+					if child:IsA("BasePart") then
+						if string.sub(child.Name, 1, 7) == "ZoneRim" or string.sub(child.Name, 1, 8) == "ZoneWall" or child.Name == "CornerBeacon" then
+							child.Color = accentCol
 						end
+					end
+				end
+				local floorPad = qz:FindFirstChild("QueueFloor")
+				local fGui = floorPad and floorPad:FindFirstChild("QueueFloorGui")
+				local fSub = fGui and fGui:FindFirstChild("FloorSub", true)
+				if fSub and fSub:IsA("TextLabel") then
+					if ps.launching then
+						fSub.Text = "TELEPORTING SQUAD\nTO MATCH SERVER!"
+					elseif isFull then
+						fSub.Text = string.format("FULL (%d / %d)\nLAUNCHING IN %ds", count, maxP, pTimer)
+					elseif hasEnough then
+						fSub.Text = string.format("LAUNCHING IN %ds!\n%d / %d READY", pTimer, count, maxP)
+					else
+						fSub.Text = string.format("NEED %d+ PLAYERS\n%d / %d READY", minP, count, maxP)
+					end
+				end
+			end
+		end
+	end
+end
+
+local function launchPortalSquadToMatchServer(portalIdx: number)
+	local ps = portalStates[portalIdx]
+	if not ps or ps.launching then return end
+	local minP = GameConfig.MIN_PLAYERS_TO_START or 3
+	local squad: {Player} = {}
+	for _, p in ipairs(ps.players) do
+		if p and p.Parent and readyPlayers[p] and not teleportingOut[p] then
+			table.insert(squad, p)
+		end
+	end
+	if #squad < minP then
+		ps.timer = GameConfig.PORTAL_COUNTDOWN_TIME or 12
+		return
+	end
+
+	ps.launching = true
+	for _, p in ipairs(squad) do
+		teleportingOut[p] = true
+		PlaySFX:FireClient(p, "RareBell")
+		TeleportStatus:FireClient(p, {
+			active = true,
+			title = "LAUNCHING ISOLATED MATCH SERVER",
+			subtitle = string.format("Match Portal #%d  |  %d Players", portalIdx, #squad),
+		})
+	end
+	updateLobbyQueueVisuals()
+
+	-- Flush any unsaved cosmetic/role-pass purchases to DataStore BEFORE teleporting so Match Server reads fresh data!
+	local pendingSaves = 0
+	for _, p in ipairs(squad) do
+		if profileDirty[p] then
+			pendingSaves += 1
+			task.spawn(function()
+				pcall(saveProfile, p)
+				pendingSaves -= 1
+			end)
+		end
+	end
+	local saveDeadline = os.clock() + 3.0
+	while pendingSaves > 0 and os.clock() < saveDeadline do
+		task.wait(0.08)
+	end
+
+	local targetMatchPlaceId = (GameConfig.MATCH_PLACE_ID and GameConfig.MATCH_PLACE_ID > 0) and GameConfig.MATCH_PLACE_ID or game.PlaceId
+	local reservedServerId = HttpService:GenerateGUID(false)
+	local isOriginVip = (not RunService:IsStudio()) and (game.PrivateServerId ~= "" and game.PrivateServerOwnerId ~= 0)
+	local originVipId = isOriginVip and game.PrivateServerId or ""
+
+	local expectedIds = {}
+	for _, p in ipairs(squad) do
+		if p and p.Parent then
+			table.insert(expectedIds, p.UserId)
+		end
+	end
+	if matchManifestMap then
+		pcall(function()
+			matchManifestMap:SetAsync(reservedServerId, {
+				expectedIds = expectedIds,
+				expectedCount = #expectedIds,
+				originVipServerId = originVipId,
+				portalId = portalIdx,
+				createdAt = os.time(),
+			}, 180)
+		end)
+	end
+
+	local opts = Instance.new("TeleportOptions")
+	opts.ReservedServerId = reservedServerId
+	opts:SetTeleportData({
+		serverTarget = "MATCH",
+		expectedCount = #expectedIds,
+		portalId = portalIdx,
+		originVipServerId = originVipId,
+	})
+
+	local ok, _ = safeTeleportPlayers(targetMatchPlaceId, squad, opts)
+	if not ok then
+		for _, p in ipairs(squad) do
+			teleportingOut[p] = nil
+			if p and p.Parent then
+				TeleportStatus:FireClient(p, {active = false})
+			end
+		end
+		if RunService:IsStudio() then
+			-- In local Studio Playtest where cloud TeleportAsync is unavailable, seamlessly simulate the Match Server in-place!
+			for _, p in ipairs(squad) do
+				if p and p.Parent then
+					AdminAlert:FireClient(p, {
+						kind = "UPGRADE",
+						text = "⚡ Studio Local Fallback: Running Match Server simulation in Studio!",
+					})
+				end
+			end
+			studioFallbackSquad = squad
+		else
+			for _, p in ipairs(squad) do
+				if p and p.Parent then
+					AdminAlert:FireClient(p, {
+						kind = "INFO",
+						text = "Teleport busy — step back into the Match Portal to retry!",
+					})
+				end
+			end
+		end
+	else
+		-- Keep teleportingOut lock for 10s while Roblox transfers clients to the Reserved Match Server
+		task.delay(10, function()
+			for _, p in ipairs(squad) do
+				teleportingOut[p] = nil
+				if p and p.Parent then
+					TeleportStatus:FireClient(p, {active = false})
+				end
+			end
+		end)
+	end
+
+	table.clear(ps.players)
+	ps.timer = GameConfig.PORTAL_COUNTDOWN_TIME or 12
+	ps.launching = false
+	updateLobbyQueueVisuals()
+end
+
+local function refreshHubPortals(dt: number): boolean
+	if SERVER_MODE ~= "HUB" then return false end
+	local changed = false
+	local minP = GameConfig.MIN_PLAYERS_TO_START or 3
+	local maxP = GameConfig.MAX_ROUND_PLAYERS or 10
+	local defaultCd = GameConfig.PORTAL_COUNTDOWN_TIME or 12
+	local fullCd = GameConfig.PORTAL_FULL_COUNTDOWN or 3
+	local now = os.clock()
+
+	-- 1. Remove players who stepped out of their portal or disconnected
+	for pid, ps in pairs(portalStates) do
+		if not ps.launching then
+			local pCfg = (GameConfig.HUB_PORTALS and GameConfig.HUB_PORTALS[pid])
+			for i = #ps.players, 1, -1 do
+				local p = ps.players[i]
+				if (not p.Parent) or (not readyPlayers[p]) or teleportingOut[p] or (not pCfg) or (not isPlayerInsidePortalBox(p, pCfg)) then
+					table.remove(ps.players, i)
+					changed = true
+					if p and p.Parent and readyPlayers[p] and not teleportingOut[p] then
+						PlaySFX:FireClient(p, "UiClick")
+						AdminAlert:FireClient(p, {
+							kind = "INFO",
+							text = string.format("Left Match Portal #%d (%d/%d).", pid, #ps.players, maxP),
+						})
 					end
 				end
 			end
 		end
 	end
 
-	-- 2. Update 3D QueueZone glowing rim, walls & floor text
-	local qz = lobbyFolder:FindFirstChild("QueueZone")
-	if qz then
-		for _, child in qz:GetChildren() do
-			if child:IsA("BasePart") then
-				if string.sub(child.Name, 1, 7) == "ZoneRim" or string.sub(child.Name, 1, 8) == "ZoneWall" or child.Name == "CornerBeacon" then
-					child.Color = accentCol
+	-- 2. Add ready players standing inside any of the 3 Match Portals (keeping Roblox Party members together when room permits!)
+	for _, p in ipairs(Players:GetPlayers()) do
+		if readyPlayers[p] and not teleportingOut[p] and getPlayerPortalId(p) == 0 then
+			local standPid = findStandingPortalId(p)
+			if standPid > 0 then
+				local ps = portalStates[standPid]
+				if ps and not ps.launching then
+					if #ps.players < maxP then
+						table.insert(ps.players, p)
+						changed = true
+						PlaySFX:FireClient(p, "OreCollect")
+						local cnt = #ps.players
+						local joinMsg = (cnt < minP)
+							and string.format("✅ PORTAL #%d (%d/%d) — Need %d more to launch Match Server!", standPid, cnt, minP, minP - cnt)
+							or string.format("🚀 PORTAL #%d READY (%d/%d) — Teleporting in %ds!", standPid, cnt, maxP, math.max(1, math.ceil(ps.timer)))
+						AdminAlert:FireClient(p, {kind = "QUEUE", text = joinMsg})
+
+						-- Invite/notify same-server Party members which portal their party mate entered!
+						local partyId = getPlayerPartyIdSafe(p)
+						if partyId ~= "" then
+							local okParty, members = pcall(function()
+								return SocialService:GetPlayersByPartyId(partyId)
+							end)
+							if okParty and type(members) == "table" then
+								for _, mp in ipairs(members) do
+									if mp ~= p and mp.Parent and getPlayerPortalId(mp) == 0 then
+										AdminAlert:FireClient(mp, {
+											kind = "QUEUE",
+											text = string.format("👥 Party mate %s entered MATCH PORTAL #%d!", p.DisplayName or p.Name, standPid),
+										})
+									end
+								end
+							end
+						end
+					elseif (not lastQueueFullToast[p]) or (now - lastQueueFullToast[p]) >= 3.5 then
+						lastQueueFullToast[p] = now
+						PlaySFX:FireClient(p, "MetalClang")
+						AdminAlert:FireClient(p, {
+							kind = "INFO",
+							text = string.format("🚫 PORTAL #%d FULL (%d/%d)! Step into another Match Portal!", standPid, maxP, maxP),
+						})
+					end
 				end
 			end
 		end
-		local floorPad = qz:FindFirstChild("QueueFloor")
-		local fGui = floorPad and floorPad:FindFirstChild("QueueFloorGui")
-		local fSub = fGui and fGui:FindFirstChild("FloorSub", true)
-		if fSub and fSub:IsA("TextLabel") then
-			if not isIntermission then
-				fSub.Text = "MATCH IN PROGRESS\nWAIT FOR NEXT ROUND"
-			elseif isFull then
-				fSub.Text = string.format("QUEUE FULL (%d / %d)\nSTARTING IN %ds", count, maxP, math.max(1, math.ceil(phaseTimer)))
-			elseif hasEnough then
-				fSub.Text = string.format("STARTING IN %ds!\n%d / %d PLAYERS READY", math.max(1, math.ceil(phaseTimer)), count, maxP)
-			else
-				fSub.Text = string.format("NEED %d+ PLAYERS TO START\n%d / %d READY (MAX %d)", minP, count, minP, maxP)
-			end
-		end
-	end
-end
-
-local function refreshLobbyQueue(allowJoin: boolean): boolean
-	local changed = false
-	local maxP = GameConfig.MAX_ROUND_PLAYERS or 10
-	local now = os.clock()
-
-	-- 1. Remove anyone who left, is not ready, or stepped outside the Play Zone
-	for i = #queuedPlayers, 1, -1 do
-		local p = queuedPlayers[i]
-		if (not p.Parent) or (not readyPlayers[p]) or (not isPlayerInQueueZone(p)) then
-			table.remove(queuedPlayers, i)
-			changed = true
-			if p.Parent and allowJoin then
-				PlaySFX:FireClient(p, "UiClick")
-				AdminAlert:FireClient(p, {
-					kind = "INFO",
-					text = string.format("Left Next Round Queue (%d/%d).", #queuedPlayers, maxP),
-				})
-			end
-		end
 	end
 
-	-- 2. Add players currently standing inside the Play Zone (up to MAX_ROUND_PLAYERS = 10)
-	if allowJoin then
-		for _, p in ipairs(Players:GetPlayers()) do
-			if readyPlayers[p] and not isPlayerQueued(p) and isPlayerInQueueZone(p) then
-				if #queuedPlayers < maxP then
-					table.insert(queuedPlayers, p)
+	-- 3. Advance independent countdown timers & launch isolated Reserved Match Servers when ready!
+	for pid, ps in pairs(portalStates) do
+		if not ps.launching then
+			local cnt = #ps.players
+			if cnt < minP then
+				if ps.timer ~= defaultCd then
+					ps.timer = defaultCd
 					changed = true
-					PlaySFX:FireClient(p, "OreCollect")
-					local minP = GameConfig.MIN_PLAYERS_TO_START or 3
-					local joinMsg = (#queuedPlayers < minP)
-						and string.format("✅ JOINED QUEUE (%d/%d) — Need %d more to start!", #queuedPlayers, minP, minP - #queuedPlayers)
-						or string.format("✅ JOINED NEXT ROUND QUEUE (%d/%d)!", #queuedPlayers, maxP)
-					AdminAlert:FireClient(p, {
-						kind = "QUEUE",
-						text = joinMsg,
-					})
-				elseif (not lastQueueFullToast[p]) or (now - lastQueueFullToast[p]) >= 3.5 then
-					lastQueueFullToast[p] = now
-					PlaySFX:FireClient(p, "MetalClang")
-					AdminAlert:FireClient(p, {
-						kind = "INFO",
-						text = string.format("🚫 QUEUE FULL (%d/%d)! Wait for the next round.", maxP, maxP),
-					})
+				end
+			else
+				if cnt >= maxP and ps.timer > fullCd then
+					ps.timer = fullCd
+				end
+				local prevCeil = math.ceil(ps.timer)
+				ps.timer = math.max(0, ps.timer - dt)
+				if math.ceil(ps.timer) ~= prevCeil then
+					changed = true
+				end
+				if ps.timer <= 0 then
+					task.spawn(launchPortalSquadToMatchServer, pid)
 				end
 			end
 		end
 	end
 
 	return changed
+end
+
+local function countRematchVotes(): number
+	local n = 0
+	for p, v in pairs(rematchVoters) do
+		if v == true and p and p.Parent then
+			n += 1
+		end
+	end
+	return n
+end
+
+local function teleportPlayersToHub(targetPlayers: {Player})
+	local valid: {Player} = {}
+	for _, p in ipairs(targetPlayers) do
+		if p and p.Parent and not teleportingOut[p] then
+			teleportingOut[p] = true
+			table.insert(valid, p)
+		end
+	end
+	if #valid == 0 then return end
+
+	-- Ensure all earned coins/wins/purchases are durably flushed before returning to Hub!
+	local pending = 0
+	for _, p in ipairs(valid) do
+		if profileDirty[p] then
+			pending += 1
+			task.spawn(function()
+				pcall(saveProfile, p)
+				pending -= 1
+			end)
+		end
+	end
+	local deadline = os.clock() + 3.5
+	while pending > 0 and os.clock() < deadline do
+		task.wait(0.08)
+	end
+
+	for _, p in ipairs(valid) do
+		if p and p.Parent then
+			TeleportStatus:FireClient(p, {
+				active = true,
+				title = "RETURNING TO HUB LOBBY",
+				subtitle = "Connecting to Public Village Hub...",
+			})
+		end
+	end
+
+	local hubPlaceId = (GameConfig.HUB_PLACE_ID and GameConfig.HUB_PLACE_ID > 0) and GameConfig.HUB_PLACE_ID or game.PlaceId
+	local opts = Instance.new("TeleportOptions")
+	if matchOriginVipServerId ~= "" and not RunService:IsStudio() then
+		opts.VipServerId = matchOriginVipServerId
+	elseif #valid == 1 then
+		opts.ForcePublicServer = true
+	end
+
+	local ok, _ = safeTeleportPlayers(hubPlaceId, valid, opts)
+	if not ok and matchOriginVipServerId ~= "" then
+		-- Fallback to public Hub if origin VIP server closed
+		local pubOpts = Instance.new("TeleportOptions")
+		if #valid == 1 then
+			pubOpts.ForcePublicServer = true
+		end
+		ok, _ = safeTeleportPlayers(hubPlaceId, valid, pubOpts)
+	end
+
+	if not ok then
+		for _, p in ipairs(valid) do
+			teleportingOut[p] = nil
+			if p and p.Parent then
+				TeleportStatus:FireClient(p, {active = false})
+				if RunService:IsStudio() then
+					AdminAlert:FireClient(p, {kind = "INFO", text = "⚡ Studio: Returned to Hub mode!"})
+				end
+			end
+		end
+	end
 end
 
 local function broadcastGameState()
@@ -1101,11 +1526,26 @@ local function broadcastGameState()
 	table.sort(suspectList, function(a, b) return a.name < b.name end)
 
 	local shredPos = (currentPhase == "MINING") and VoxelMineService.GetShredderPosition() or nil
+	local portalsSummary = {}
+	for idx, pCfg in ipairs(GameConfig.HUB_PORTALS or {}) do
+		local pid = pCfg.Id or idx
+		local ps = portalStates[pid]
+		portalsSummary[idx] = {
+			id = pid,
+			count = ps and #ps.players or 0,
+			timer = ps and math.max(1, math.ceil(ps.timer)) or (GameConfig.PORTAL_COUNTDOWN_TIME or 12),
+			launching = ps and ps.launching or false,
+		}
+	end
+	local rematchCnt = countRematchVotes()
+	local effectiveMode = (SERVER_MODE == "HUB" and (currentPhase == "MINING" or currentPhase == "TRIAL")) and "STUDIO_MATCH" or SERVER_MODE
 
 	for _, p in ipairs(Players:GetPlayers()) do
 		local role = getPlayerRole(p)
 		local aid = playerToActorId[p]
 		local act = aid and actors[aid]
+		local myPid = (SERVER_MODE == "HUB") and getPlayerPortalId(p) or 0
+		local myPs = (myPid > 0) and portalStates[myPid] or nil
 
 		-- Shared Team Quotas are STRICTLY hidden from the Admin (and each team only sees its own quota!)
 		local isDigger = (role == "DIGGER")
@@ -1159,8 +1599,14 @@ local function broadcastGameState()
 			baitCooldown = math.max(0, math.ceil((lastBaitTime + GameConfig.BAIT_COOLDOWN) - os.clock())),
 			reportCooldown = lastReportTime[p] and math.max(0, math.ceil((lastReportTime[p] + (GameConfig.REPORT_COOLDOWN or 60)) - os.clock())) or 0,
 			rolePref = rolePrefs[p] or "AUTO",
-			inQueue = isPlayerQueued(p),
-			queueCount = #queuedPlayers,
+			serverMode = effectiveMode,
+			inQueue = (myPid > 0),
+			portalId = myPid,
+			queueCount = myPs and #myPs.players or 0,
+			portalTimer = myPs and math.max(1, math.ceil(myPs.timer)) or (GameConfig.PORTAL_COUNTDOWN_TIME or 12),
+			portalsSummary = portalsSummary,
+			rematchVotes = rematchCnt,
+			rematchVoted = (rematchVoters[p] == true),
 			minRoundPlayers = GameConfig.MIN_PLAYERS_TO_START or 3,
 			maxRoundPlayers = GameConfig.MAX_ROUND_PLAYERS or 10,
 		})
@@ -1957,8 +2403,8 @@ local function startRound(selectedPlayers: {Player}?, isDevForce: boolean?, devT
 	trialTriggered = false
 	trialSuspectId = nil
 
-	-- Gather ONLY queued players from the Lobby Play Zone (or all ready players when Dev Force-Start is triggered!)
-	local minP = isDevForce and 1 or (GameConfig.MIN_PLAYERS_TO_START or 3)
+	-- Gather participants (from Hub Portal / Match Server arrival pool, or Dev Force-Start!)
+	local minP = (isDevForce or SERVER_MODE == "MATCH") and 1 or (GameConfig.MIN_PLAYERS_TO_START or 3)
 	local maxP = GameConfig.MAX_ROUND_PLAYERS or 10
 	local pool = {}
 	local seenInPool: {[Player]: boolean} = {}
@@ -1969,7 +2415,7 @@ local function startRound(selectedPlayers: {Player}?, isDevForce: boolean?, devT
 			table.insert(pool, p)
 		end
 	end
-	if isDevForce then
+	if isDevForce or SERVER_MODE == "MATCH" then
 		if devTrigger and devTrigger.Parent and not seenInPool[devTrigger] and #pool < maxP then
 			seenInPool[devTrigger] = true
 			table.insert(pool, 1, devTrigger)
@@ -1988,8 +2434,12 @@ local function startRound(selectedPlayers: {Player}?, isDevForce: boolean?, devT
 		return false
 	end
 
-	-- Generate fresh voxel mine with Persistent Central Starting Platform, 2x2 Industrial Shredder & Mine Trader!
-	VoxelMineService.GenerateMine()
+	-- Generate fresh voxel mine (or reuse pre-generated mine on first boot of an isolated Match Server!)
+	if minePreGenerated then
+		minePreGenerated = false
+	else
+		VoxelMineService.GenerateMine()
+	end
 
 	local shredPrompt = VoxelMineService.GetShredderPrompt()
 	if shredPrompt then
@@ -2209,9 +2659,9 @@ local function startRound(selectedPlayers: {Player}?, isDevForce: boolean?, devT
 		end
 	end
 
-	-- Normal matches run exclusively with real players; ONLY spawn practice AI Bots when Dev Force-Start needs opponents on a <3 player server!
+	-- Normal matches run with real players; spawn fallback AI Bots only in Dev Force-Start or if a teleported player dropped mid-load leaving 0 cheaters!
 	BotMinerService.ClearBots()
-	if isDevForce and chosenHumanCheaterCount == 0 then
+	if (isDevForce or SERVER_MODE == "MATCH") and chosenHumanCheaterCount == 0 then
 		local botCount = (adminPlayer ~= nil) and math.max(2, 3 - (#pool - 1)) or 1
 		local spawnedBots = BotMinerService.SpawnBots(
 			botCount,
@@ -2308,7 +2758,8 @@ end
 
 local function endRound()
 	currentPhase = "ROUND_END"
-	phaseTimer = GameConfig.ROUND_END_TIME
+	phaseTimer = (SERVER_MODE == "MATCH") and (GameConfig.MATCH_RETURN_TIME or 12) or GameConfig.ROUND_END_TIME
+	table.clear(rematchVoters)
 	adminLivePos = nil
 	TrialUpdate:FireAllClients({active = false})
 	BotMinerService.ClearBots()
@@ -2324,7 +2775,10 @@ local function endRound()
 	roundBanner = ((roundWinner == "ADMIN_TEAM") and "ADMIN & DIGGERS WIN! " or "CHEATERS WIN! ")
 		.. roundWinReason .. " (" .. cheaterLabel .. cheaterNames .. ")"
 
-	-- Award end-of-round payouts & return ONLY match participants back to Lobby (AFK Lobby players stay undisturbed!)
+	local pendingEndSaves = 0
+	local safePlatformPos = (SERVER_MODE == "MATCH") and VoxelMineService.GetAdminSpawn() or GameConfig.LOBBY_SPAWN
+
+	-- Award end-of-round payouts & durably save before returning to Hub!
 	for _, p in ipairs(Players:GetPlayers()) do
 		local participated = (p == adminPlayer) or (playerToActorId[p] ~= nil)
 		if participated then
@@ -2359,9 +2813,14 @@ local function endRound()
 					AdminAlert:FireClient(p, {kind = "INFO", text = string.format("Round Complete! +%d Coins", lossReward)})
 				end
 				syncProfile(p)
-				markProfileDirtyAndSave(p)
+				profileDirty[p] = true
+				pendingEndSaves += 1
+				task.spawn(function()
+					pcall(saveProfile, p)
+					pendingEndSaves -= 1
+				end)
 			end
-			teleportPlayer(p, GameConfig.LOBBY_SPAWN + Vector3.new(math.random(-5, 5), 0, math.random(-5, 5)))
+			teleportPlayer(p, safePlatformPos + Vector3.new(math.random(-4, 4), 0, math.random(-4, 4)))
 			task.defer(function()
 				if p and p.Parent then
 					applyLobbyBackPickaxe(p)
@@ -2373,6 +2832,14 @@ local function endRound()
 	PlaySFX:FireAllClients("RareBell")
 	updateLobbyQueueVisuals()
 	broadcastGameState()
+
+	-- Wait briefly on Match Servers so DataStore rewards finish committing before any Return-to-Hub teleport!
+	if SERVER_MODE == "MATCH" and pendingEndSaves > 0 then
+		local saveWaitDeadline = os.clock() + 3.0
+		while pendingEndSaves > 0 and os.clock() < saveWaitDeadline do
+			task.wait(0.08)
+		end
+	end
 end
 
 -- ============================================================
@@ -3046,8 +3513,9 @@ ShopActionRequest.OnServerEvent:Connect(function(player, action, itemId)
 		local prod = GameConfig.ROBUX_PRODUCTS[productKey]
 		if not prod then return end
 		if prod.Kind == "ROLE" then
-			local inLobby = (currentPhase == "INTERMISSION" or currentPhase == "ROUND_END")
-				or (player ~= adminPlayer and playerToActorId[player] == nil)
+			local inLobby = (SERVER_MODE == "HUB")
+				and ((currentPhase == "INTERMISSION" or currentPhase == "ROUND_END")
+					or (player ~= adminPlayer and playerToActorId[player] == nil))
 			if not inLobby then
 				AdminAlert:FireClient(player, {
 					kind = "INFO",
@@ -3162,7 +3630,7 @@ ShopActionRequest.OnServerEvent:Connect(function(player, action, itemId)
 			openCosmeticCase("TribunalCase")
 
 		elseif cmd == "FORCE_START_AUTO" or cmd == "FORCE_START_ADMIN" or cmd == "FORCE_START_CHEATER" or cmd == "FORCE_START_DIGGER" then
-			if currentPhase ~= "INTERMISSION" then
+			if currentPhase ~= "INTERMISSION" and currentPhase ~= "MATCH_ARRIVAL" then
 				PlaySFX:FireClient(player, "MetalClang")
 				AdminAlert:FireClient(player, {kind = "INFO", text = "⚡ DEV: Round already running! Click END ROUND first."})
 				return
@@ -3381,6 +3849,30 @@ MarketplaceService.ProcessReceipt = function(receiptInfo)
 	return Enum.ProductPurchaseDecision.PurchaseGranted
 end
 
+-- Hub Return & Rematch Voting Remote (from Isolated Match Servers!)
+HubTeleportRequest.OnServerEvent:Connect(function(player, action)
+	if not player or not player.Parent then return end
+	local actStr = tostring(action or "")
+	if actStr == "RETURN_HUB" then
+		if SERVER_MODE == "MATCH" then
+			local role = getPlayerRole(player)
+			if currentPhase == "ROUND_END" or currentPhase == "MATCH_ARRIVAL" or role == "SPECTATOR" then
+				PlaySFX:FireClient(player, "UiClick")
+				teleportPlayersToHub({player})
+			end
+		elseif RunService:IsStudio() and currentPhase == "ROUND_END" then
+			phaseTimer = 0
+			PlaySFX:FireClient(player, "UiClick")
+		end
+	elseif actStr == "VOTE_REMATCH" then
+		if SERVER_MODE == "MATCH" and currentPhase == "ROUND_END" then
+			rematchVoters[player] = not rematchVoters[player]
+			PlaySFX:FireClient(player, "UiClick")
+			broadcastGameState()
+		end
+	end
+end)
+
 -- Role selection is disabled: roles are assigned purely randomly at round start (1 Admin, 1 Cheater, rest Diggers)
 RolePrefRequest.OnServerEvent:Connect(function(_player, _pref)
 	-- Intentionally ignored
@@ -3397,11 +3889,30 @@ end
 -- PLAYER CONNECTION (Modern Player.Presence check!)
 -- ============================================================
 local function onPlayerConnected(player: Player)
+	-- Inspect TeleportData on arrival (handles Studio multi-server TeleportAsync tests & VIP return routing!)
+	local okJd, joinData = pcall(function()
+		return player:GetJoinData()
+	end)
+	local td = (okJd and type(joinData) == "table" and type(joinData.TeleportData) == "table") and joinData.TeleportData or nil
+	if td then
+		if type(td.originVipServerId) == "string" and td.originVipServerId ~= "" and matchOriginVipServerId == "" then
+			matchOriginVipServerId = td.originVipServerId
+		end
+		if type(td.expectedCount) == "number" and td.expectedCount > 0 and matchExpectedSquadCount == 0 then
+			matchExpectedSquadCount = math.clamp(math.floor(td.expectedCount), 1, GameConfig.MAX_ROUND_PLAYERS or 10)
+		end
+		if RunService:IsStudio() and td.serverTarget == "MATCH" and SERVER_MODE == "HUB" then
+			SERVER_MODE = "MATCH"
+			ToonyVisualsService.PrepareMatchServerWorld()
+		end
+	end
+
 	readyPlayers[player] = true
 	loadProfile(player)
 	if player.Character then
 		applyCosmeticTrail(player)
 	end
+	TeleportStatus:FireClient(player, {active = false})
 	broadcastGameState()
 end
 
@@ -3532,8 +4043,16 @@ local function onPlayerAdded(player: Player)
 		task.spawn(function()
 			enforceBlockyCharacter(player, char)
 			applyCosmeticTrail(player)
-			if currentPhase == "INTERMISSION" or currentPhase == "ROUND_END" then
-				teleportPlayer(player, GameConfig.LOBBY_SPAWN)
+			if SERVER_MODE == "HUB" then
+				if currentPhase == "INTERMISSION" or currentPhase == "ROUND_END" or (player ~= adminPlayer and playerToActorId[player] == nil) then
+					teleportPlayer(player, GameConfig.LOBBY_SPAWN)
+				end
+			else
+				if currentPhase == "MATCH_ARRIVAL" or currentPhase == "ROUND_END" then
+					teleportPlayer(player, VoxelMineService.GetAdminSpawn() + Vector3.new(math.random(-4, 4), 0, math.random(-4, 4)))
+				elseif (currentPhase == "MINING" or currentPhase == "TRIAL") and (player ~= adminPlayer and playerToActorId[player] == nil) then
+					teleportPlayer(player, GameConfig.COURT_JURY_POS)
+				end
 			end
 		end)
 	end
@@ -3579,6 +4098,15 @@ Players.PlayerRemoving:Connect(function(player)
 	rolePrefs[player] = nil
 	paidRandomRestricted[player] = nil
 	lastQueueFullToast[player] = nil
+	teleportingOut[player] = nil
+	rematchVoters[player] = nil
+	for _, ps in pairs(portalStates) do
+		for i = #ps.players, 1, -1 do
+			if ps.players[i] == player then
+				table.remove(ps.players, i)
+			end
+		end
+	end
 	for i = #queuedPlayers, 1, -1 do
 		if queuedPlayers[i] == player then
 			table.remove(queuedPlayers, i)
@@ -3647,15 +4175,27 @@ local function enforceMapBounds()
 		local hrp = char and char:FindFirstChild("HumanoidRootPart")
 		if hrp and hrp:IsA("BasePart") then
 			local pos = hrp.Position
-			if currentPhase == "INTERMISSION" or currentPhase == "ROUND_END" then
-				if pos.Y < 32 or math.abs(pos.X) > 58 or math.abs(pos.Z) > 58 then
-					teleportPlayer(p, GameConfig.LOBBY_SPAWN)
+			if currentPhase == "INTERMISSION" or currentPhase == "ROUND_END" or currentPhase == "MATCH_ARRIVAL" then
+				if SERVER_MODE == "HUB" then
+					if pos.Y < 32 or math.abs(pos.X) > 58 or math.abs(pos.Z) > 58 then
+						teleportPlayer(p, GameConfig.LOBBY_SPAWN)
+					end
+				else
+					if pos.X < minMine.X or pos.X > maxMine.X or pos.Y < minMine.Y or pos.Y > maxMine.Y or pos.Z < minMine.Z or pos.Z > maxMine.Z then
+						teleportPlayer(p, VoxelMineService.GetAdminSpawn())
+					end
 				end
 			elseif currentPhase == "MINING" then
 				local role = getPlayerRole(p)
 				if role == "SPECTATOR" or role == "LOBBY" then
-					if pos.Y < 32 or math.abs(pos.X) > 58 or math.abs(pos.Z) > 58 then
-						teleportPlayer(p, GameConfig.LOBBY_SPAWN)
+					if SERVER_MODE == "HUB" then
+						if pos.Y < 32 or math.abs(pos.X) > 58 or math.abs(pos.Z) > 58 then
+							teleportPlayer(p, GameConfig.LOBBY_SPAWN)
+						end
+					else
+						if math.abs(pos.X - courtC.X) > 42 or math.abs(pos.Z - courtC.Z) > 42 or pos.Y < (courtC.Y - 24) then
+							teleportPlayer(p, GameConfig.COURT_JURY_POS, GameConfig.COURT_SUSPECT_POS)
+						end
 					end
 				else
 					local checkPos = (role == "ADMIN" and adminLivePos) or pos
@@ -3679,107 +4219,263 @@ local function enforceMapBounds()
 end
 
 -- ============================================================
--- MAIN GAME LOOP
+-- MAIN SERVER LOOP (VARIANT B: DEDICATED MULTI-PORTAL HUB + ISOLATED RESERVED MATCH SERVERS!)
 -- ============================================================
-task.spawn(function()
-	while true do
-		-- 1. INTERMISSION (Wait for >= MIN_PLAYERS_TO_START = 3 players inside the Lobby Queue Zone, OR Dev Force-Start!)
-		currentPhase = "INTERMISSION"
-		phaseTimer = GameConfig.INTERMISSION_TIME
-		devForceStartPending = false
-		table.clear(queuedPlayers)
-		for _, p in ipairs(Players:GetPlayers()) do
-			applyLobbyBackPickaxe(p)
-		end
-		local minP = GameConfig.MIN_PLAYERS_TO_START or 3
-		local maxP = GameConfig.MAX_ROUND_PLAYERS or 10
-		roundBanner = string.format("Step into the GREEN PLAY ZONE! Need at least %d players (0/%d)", minP, minP)
-		updateLobbyQueueVisuals()
-		broadcastGameState()
-
-		local lastShownSec = -1
-		while true do
-			task.wait(0.25)
-			enforceMapBounds()
-			local changed = refreshLobbyQueue(true)
-			local qCount = #queuedPlayers
-
-			if qCount < minP then
-				if phaseTimer ~= GameConfig.INTERMISSION_TIME then
-					phaseTimer = GameConfig.INTERMISSION_TIME
-					changed = true
+local function runActiveMatchLoop()
+	local syncAccum = 0
+	while currentPhase == "MINING" or currentPhase == "TRIAL" do
+		task.wait(0.25)
+		if currentPhase == "MINING" then
+			phaseTimer -= 0.25
+			syncAccum += 0.25
+			if syncAccum >= 0.45 then
+				syncAccum = 0
+				enforceMapBounds()
+				syncAdminTelemetryAndXRay()
+				if SERVER_MODE == "HUB" then
+					updateLobbyQueueVisuals()
 				end
-				if qCount == 0 then
-					roundBanner = string.format("Step into the GREEN PLAY ZONE! Need at least %d players (0/%d)", minP, minP)
-				else
-					roundBanner = string.format("Waiting for players in GREEN PLAY ZONE: %d/%d (need %d more!)", qCount, minP, minP - qCount)
-				end
-			else
-				phaseTimer -= 0.25
-				roundBanner = string.format("NEXT ROUND IN %ds! (%d/%d in Play Zone)", math.max(1, math.ceil(phaseTimer)), qCount, maxP)
-			end
-
-			local curSec = math.ceil(phaseTimer)
-			if changed or curSec ~= lastShownSec then
-				lastShownSec = curSec
-				updateLobbyQueueVisuals()
 				broadcastGameState()
 			end
-
-			if devForceStartPending or (qCount >= minP and phaseTimer <= 0) then
+			if phaseTimer <= 0 or roundWinner ~= nil then
+				break
+			end
+		else
+			enforceMapBounds()
+			if roundWinner ~= nil and trialFinished then
 				break
 			end
 		end
+	end
+end
 
-		-- 2. MINING PHASE (Queued Play Zone players, or Dev Force-Start override!)
-		local wasDevForce = devForceStartPending
-		local forcePlayer = devForceTriggerPlayer
-		local forceRole = devForceStartRole
-		devForceStartPending = false
-		devForceTriggerPlayer = nil
-		devForceStartRole = "AUTO"
+task.spawn(function()
+	while true do
+		if SERVER_MODE == "HUB" then
+			-- ============================================================
+			-- MODE A: 30-PLAYER HUB LOBBY SERVER (3 INDEPENDENT MATCH PORTALS -> TELEPORTASYNC!)
+			-- ============================================================
+			currentPhase = "INTERMISSION"
+			phaseTimer = GameConfig.PORTAL_COUNTDOWN_TIME or 12
+			devForceStartPending = false
+			studioFallbackSquad = nil
+			for _, p in ipairs(Players:GetPlayers()) do
+				applyLobbyBackPickaxe(p)
+			end
+			local minP = GameConfig.MIN_PLAYERS_TO_START or 3
+			roundBanner = string.format("HUB LOBBY — Step into any MATCH PORTAL (#1 - #3) to launch an isolated match! (Min %d)", minP)
+			updateLobbyQueueVisuals()
+			broadcastGameState()
 
-		table.clear(lastXRayScanPos)
-		table.clear(lastXRayScanTime)
-		local roundPool = table.clone(queuedPlayers)
-		local started = startRound(roundPool, wasDevForce, forcePlayer, forceRole)
-		if not started then
-			continue
-		end
+			local syncTick = 0
+			while SERVER_MODE == "HUB" do
+				task.wait(0.25)
+				enforceMapBounds()
+				local changed = refreshHubPortals(0.25)
+				syncTick += 1
 
-		local syncAccum = 0
-		while currentPhase == "MINING" or currentPhase == "TRIAL" do
-			task.wait(0.25)
-			if currentPhase == "MINING" then
-				phaseTimer -= 0.25
-				syncAccum += 0.25
-				if syncAccum >= 0.45 then
-					syncAccum = 0
-					enforceMapBounds()
-					syncAdminTelemetryAndXRay()
+				-- Compute dynamic Hub banner summarizing active portals
+				local activePortals = 0
+				local bestCount = 0
+				local bestTimer = GameConfig.PORTAL_COUNTDOWN_TIME or 12
+				local bestPid = 1
+				for idx, pCfg in ipairs(GameConfig.HUB_PORTALS or {}) do
+					local pid = pCfg.Id or idx
+					local ps = portalStates[pid]
+					if ps and #ps.players > 0 then
+						activePortals += 1
+						if #ps.players > bestCount then
+							bestCount = #ps.players
+							bestTimer = math.max(1, math.ceil(ps.timer))
+							bestPid = pid
+						end
+					end
+				end
+				if bestCount >= minP then
+					roundBanner = string.format("PORTAL #%d LAUNCHING MATCH SERVER IN %ds! (%d/%d Ready)", bestPid, bestTimer, bestCount, GameConfig.MAX_ROUND_PLAYERS or 10)
+					phaseTimer = bestTimer
+				elseif bestCount > 0 then
+					roundBanner = string.format("PORTAL #%d WAITING FOR PLAYERS (%d/%d — Need %d more!)", bestPid, bestCount, minP, minP - bestCount)
+					phaseTimer = GameConfig.PORTAL_COUNTDOWN_TIME or 12
+				else
+					roundBanner = string.format("HUB LOBBY — Step into MATCH PORTAL #1, #2 or #3 to start a match! (Min %d)", minP)
+					phaseTimer = GameConfig.PORTAL_COUNTDOWN_TIME or 12
+				end
+
+				if changed or syncTick >= 3 then
+					syncTick = 0
 					updateLobbyQueueVisuals()
 					broadcastGameState()
 				end
-				if phaseTimer <= 0 or roundWinner ~= nil then
-					break
-				end
-			else
-				enforceMapBounds()
-				-- Wait until runTrialPhase completes its verdict & closes Courtroom UI
-				if roundWinner ~= nil and trialFinished then
+
+				if devForceStartPending or studioFallbackSquad ~= nil then
 					break
 				end
 			end
-		end
 
-		-- 3. ROUND END
-		endRound()
-		while phaseTimer > 0 do
-			task.wait(1)
-			phaseTimer -= 1
-			enforceMapBounds()
-			updateLobbyQueueVisuals()
-			broadcastGameState()
+			if SERVER_MODE == "HUB" and (devForceStartPending or studioFallbackSquad ~= nil) then
+				-- Studio Dev Cheat Panel Force-Start (or Studio local fallback when TeleportAsync isn't available locally)
+				local wasDevForce = devForceStartPending
+				local forcePlayer = devForceTriggerPlayer
+				local forceRole = devForceStartRole
+				local squadPool = studioFallbackSquad or {}
+				devForceStartPending = false
+				devForceTriggerPlayer = nil
+				devForceStartRole = "AUTO"
+				studioFallbackSquad = nil
+
+				table.clear(lastXRayScanPos)
+				table.clear(lastXRayScanTime)
+				local started = startRound(squadPool, wasDevForce, forcePlayer, forceRole)
+				if started then
+					runActiveMatchLoop()
+					endRound()
+					while phaseTimer > 0 and SERVER_MODE == "HUB" do
+						task.wait(1)
+						phaseTimer -= 1
+						enforceMapBounds()
+						broadcastGameState()
+					end
+				end
+			end
+
+		else
+			-- ============================================================
+			-- MODE B: ISOLATED RESERVED MATCH SERVER (DEDICATED MINE + COURTROOM -> RETURN TO HUB!)
+			-- ============================================================
+			ToonyVisualsService.PrepareMatchServerWorld()
+			if not minePreGenerated then
+				VoxelMineService.GenerateMine()
+				minePreGenerated = true
+			end
+
+			-- Look up expected squad manifest from MemoryStore (if created by Hub Portal)
+			if matchManifestMap and game.PrivateServerId ~= "" and matchExpectedSquadCount == 0 then
+				local okM, manifest = pcall(function()
+					return matchManifestMap:GetAsync(game.PrivateServerId)
+				end)
+				if okM and type(manifest) == "table" then
+					if type(manifest.expectedCount) == "number" and manifest.expectedCount > 0 then
+						matchExpectedSquadCount = math.clamp(math.floor(manifest.expectedCount), 1, GameConfig.MAX_ROUND_PLAYERS or 10)
+					end
+					if type(manifest.originVipServerId) == "string" and manifest.originVipServerId ~= "" then
+						matchOriginVipServerId = manifest.originVipServerId
+					end
+				end
+			end
+
+			-- 1. MATCH_ARRIVAL: Wait for teleported squad members to connect & load DataStore profiles!
+			currentPhase = "MATCH_ARRIVAL"
+			local arrivalTimeout = GameConfig.MATCH_ARRIVAL_TIMEOUT or 15
+			phaseTimer = arrivalTimeout
+			local minP = GameConfig.MIN_PLAYERS_TO_START or 3
+			local arrivalStart = os.clock()
+			local allArrivedSince: number? = nil
+
+			while phaseTimer > 0 do
+				local readyList: {Player} = {}
+				for _, p in ipairs(Players:GetPlayers()) do
+					if p.Parent and readyPlayers[p] then
+						table.insert(readyList, p)
+					end
+				end
+				local targetCnt = (matchExpectedSquadCount > 0) and matchExpectedSquadCount or math.max(minP, #readyList)
+				roundBanner = string.format("ISOLATED MATCH SERVER — Waiting for squad (%d/%d connected)...", #readyList, targetCnt)
+				enforceMapBounds()
+				broadcastGameState()
+
+				if #readyList >= targetCnt and #readyList >= 1 and (os.clock() - arrivalStart) >= 1.5 then
+					if not allArrivedSince then
+						allArrivedSince = os.clock()
+					elseif (os.clock() - allArrivedSince) >= 1.0 then
+						break
+					end
+				else
+					allArrivedSince = nil
+				end
+
+				if devForceStartPending then
+					break
+				end
+
+				task.wait(0.35)
+				phaseTimer = math.max(0, arrivalTimeout - (os.clock() - arrivalStart))
+			end
+
+			-- Wait if server is still completely empty (e.g. cold boot before first packet)
+			while #Players:GetPlayers() == 0 do
+				task.wait(0.5)
+			end
+
+			local arrivedPool: {Player} = {}
+			for _, p in ipairs(Players:GetPlayers()) do
+				if p.Parent and readyPlayers[p] then
+					table.insert(arrivedPool, p)
+				end
+			end
+			if #arrivedPool == 0 then
+				task.wait(0.5)
+				continue
+			end
+
+			local wasDevForce = devForceStartPending
+			local forcePlayer = devForceTriggerPlayer
+			local forceRole = devForceStartRole
+			devForceStartPending = false
+			devForceTriggerPlayer = nil
+			devForceStartRole = "AUTO"
+
+			table.clear(lastXRayScanPos)
+			table.clear(lastXRayScanTime)
+
+			-- 2. MINING & COURTROOM TRIAL
+			local started = startRound(arrivedPool, wasDevForce, forcePlayer, forceRole)
+			if not started then
+				task.wait(1)
+				continue
+			end
+
+			runActiveMatchLoop()
+
+			-- 3. ROUND END -> SAVE REWARDS -> INSTANT REMATCH OR TELEPORT BACK TO HUB LOBBY!
+			endRound()
+			local launchRematch = false
+			while phaseTimer > 0 do
+				task.wait(0.5)
+				phaseTimer = math.max(0, phaseTimer - 0.5)
+				enforceMapBounds()
+
+				local activePlayers = Players:GetPlayers()
+				local rVotes = countRematchVotes()
+				if #activePlayers >= minP and rVotes >= #activePlayers then
+					launchRematch = true
+					break
+				end
+				broadcastGameState()
+			end
+
+			if not launchRematch then
+				local rVotes = countRematchVotes()
+				if rVotes >= minP then
+					launchRematch = true
+				end
+			end
+
+			if launchRematch then
+				-- Keep rematch voters for an instant fresh round, and send non-voters back to Hub if they wish!
+				roundBanner = "REMATCH APPROVED! Generating new procedural mineshaft..."
+				broadcastGameState()
+				matchExpectedSquadCount = #Players:GetPlayers()
+				task.wait(1.0)
+			else
+				local remainingPlayers = Players:GetPlayers()
+				if #remainingPlayers > 0 then
+					roundBanner = "RETURNING SQUAD TO HUB LOBBY..."
+					broadcastGameState()
+					teleportPlayersToHub(remainingPlayers)
+				end
+				task.wait(4.0)
+			end
 		end
 	end
 end)

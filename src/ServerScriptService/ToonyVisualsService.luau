@@ -12,7 +12,7 @@ local GameConfig = require(ReplicatedStorage.Modules:WaitForChild("GameConfig"))
 
 local ToonyVisualsService = {}
 
-local LOBBY_VERSION = 7
+local LOBBY_VERSION = 8
 local COURTROOM_VERSION = 2
 local TEX = GameConfig.TOONY_TEXTURES
 
@@ -653,108 +653,237 @@ function ToonyVisualsService.BuildVillagerNPC(parent: Instance, baseCF: CFrame, 
 	return npc
 end
 
-local function refitQueueModels(queueBoard: Model?, queueZone: Model?, plazaTopY: number)
-	-- 1. Refit QueueBoard cleanly above NorthPath (plazaTopY = 37.22) with zero corner overlaps and matte SmoothPlastic trims
-	if queueBoard then
-		local cz = -22.68
-		local legZ = -23.00
-		local screenCY = plazaTopY + 8.73 -- 45.95
-		local partSpecs: {[string]: {sz: Vector3, pos: Vector3, mat: Enum.Material, col: Color3}} = {
-			FootR        = {sz = Vector3.new(1.80, 0.48, 1.90),  pos = Vector3.new(-6.80, plazaTopY + 0.26, legZ), mat = Enum.Material.Cobblestone,   col = COL.StoneDark},
-			FootL        = {sz = Vector3.new(1.80, 0.48, 1.90),  pos = Vector3.new( 6.80, plazaTopY + 0.26, legZ), mat = Enum.Material.Cobblestone,   col = COL.StoneDark},
-			LegR         = {sz = Vector3.new(1.05, 2.32, 1.05),  pos = Vector3.new(-6.80, plazaTopY + 1.68, legZ), mat = Enum.Material.Metal,         col = COL.Deepslate},
-			LegL         = {sz = Vector3.new(1.05, 2.32, 1.05),  pos = Vector3.new( 6.80, plazaTopY + 1.68, legZ), mat = Enum.Material.Metal,         col = COL.Deepslate},
-			BoardTrimBot = {sz = Vector3.new(18.28, 0.34, 1.02), pos = Vector3.new( 0.00, screenCY - 5.70, cz),    mat = Enum.Material.SmoothPlastic, col = COL.Emerald},
-			BoardTrimTop = {sz = Vector3.new(18.28, 0.34, 1.02), pos = Vector3.new( 0.00, screenCY + 5.70, cz),    mat = Enum.Material.SmoothPlastic, col = COL.Emerald},
-			BoardTrimR   = {sz = Vector3.new(0.34, 11.02, 1.02), pos = Vector3.new(-8.97, screenCY, cz),           mat = Enum.Material.SmoothPlastic, col = COL.Emerald},
-			BoardTrimL   = {sz = Vector3.new(0.34, 11.02, 1.02), pos = Vector3.new( 8.97, screenCY, cz),           mat = Enum.Material.SmoothPlastic, col = COL.Emerald},
-			ScreenBody   = {sz = Vector3.new(17.56, 11.02, 0.90),pos = Vector3.new( 0.00, screenCY, cz),           mat = Enum.Material.SmoothPlastic, col = COL.Obsidian},
-		}
-		for name, sp in pairs(partSpecs) do
-			local p = queueBoard:FindFirstChild(name)
-			if p and p:IsA("BasePart") then
-				p.Size = sp.sz
-				if name == "ScreenBody" then
-					p.CFrame = CFrame.new(sp.pos) * CFrame.Angles(0, math.rad(180), 0)
-				else
-					p.CFrame = CFrame.new(sp.pos)
-				end
-				p.Material = sp.mat
-				p.Color = sp.col
+local function buildHubMatchPortals(lobby: Instance, plazaTopY: number)
+	local portalsFolder = Instance.new("Folder")
+	portalsFolder.Name = "HubPortals"
+	portalsFolder.Parent = lobby
+
+	local portalConfigs = GameConfig.HUB_PORTALS or {}
+	for _, pCfg in ipairs(portalConfigs) do
+		local pModel = Instance.new("Model")
+		pModel.Name = "Portal_" .. tostring(pCfg.Id)
+		pModel.Parent = portalsFolder
+
+		local accent = pCfg.Accent or COL.Emerald
+		local cx = pCfg.Center.X
+		local cz = pCfg.Center.Z
+		local baseY = plazaTopY + 0.02
+
+		-- 1. Walk-On Match Portal Pad (10.2 x 10.2 studs, zero corner overlap!)
+		local qz = Instance.new("Model")
+		qz.Name = "QueueZone"
+		qz.Parent = pModel
+
+		local floorPad = mkPart(qz, "QueueFloor", Vector3.new(9.64, 0.20, 9.64), CFrame.new(cx, baseY + 0.10, cz) * CFrame.Angles(0, math.rad(-90), 0), Color3.fromRGB(22, 42, 44), Enum.Material.SmoothPlastic, true)
+		floorPad.Transparency = 0.06
+
+		local fGui = Instance.new("SurfaceGui")
+		fGui.Name = "QueueFloorGui"
+		fGui.Face = Enum.NormalId.Top
+		fGui.SizingMode = Enum.SurfaceGuiSizingMode.FixedSize
+		fGui.CanvasSize = Vector2.new(420, 420)
+		fGui.LightInfluence = 0
+		fGui.Parent = floorPad
+
+		local fRoot = Instance.new("Frame")
+		fRoot.Name = "Frame"
+		fRoot.Size = UDim2.fromScale(1, 1)
+		fRoot.BackgroundTransparency = 1
+		fRoot.Parent = fGui
+
+		local fTitle = Instance.new("TextLabel")
+		fTitle.Name = "FloorTitle"
+		fTitle.Size = UDim2.new(0.92, 0, 0.24, 0)
+		fTitle.Position = UDim2.new(0.04, 0, 0.18, 0)
+		fTitle.BackgroundTransparency = 1
+		fTitle.Font = Enum.Font.Arcade
+		fTitle.Text = pCfg.Title or ("MATCH PORTAL #" .. tostring(pCfg.Id))
+		fTitle.TextColor3 = accent
+		fTitle.TextScaled = true
+		fTitle.Parent = fRoot
+
+		local fSub = Instance.new("TextLabel")
+		fSub.Name = "FloorSub"
+		fSub.Size = UDim2.new(0.92, 0, 0.36, 0)
+		fSub.Position = UDim2.new(0.04, 0, 0.48, 0)
+		fSub.BackgroundTransparency = 1
+		fSub.Font = Enum.Font.Arcade
+		fSub.Text = "NEED 3+ PLAYERS\n0 / 10 READY"
+		fSub.TextColor3 = Color3.fromRGB(238, 244, 255)
+		fSub.TextScaled = true
+		fSub.Parent = fRoot
+
+		local halfSpan = 5.00
+		for _, sx in ipairs({-1, 1}) do
+			for _, sz in ipairs({-1, 1}) do
+				mkPart(qz, "CornerPost",   Vector3.new(0.68, 2.90, 0.68), CFrame.new(cx + sx * halfSpan, baseY + 1.45, cz + sz * halfSpan), Color3.fromRGB(44, 50, 62), Enum.Material.Metal, true)
+				mkPart(qz, "CornerBeacon", Vector3.new(0.80, 0.50, 0.80), CFrame.new(cx + sx * halfSpan, baseY + 3.17, cz + sz * halfSpan), accent, Enum.Material.SmoothPlastic, true)
 			end
 		end
-	end
+		mkPart(qz, "ZoneRimN",  Vector3.new(9.24, 0.30, 0.38), CFrame.new(cx, baseY + 0.15, cz - halfSpan), accent, Enum.Material.SmoothPlastic, true)
+		mkPart(qz, "ZoneRimS",  Vector3.new(9.24, 0.30, 0.38), CFrame.new(cx, baseY + 0.15, cz + halfSpan), accent, Enum.Material.SmoothPlastic, true)
+		mkPart(qz, "ZoneRimW",  Vector3.new(0.38, 0.30, 9.24), CFrame.new(cx - halfSpan, baseY + 0.15, cz), accent, Enum.Material.SmoothPlastic, true)
+		mkPart(qz, "ZoneRimE",  Vector3.new(0.38, 0.30, 9.24), CFrame.new(cx + halfSpan, baseY + 0.15, cz), accent, Enum.Material.SmoothPlastic, true)
 
-	-- 2. Refit QueueZone cleanly onto CentralPlaza (plazaTopY = 37.22) with zero corner overlaps and matte SmoothPlastic accents
-	if queueZone then
-		local qzCenterZ = 2.00
-		local baseY = plazaTopY + 0.02 -- 37.24
-		for _, d in ipairs(queueZone:GetChildren()) do
-			if d:IsA("BasePart") then
-				local sx = (d.Position.X >= 0) and 1 or -1
-				local sz = (d.Position.Z >= qzCenterZ) and 1 or -1
-				if d.Name == "QueueFloor" then
-					d.Size = Vector3.new(13.00, 0.20, 13.00)
-					d.CFrame = CFrame.new(0, baseY + 0.10, qzCenterZ) * CFrame.Angles(0, math.rad(-90), 0)
-					d.Material = Enum.Material.SmoothPlastic
-					d.Color = Color3.fromRGB(26, 62, 44)
-					d.Transparency = 0.08
-				elseif d.Name == "CornerPost" then
-					d.Size = Vector3.new(0.76, 3.20, 0.76)
-					d.CFrame = CFrame.new(sx * 7.00, baseY + 1.60, qzCenterZ + sz * 7.00)
-					d.Material = Enum.Material.Metal
-					d.Color = Color3.fromRGB(44, 50, 62)
-				elseif d.Name == "CornerBeacon" then
-					d.Size = Vector3.new(0.86, 0.56, 0.86)
-					d.CFrame = CFrame.new(sx * 7.00, baseY + 3.50, qzCenterZ + sz * 7.00)
-					d.Material = Enum.Material.SmoothPlastic
-					d.Color = COL.Emerald
-				elseif d.Name == "ZoneRimN" then
-					d.Size = Vector3.new(13.16, 0.32, 0.44)
-					d.CFrame = CFrame.new(0, baseY + 0.16, qzCenterZ - 7.00)
-					d.Material = Enum.Material.SmoothPlastic
-					d.Color = COL.Emerald
-				elseif d.Name == "ZoneRimS" then
-					d.Size = Vector3.new(13.16, 0.32, 0.44)
-					d.CFrame = CFrame.new(0, baseY + 0.16, qzCenterZ + 7.00)
-					d.Material = Enum.Material.SmoothPlastic
-					d.Color = COL.Emerald
-				elseif d.Name == "ZoneRimW" then
-					d.Size = Vector3.new(0.44, 0.32, 13.16)
-					d.CFrame = CFrame.new(-7.00, baseY + 0.16, qzCenterZ)
-					d.Material = Enum.Material.SmoothPlastic
-					d.Color = COL.Emerald
-				elseif d.Name == "ZoneRimE" then
-					d.Size = Vector3.new(0.44, 0.32, 13.16)
-					d.CFrame = CFrame.new( 7.00, baseY + 0.16, qzCenterZ)
-					d.Material = Enum.Material.SmoothPlastic
-					d.Color = COL.Emerald
-				elseif d.Name == "ZoneWallN" then
-					d.Size = Vector3.new(13.16, 2.84, 0.10)
-					d.CFrame = CFrame.new(0, baseY + 1.76, qzCenterZ - 7.00)
-					d.Material = Enum.Material.SmoothPlastic
-					d.Color = COL.Emerald
-					d.Transparency = 0.88
-				elseif d.Name == "ZoneWallS" then
-					d.Size = Vector3.new(13.16, 2.84, 0.10)
-					d.CFrame = CFrame.new(0, baseY + 1.76, qzCenterZ + 7.00)
-					d.Material = Enum.Material.SmoothPlastic
-					d.Color = COL.Emerald
-					d.Transparency = 0.88
-				elseif d.Name == "ZoneWallW" then
-					d.Size = Vector3.new(0.10, 2.84, 13.16)
-					d.CFrame = CFrame.new(-7.00, baseY + 1.76, qzCenterZ)
-					d.Material = Enum.Material.SmoothPlastic
-					d.Color = COL.Emerald
-					d.Transparency = 0.88
-				elseif d.Name == "ZoneWallE" then
-					d.Size = Vector3.new(0.10, 2.84, 13.16)
-					d.CFrame = CFrame.new( 7.00, baseY + 1.76, qzCenterZ)
-					d.Material = Enum.Material.SmoothPlastic
-					d.Color = COL.Emerald
-					d.Transparency = 0.88
-				end
-			end
+		local wN = mkPart(qz, "ZoneWallN", Vector3.new(9.24, 2.40, 0.08), CFrame.new(cx, baseY + 1.54, cz - halfSpan), accent, Enum.Material.SmoothPlastic, false)
+		local wS = mkPart(qz, "ZoneWallS", Vector3.new(9.24, 2.40, 0.08), CFrame.new(cx, baseY + 1.54, cz + halfSpan), accent, Enum.Material.SmoothPlastic, false)
+		local wW = mkPart(qz, "ZoneWallW", Vector3.new(0.08, 2.40, 9.24), CFrame.new(cx - halfSpan, baseY + 1.54, cz), accent, Enum.Material.SmoothPlastic, false)
+		local wE = mkPart(qz, "ZoneWallE", Vector3.new(0.08, 2.40, 9.24), CFrame.new(cx + halfSpan, baseY + 1.54, cz), accent, Enum.Material.SmoothPlastic, false)
+		wN.Transparency, wS.Transparency, wW.Transparency, wE.Transparency = 0.86, 0.86, 0.86, 0.86
+
+		-- 2. Overhead 10-Player Roster Queue Screen Behind Portal (facing South +Z!)
+		local qb = Instance.new("Model")
+		qb.Name = "QueueBoard"
+		qb.Parent = pModel
+
+		local bx = pCfg.BoardX or cx
+		local bz = pCfg.BoardZ or -21.8
+		local legZ = bz - 0.28
+		local screenCY = plazaTopY + 7.20
+		local boardW = 11.40
+		local boardH = 8.80
+
+		mkPart(qb, "FootL", Vector3.new(1.50, 0.46, 1.70), CFrame.new(bx - 4.00, plazaTopY + 0.25, legZ), COL.StoneDark, Enum.Material.Cobblestone, true)
+		mkPart(qb, "FootR", Vector3.new(1.50, 0.46, 1.70), CFrame.new(bx + 4.00, plazaTopY + 0.25, legZ), COL.StoneDark, Enum.Material.Cobblestone, true)
+		mkPart(qb, "LegL",  Vector3.new(0.92, 2.24, 0.92), CFrame.new(bx - 4.00, plazaTopY + 1.62, legZ), COL.Deepslate, Enum.Material.Metal, true)
+		mkPart(qb, "LegR",  Vector3.new(0.92, 2.24, 0.92), CFrame.new(bx + 4.00, plazaTopY + 1.62, legZ), COL.Deepslate, Enum.Material.Metal, true)
+
+		mkPart(qb, "BoardTrimTop", Vector3.new(boardW + 0.68, 0.30, 0.92), CFrame.new(bx, screenCY + boardH * 0.5 + 0.17, bz), accent, Enum.Material.SmoothPlastic, true)
+		mkPart(qb, "BoardTrimBot", Vector3.new(boardW + 0.68, 0.30, 0.92), CFrame.new(bx, screenCY - boardH * 0.5 - 0.17, bz), accent, Enum.Material.SmoothPlastic, true)
+		mkPart(qb, "BoardTrimL",   Vector3.new(0.30, boardH, 0.92),        CFrame.new(bx - boardW * 0.5 - 0.17, screenCY, bz), accent, Enum.Material.SmoothPlastic, true)
+		mkPart(qb, "BoardTrimR",   Vector3.new(0.30, boardH, 0.92),        CFrame.new(bx + boardW * 0.5 + 0.17, screenCY, bz), accent, Enum.Material.SmoothPlastic, true)
+
+		local screenBody = mkPart(qb, "ScreenBody", Vector3.new(boardW, boardH, 0.80), CFrame.new(bx, screenCY, bz) * CFrame.Angles(0, math.rad(180), 0), COL.Obsidian, Enum.Material.SmoothPlastic, true)
+
+		local sGui = Instance.new("SurfaceGui")
+		sGui.Name = "QueueScreenGui"
+		sGui.Face = Enum.NormalId.Front
+		sGui.SizingMode = Enum.SurfaceGuiSizingMode.FixedSize
+		sGui.CanvasSize = Vector2.new(680, 524)
+		sGui.LightInfluence = 0
+		sGui.Parent = screenBody
+
+		local root = Instance.new("Frame")
+		root.Name = "Root"
+		root.Size = UDim2.fromScale(1, 1)
+		root.BackgroundColor3 = Color3.fromRGB(13, 16, 24)
+		root.BorderSizePixel = 0
+		root.Parent = sGui
+
+		local hdr = Instance.new("Frame")
+		hdr.Name = "Header"
+		hdr.Size = UDim2.new(1, -24, 0, 64)
+		hdr.Position = UDim2.new(0, 12, 0, 10)
+		hdr.BackgroundColor3 = Color3.fromRGB(20, 26, 38)
+		hdr.BorderSizePixel = 0
+		hdr.Parent = root
+		local hdrSt = Instance.new("UIStroke")
+		hdrSt.Color = accent
+		hdrSt.Thickness = 3
+		hdrSt.LineJoinMode = Enum.LineJoinMode.Miter
+		hdrSt.Parent = hdr
+
+		local hTitle = Instance.new("TextLabel")
+		hTitle.Name = "Title"
+		hTitle.Size = UDim2.new(0.72, -16, 1, -12)
+		hTitle.Position = UDim2.new(0, 14, 0, 6)
+		hTitle.BackgroundTransparency = 1
+		hTitle.Font = Enum.Font.Arcade
+		hTitle.Text = pCfg.Title or ("MATCH PORTAL #" .. tostring(pCfg.Id))
+		hTitle.TextColor3 = accent
+		hTitle.TextXAlignment = Enum.TextXAlignment.Left
+		hTitle.TextScaled = true
+		hTitle.Parent = hdr
+
+		local cBadge = Instance.new("TextLabel")
+		cBadge.Name = "CountBadge"
+		cBadge.Size = UDim2.new(0.26, -12, 1, -16)
+		cBadge.Position = UDim2.new(0.74, 0, 0, 8)
+		cBadge.BackgroundColor3 = Color3.fromRGB(12, 16, 22)
+		cBadge.BorderSizePixel = 0
+		cBadge.Font = Enum.Font.Arcade
+		cBadge.Text = "0 / 10"
+		cBadge.TextColor3 = Color3.fromRGB(255, 224, 82)
+		cBadge.TextScaled = true
+		cBadge.Parent = hdr
+
+		local stLbl = Instance.new("TextLabel")
+		stLbl.Name = "StatusLabel"
+		stLbl.Size = UDim2.new(1, -28, 0, 36)
+		stLbl.Position = UDim2.new(0, 14, 0, 80)
+		stLbl.BackgroundTransparency = 1
+		stLbl.Font = Enum.Font.Arcade
+		stLbl.Text = "STEP INTO PORTAL! (MIN 3 PLAYERS)"
+		stLbl.TextColor3 = Color3.fromRGB(218, 236, 250)
+		stLbl.TextScaled = true
+		stLbl.Parent = root
+
+		local grid = Instance.new("Frame")
+		grid.Name = "SlotsGrid"
+		grid.Size = UDim2.new(1, -24, 1, -134)
+		grid.Position = UDim2.new(0, 12, 0, 122)
+		grid.BackgroundTransparency = 1
+		grid.Parent = root
+
+		local gl = Instance.new("UIGridLayout")
+		gl.CellSize = UDim2.new(0.488, 0, 0, 68)
+		gl.CellPadding = UDim2.new(0.024, 0, 0, 8)
+		gl.FillDirection = Enum.FillDirection.Vertical
+		gl.FillDirectionMaxCells = 5
+		gl.SortOrder = Enum.SortOrder.LayoutOrder
+		gl.Parent = grid
+
+		for slotIdx = 1, 10 do
+			local slot = Instance.new("Frame")
+			slot.Name = "Slot_" .. tostring(slotIdx)
+			slot.LayoutOrder = slotIdx
+			slot.BackgroundColor3 = Color3.fromRGB(20, 25, 38)
+			slot.BorderSizePixel = 0
+			slot.Parent = grid
+
+			local sst = Instance.new("UIStroke")
+			sst.Name = "SlotStroke"
+			sst.Color = Color3.fromRGB(52, 62, 84)
+			sst.Thickness = 2
+			sst.LineJoinMode = Enum.LineJoinMode.Miter
+			sst.Parent = slot
+
+			local numLbl = Instance.new("TextLabel")
+			numLbl.Name = "Num"
+			numLbl.Size = UDim2.new(0, 56, 1, -12)
+			numLbl.Position = UDim2.new(0, 6, 0, 6)
+			numLbl.BackgroundColor3 = Color3.fromRGB(30, 38, 56)
+			numLbl.BorderSizePixel = 0
+			numLbl.Font = Enum.Font.Arcade
+			numLbl.Text = "#" .. tostring(slotIdx)
+			numLbl.TextColor3 = Color3.fromRGB(130, 146, 176)
+			numLbl.TextScaled = true
+			numLbl.Parent = slot
+
+			local pName = Instance.new("TextLabel")
+			pName.Name = "PlayerName"
+			pName.Size = UDim2.new(1, -74, 0.54, 0)
+			pName.Position = UDim2.new(0, 68, 0.08, 0)
+			pName.BackgroundTransparency = 1
+			pName.Font = Enum.Font.Arcade
+			pName.Text = "-- EMPTY --"
+			pName.TextColor3 = Color3.fromRGB(98, 110, 134)
+			pName.TextXAlignment = Enum.TextXAlignment.Left
+			pName.TextScaled = true
+			pName.Parent = slot
+
+			local rTag = Instance.new("TextLabel")
+			rTag.Name = "RoleTag"
+			rTag.Size = UDim2.new(1, -74, 0.34, 0)
+			rTag.Position = UDim2.new(0, 68, 0.60, 0)
+			rTag.BackgroundTransparency = 1
+			rTag.Font = Enum.Font.Arcade
+			rTag.Text = "[?] RANDOM"
+			rTag.TextColor3 = Color3.fromRGB(165, 228, 255)
+			rTag.TextXAlignment = Enum.TextXAlignment.Left
+			rTag.TextScaled = true
+			rTag.Visible = false
+			rTag.Parent = slot
 		end
 	end
 end
@@ -781,25 +910,20 @@ function ToonyVisualsService.RebuildLobby()
 		lobby.Parent = Workspace
 	end
 
-	-- Preserve tested QueueBoard & QueueZone models while refitting their geometry & materials cleanly!
-	local queueBoard = lobby:FindFirstChild("QueueBoard")
-	local queueZone = lobby:FindFirstChild("QueueZone")
+	local maSpawn = Workspace:FindFirstChild("MatchArrivalSpawn")
+	if maSpawn then
+		maSpawn:Destroy()
+	end
 
 	for _, child in ipairs(lobby:GetChildren()) do
-		if child ~= queueBoard and child ~= queueZone then
-			child:Destroy()
-		end
+		child:Destroy()
 	end
 
 	local Y0 = 37.00       -- Top lawn surface elevation
 	local Y_GROUND = 37.02 -- Base elevation for props resting on lawn (0.02 gap prevents lawn coplanar Z-fights)
 	local Y_PLAZA  = 37.22 -- Top elevation of CourtyardPaths slabs
 
-	refitQueueModels(
-		(queueBoard and queueBoard:IsA("Model")) and queueBoard or nil,
-		(queueZone and queueZone:IsA("Model")) and queueZone or nil,
-		Y_PLAZA
-	)
+	buildHubMatchPortals(lobby, Y_PLAZA)
 
 	-- ============================================================
 	-- 1. LAYERED TOONY FLOATING SKY-ISLAND & SEGMENTED PERIMETER FENCE
@@ -886,25 +1010,25 @@ function ToonyVisualsService.RebuildLobby()
 		mkPart(pathsModel, name, Vector3.new(xMax - xMin, curbH, zMax - zMin), CFrame.new((xMin + xMax) * 0.5, curbY, (zMin + zMax) * 0.5), COL.PlazaTrim, Enum.Material.Cobblestone, true)
 	end
 
-	-- Strictly disjoint X/Z Sandstone slabs separated by clean 0.04 expansion joints
-	addSlabX("CentralPlaza", -14.00,  14.00, -12.00,  16.00)
-	addSlabX("NorthPath",    -10.00,  10.00, -25.00, -12.04)
+	-- Strictly disjoint X/Z Sandstone slabs separated by clean 0.04 expansion joints (expanded for 3-Portal Hub!)
+	addSlabX("CentralPlaza", -20.00,  20.00, -12.00,  16.00)
+	addSlabX("NorthPath",    -20.00,  20.00, -24.60, -12.04)
 	addSlabX("SouthNeck",     -5.50,   5.50,  16.04,  22.96)
 	addSlabX("SpawnTerrace",  -8.50,   8.50,  23.00,  35.00)
-	addSlabX("WestPath",     -29.50, -14.04, -13.00,  17.00)
-	addSlabX("EastPath",      14.04,  23.16,  -6.50,  10.50)
+	addSlabX("WestPath",     -29.50, -20.04, -13.00,  17.00)
+	addSlabX("EastPath",      20.04,  23.16,  -6.50,  10.50)
 
 	-- Strictly disjoint outer Cobblestone curbs framing the walkways
-	addCurbX("NorthCurbW",   -11.00, -10.04, -25.00, -13.00)
-	addCurbX("NorthCurbE",    10.04,  11.00, -25.00, -13.00)
-	addCurbX("NorthCurbEnd", -11.00,  11.00, -26.00, -25.04)
+	addCurbX("NorthCurbW",   -21.00, -20.04, -24.60, -13.00)
+	addCurbX("NorthCurbE",    20.04,  21.00, -24.60, -13.00)
+	addCurbX("NorthCurbEnd", -21.00,  21.00, -25.60, -24.64)
 
-	addCurbX("WestCurbN",    -30.50, -14.04, -14.00, -13.04)
-	addCurbX("WestCurbS",    -30.50, -14.04,  17.04,  18.00)
+	addCurbX("WestCurbN",    -30.50, -20.04, -14.00, -13.04)
+	addCurbX("WestCurbS",    -30.50, -20.04,  17.04,  18.00)
 	addCurbX("WestCurbW",    -30.50, -29.54, -13.00,  17.00)
 
-	addCurbX("EastCurbN",     14.04,  23.16,  -7.50,  -6.54)
-	addCurbX("EastCurbS",     14.04,  23.16,  10.54,  11.50)
+	addCurbX("EastCurbN",     20.04,  23.16,  -7.50,  -6.54)
+	addCurbX("EastCurbS",     20.04,  23.16,  10.54,  11.50)
 
 	addCurbX("SouthNeckCurbW",-6.50,  -5.54,  17.00,  22.96)
 	addCurbX("SouthNeckCurbE", 5.54,   6.50,  17.00,  22.96)
@@ -936,30 +1060,30 @@ function ToonyVisualsService.RebuildLobby()
 	spawnLoc.Parent = lobby
 
 	-- ============================================================
-	-- 3. NORTH GRAND PORTAL ARCHWAY FRAMING QUEUEBOARD (30-STUD SPAN)
+	-- 3. NORTH GRAND PORTAL ARCHWAY FRAMING ALL 3 MATCH PORTAL BOARDS
 	-- ============================================================
 	local arch = Instance.new("Model")
 	arch.Name = "GrandPortalArch"
 	arch.Parent = lobby
 
 	for _, side in ipairs({-1, 1}) do
-		local px = side * 15.0
-		local pz = -23.0
-		mkPart(arch, "PillarBase",  Vector3.new(5.4, 2.36, 5.4),  CFrame.new(px, Y_GROUND + 1.18, pz),  COL.MossyTint,  Enum.Material.Brick, true)
-		mkPart(arch, "PillarShaft", Vector3.new(4.2, 15.96, 4.2), CFrame.new(px, Y_GROUND + 10.36, pz), COL.StoneBrick, Enum.Material.Cobblestone, true)
-		mkPart(arch, "PillarCap",   Vector3.new(5.4, 1.76, 5.4),  CFrame.new(px, Y_GROUND + 19.24, pz), COL.StoneDark,  Enum.Material.Cobblestone, true)
+		local px = side * 22.8
+		local pz = -22.2
+		mkPart(arch, "PillarBase",  Vector3.new(5.0, 2.36, 5.0),  CFrame.new(px, Y_GROUND + 1.18, pz),  COL.MossyTint,  Enum.Material.Brick, true)
+		mkPart(arch, "PillarShaft", Vector3.new(4.0, 15.96, 4.0), CFrame.new(px, Y_GROUND + 10.36, pz), COL.StoneBrick, Enum.Material.Cobblestone, true)
+		mkPart(arch, "PillarCap",   Vector3.new(5.0, 1.76, 5.0),  CFrame.new(px, Y_GROUND + 19.24, pz), COL.StoneDark,  Enum.Material.Cobblestone, true)
 
 		-- Disjoint Hanging Medieval Role Banner on each Grand Pillar
 		local banCol = (side < 0) and COL.Redstone or COL.Emerald
-		mkPart(arch, "BannerRod",   Vector3.new(2.8, 0.34, 0.34), CFrame.new(px, Y_GROUND + 14.30, pz + 2.32), COL.OakPlank, Enum.Material.WoodPlanks, false)
-		mkPart(arch, "BannerCloth", Vector3.new(2.2, 6.20, 0.16), CFrame.new(px, Y_GROUND + 11.00, pz + 2.32), banCol, Enum.Material.SmoothPlastic, false)
-		mkPart(arch, "BannerTrim",  Vector3.new(1.3, 1.30, 0.08), CFrame.new(px, Y_GROUND + 11.40, pz + 2.47), COL.Gold, Enum.Material.SmoothPlastic, false)
+		mkPart(arch, "BannerRod",   Vector3.new(2.8, 0.34, 0.34), CFrame.new(px, Y_GROUND + 14.30, pz + 2.22), COL.OakPlank, Enum.Material.WoodPlanks, false)
+		mkPart(arch, "BannerCloth", Vector3.new(2.2, 6.20, 0.16), CFrame.new(px, Y_GROUND + 11.00, pz + 2.22), banCol, Enum.Material.SmoothPlastic, false)
+		mkPart(arch, "BannerTrim",  Vector3.new(1.3, 1.30, 0.08), CFrame.new(px, Y_GROUND + 11.40, pz + 2.37), COL.Gold, Enum.Material.SmoothPlastic, false)
 	end
 
-	mkPart(arch, "ArchBeam", Vector3.new(36.0, 2.16, 4.6), CFrame.new(0, Y_GROUND + 21.22, -23.0), COL.SprucePlk, Enum.Material.WoodPlanks, true)
-	local archSign = mkPart(arch, "ArchBanner", Vector3.new(33.0, 4.96, 2.6), CFrame.new(0, Y_GROUND + 24.80, -23.0), COL.Obsidian, Enum.Material.SmoothPlastic, true)
-	makeSurfacePlaque(archSign, Enum.NormalId.Back,  "EXPOSED!  ADMIN VS. CHEATER", "MINE ORES  |  SPOT X-RAYERS  |  VOTE IN COURT", COL.Gold, 960, 150)
-	makeSurfacePlaque(archSign, Enum.NormalId.Front, "EXPOSED!  ADMIN VS. CHEATER", "MINE ORES  |  SPOT X-RAYERS  |  VOTE IN COURT", COL.Gold, 960, 150)
+	mkPart(arch, "ArchBeam", Vector3.new(51.2, 2.16, 4.4), CFrame.new(0, Y_GROUND + 21.22, -22.2), COL.SprucePlk, Enum.Material.WoodPlanks, true)
+	local archSign = mkPart(arch, "ArchBanner", Vector3.new(44.0, 4.96, 2.6), CFrame.new(0, Y_GROUND + 24.80, -22.2), COL.Obsidian, Enum.Material.SmoothPlastic, true)
+	makeSurfacePlaque(archSign, Enum.NormalId.Back,  "EXPOSED!  ADMIN VS. CHEATER  —  HUB", "ENTER ANY MATCH PORTAL (#1 - #3)  ->  ISOLATED MATCH SERVER!", COL.Gold, 1180, 150)
+	makeSurfacePlaque(archSign, Enum.NormalId.Front, "EXPOSED!  ADMIN VS. CHEATER  —  HUB", "ENTER ANY MATCH PORTAL (#1 - #3)  ->  ISOLATED MATCH SERVER!", COL.Gold, 1180, 150)
 
 	-- ============================================================
 	-- 4. WEST COVERED ROLE PAVILION + HOW-TO-PLAY BOARD + 4 ROLE PADS
@@ -1158,10 +1282,10 @@ function ToonyVisualsService.RebuildLobby()
 	spawnParkBench(decor, Vector3.new(21.0, Y_GROUND, 15.5), 180)
 
 	-- D) 6 Toony Village Lantern Posts framing the courtyard
-	spawnVillageLanternPost(decor, Vector3.new(-16.2, Y_GROUND, -15.6), Vector3.new( 1, 0, 0))
-	spawnVillageLanternPost(decor, Vector3.new( 16.2, Y_GROUND, -15.6), Vector3.new(-1, 0, 0))
-	spawnVillageLanternPost(decor, Vector3.new(-16.2, Y_GROUND,  19.6), Vector3.new( 1, 0, 0))
-	spawnVillageLanternPost(decor, Vector3.new( 16.2, Y_GROUND,  19.6), Vector3.new(-1, 0, 0))
+	spawnVillageLanternPost(decor, Vector3.new(-21.8, Y_GROUND, -14.8), Vector3.new( 1, 0, 0))
+	spawnVillageLanternPost(decor, Vector3.new( 21.8, Y_GROUND, -14.8), Vector3.new(-1, 0, 0))
+	spawnVillageLanternPost(decor, Vector3.new(-20.6, Y_GROUND,  19.6), Vector3.new( 1, 0, 0))
+	spawnVillageLanternPost(decor, Vector3.new( 18.2, Y_GROUND,  19.6), Vector3.new(-1, 0, 0))
 	spawnVillageLanternPost(decor, Vector3.new(-11.2, Y_GROUND,  34.0), Vector3.new( 1, 0, 0))
 	spawnVillageLanternPost(decor, Vector3.new( 11.2, Y_GROUND,  34.0), Vector3.new(-1, 0, 0))
 
@@ -1185,19 +1309,19 @@ function ToonyVisualsService.RebuildLobby()
 	gardens.Parent = lobby
 
 	-- 4 Raised Spruce Flower Planters flanking North Promenade & South Arrival Terrace
-	spawnPlanterBox(gardens, Vector3.new(-21.5, Y_GROUND, -17.5), 5.2, 3.0, 1)
-	spawnPlanterBox(gardens, Vector3.new( 21.5, Y_GROUND, -17.5), 5.2, 3.0, 7)
+	spawnPlanterBox(gardens, Vector3.new(-25.8, Y_GROUND, -20.5), 3.2, 4.6, 1)
+	spawnPlanterBox(gardens, Vector3.new( 25.0, Y_GROUND,  20.5), 4.6, 3.0, 7)
 	spawnPlanterBox(gardens, Vector3.new(-13.5, Y_GROUND,  27.5), 3.2, 6.0, 13)
 	spawnPlanterBox(gardens, Vector3.new( 13.5, Y_GROUND,  27.5), 3.2, 6.0, 19)
 
 	-- Low Leafy Bush Hedges cleanly placed on open lawn
 	local bushSpots = {
-		Vector3.new(-27.0, Y_GROUND + 1.25, -16.5),
-		Vector3.new( 24.0, Y_GROUND + 1.25, -10.5),
-		Vector3.new(-20.5, Y_GROUND + 1.25,  19.8),
-		Vector3.new( 20.5, Y_GROUND + 1.25,  20.5),
+		Vector3.new(-29.5, Y_GROUND + 1.25, -18.5),
+		Vector3.new( 25.2, Y_GROUND + 1.25, -11.5),
+		Vector3.new(-23.5, Y_GROUND + 1.25,  21.5),
+		Vector3.new( 21.5, Y_GROUND + 1.25,  24.5),
 		Vector3.new(-36.5, Y_GROUND + 1.25,  20.5),
-		Vector3.new( 26.5, Y_GROUND + 1.25,  24.0),
+		Vector3.new( 29.5, Y_GROUND + 1.25,  24.0),
 	}
 	for bIdx, bp in ipairs(bushSpots) do
 		mkPart(gardens, "HedgeBush_" .. bIdx, Vector3.new(3.2, 2.5, 3.2), CFrame.new(bp), COL.LeavesOak, Enum.Material.LeafyGrass, true)
@@ -2700,19 +2824,61 @@ function ToonyVisualsService.ApplyAll()
 	ToonyVisualsService.RebuildCourtroom()
 end
 
-function ToonyVisualsService.EnsureInstalled()
+function ToonyVisualsService.PrepareMatchServerWorld()
+	ToonyVisualsService.InstallMaterials()
+	ToonyVisualsService.InstallOreTemplates()
+	ToonyVisualsService.InstallCosmeticTools()
+	ToonyVisualsService.PurgeStaleSafetyBarriers()
+
+	-- Isolated Reserved Match Servers do not need the 30-player Hub Village Lobby!
+	local lobby = Workspace:FindFirstChild("Lobby")
+	if lobby then
+		lobby:Destroy()
+	end
+
+	local court = Workspace:FindFirstChild("Courtroom")
+	if not court or court:GetAttribute("ToonyCourtVersion") ~= COURTROOM_VERSION then
+		ToonyVisualsService.RebuildCourtroom()
+	end
+
+	-- Invisible arrival SpawnLocation inside the Central Mine Hub so connecting squad members never spawn in mid-air
+	local maSpawn = Workspace:FindFirstChild("MatchArrivalSpawn")
+	if not maSpawn then
+		local sp = Instance.new("SpawnLocation")
+		sp.Name = "MatchArrivalSpawn"
+		sp.Anchored = true
+		sp.Neutral = true
+		sp.CanCollide = false
+		sp.CanQuery = false
+		sp.CanTouch = false
+		sp.Transparency = 1
+		sp.Size = Vector3.new(8, 0.5, 8)
+		sp.CFrame = CFrame.new(0, -106, 0)
+		sp.Parent = Workspace
+	end
+end
+
+function ToonyVisualsService.EnsureInstalledForMode(isMatchServer: boolean)
+	if isMatchServer then
+		ToonyVisualsService.PrepareMatchServerWorld()
+		return
+	end
 	ToonyVisualsService.InstallMaterials()
 	ToonyVisualsService.InstallOreTemplates()
 	ToonyVisualsService.InstallCosmeticTools()
 	ToonyVisualsService.PurgeStaleSafetyBarriers()
 	local lobby = Workspace:FindFirstChild("Lobby")
-	if not lobby or lobby:GetAttribute("ToonyVillageVersion") ~= LOBBY_VERSION then
+	if not lobby or lobby:GetAttribute("ToonyVillageVersion") ~= LOBBY_VERSION or not lobby:FindFirstChild("HubPortals") then
 		ToonyVisualsService.RebuildLobby()
 	end
 	local court = Workspace:FindFirstChild("Courtroom")
 	if not court or court:GetAttribute("ToonyCourtVersion") ~= COURTROOM_VERSION then
 		ToonyVisualsService.RebuildCourtroom()
 	end
+end
+
+function ToonyVisualsService.EnsureInstalled()
+	ToonyVisualsService.EnsureInstalledForMode(false)
 end
 
 return ToonyVisualsService

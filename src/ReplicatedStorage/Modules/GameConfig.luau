@@ -33,11 +33,53 @@ GameConfig.DIGGER_QUOTA = GameConfig.DIGGER_QUOTA_PER_HUMAN
 GameConfig.DIGGER_QUOTA_BONUS = 200
 GameConfig.INVENTORY_MAX_SLOTS = 5 -- Base ores a miner can carry before depositing at the Shredder
 GameConfig.INVENTORY_UPGRADED_SLOTS = 8 -- Expanded slots after buying Bigger Ore Bag for the current round
-GameConfig.MIN_TOTAL_MINERS = 0 -- No bots: matches run exclusively with real players
-GameConfig.MIN_PLAYERS_TO_START = 3 -- Minimum 3 players in the Lobby Play Zone to start a round
-GameConfig.MAX_ROUND_PLAYERS = 10 -- Max players selected from the Lobby Queue Zone for a single match
-GameConfig.QUEUE_ZONE_CENTER = Vector3.new(0, 38.0, 2.0)
-GameConfig.QUEUE_ZONE_HALF_SIZE = Vector3.new(7.0, 10.0, 7.0) -- 14x14 stud glowing Play Zone pad in Lobby center!
+GameConfig.MIN_TOTAL_MINERS = 0 -- No bots in normal live matches: matches run exclusively with real players
+GameConfig.MIN_PLAYERS_TO_START = 3 -- Minimum 3 players in a Hub Match Portal to launch an isolated match server
+GameConfig.MAX_ROUND_PLAYERS = 10 -- Max players per Hub Match Portal / isolated match server
+
+-- Hub Lobby & Isolated Match Server Architecture (TeleportService:TeleportAsync + ReservedServerId!)
+GameConfig.HUB_PLACE_ID = 80970873036980
+GameConfig.MATCH_PLACE_ID = 80970873036980 -- ReservedServerId spins up isolated Match Servers on this PlaceId (or set a 2nd PlaceId!)
+GameConfig.PORTAL_COUNTDOWN_TIME = 12
+GameConfig.PORTAL_FULL_COUNTDOWN = 3
+GameConfig.MATCH_ARRIVAL_TIMEOUT = 15
+GameConfig.MATCH_RETURN_TIME = 12
+
+-- 3 Parallel Hub Match Portals so 30-40 players in one Hub can form squads & launch simultaneously without waiting!
+GameConfig.HUB_PORTALS = {
+	{
+		Id = 1,
+		Title = "MATCH PORTAL #1",
+		ShortName = "PORTAL #1",
+		Center = Vector3.new(-13.6, 38.0, -6.5),
+		HalfSize = Vector3.new(5.1, 10.0, 5.1),
+		BoardX = -13.6,
+		BoardZ = -21.8,
+		Accent = Color3.fromRGB(58, 224, 118),
+	},
+	{
+		Id = 2,
+		Title = "MATCH PORTAL #2",
+		ShortName = "PORTAL #2",
+		Center = Vector3.new(0.0, 38.0, -6.5),
+		HalfSize = Vector3.new(5.1, 10.0, 5.1),
+		BoardX = 0.0,
+		BoardZ = -21.8,
+		Accent = Color3.fromRGB(64, 226, 255),
+	},
+	{
+		Id = 3,
+		Title = "MATCH PORTAL #3",
+		ShortName = "PORTAL #3",
+		Center = Vector3.new(13.6, 38.0, -6.5),
+		HalfSize = Vector3.new(5.1, 10.0, 5.1),
+		BoardX = 13.6,
+		BoardZ = -21.8,
+		Accent = Color3.fromRGB(255, 202, 56),
+	},
+}
+GameConfig.QUEUE_ZONE_CENTER = GameConfig.HUB_PORTALS[2].Center
+GameConfig.QUEUE_ZONE_HALF_SIZE = GameConfig.HUB_PORTALS[2].HalfSize
 
 GameConfig.BASE_MINING_RANGE = 14
 GameConfig.REACH_MINING_RANGE = 28
